@@ -146,8 +146,8 @@ WOLFPSA_1.0 {
         mbedtls_debug_*;
         mbedtls_ecp_*;
         mbedtls_entropy_*;
-        mbedtls_high_level_strerr;
-        mbedtls_low_level_strerr;
+        mbedtls_high_level_strerr*;
+        mbedtls_low_level_strerr*;
         mbedtls_ms_time*;
         mbedtls_net_*;
         mbedtls_oid_*;

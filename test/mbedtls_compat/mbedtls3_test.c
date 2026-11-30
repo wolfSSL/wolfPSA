@@ -898,6 +898,7 @@ static int ErrorParts(void)
         { -(MBEDTLS_ERR_X509_INVALID_DATE),
             "X509 - The date tag or value is invalid", NULL },
         { -0x88FF, NULL, NULL },
+        { MBEDTLS_ERR_ECP_FEATURE_UNAVAILABLE, NULL, NULL },
         { 0, NULL, NULL },
         { INT_MIN, NULL, NULL }
     };
@@ -937,6 +938,15 @@ static int OidShortNames(void)
         MBEDTLS_ERR_OID_NOT_FOUND &&
         mbedtls_oid_get_attr_short_name(NULL, &shortName) ==
         MBEDTLS_ERR_OID_NOT_FOUND && shortName == NULL;
+}
+
+static int OidNumericTooSmall(void)
+{
+    mbedtls_asn1_buf buf = TestOidBuf(&pkAlgs[0]);
+    char str[4];
+
+    return mbedtls_oid_get_numeric_string(str, sizeof(str), &buf) ==
+        MBEDTLS_ERR_OID_BUF_TOO_SMALL;
 }
 
 static int OidPkAlgs(void)
@@ -996,6 +1006,7 @@ static const struct {
     { "rsa_gen_key", RsaGenKey },
     { "high_level_strerr and low_level_strerr", ErrorParts },
     { "oid_get_attr_short_name", OidShortNames },
+    { "oid_get_numeric_string too small", OidNumericTooSmall },
     { "oid_get_pk_alg and oid_get_oid_by_pk_alg", OidPkAlgs },
     { "oid_get_ec_grp and oid_get_oid_by_ec_grp", OidEcGrps }
 };

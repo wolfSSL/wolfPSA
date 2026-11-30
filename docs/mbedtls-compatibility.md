@@ -128,7 +128,7 @@ Mbed TLS 3.6, with `WOLFPSA_MBEDTLS_3`:
   `mbedtls_pk_setup`, and `mbedtls_rsa_get_len`
 - `mbedtls_high_level_strerr` and `mbedtls_low_level_strerr`
 - `mbedtls_oid_*`: get_attr_short_name, get_pk_alg, get_oid_by_pk_alg,
-  get_ec_grp, get_oid_by_ec_grp
+  get_ec_grp, get_oid_by_ec_grp (`MBEDTLS_X509_CRT_PARSE_C`)
 
 TF-PSA-Crypto, in every build:
 
@@ -380,7 +380,9 @@ Mbed TLS 3.6:
 - With `WOLFPSA_MBEDTLS_3`, the error codes that are PSA values in 4.x,
   such as `MBEDTLS_ERR_SSL_BAD_INPUT_DATA`, keep those values, so that one
   library serves both APIs. Code that compares with the names works, but the
-  numbers differ from 3.6 and `mbedtls_strerror` reports them as unknown.
+  numbers differ from 3.6, `mbedtls_strerror` reports them as unknown, and
+  `mbedtls_high_level_strerr` and `mbedtls_low_level_strerr` return NULL for
+  them.
 - `mbedtls_ssl_conf_rng` is accepted and ignored: wolfSSL draws its own
   random numbers.
 - `mbedtls_ctr_drbg_*` use wolfCrypt's RNG, a hash DRBG, not an AES

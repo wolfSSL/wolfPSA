@@ -29,7 +29,11 @@
 
 #include <stddef.h>
 
-#define MBEDTLS_ERR_OID_NOT_FOUND -0x002E
+#ifdef WOLFPSA_MBEDTLS_3
+    #include "psa/crypto.h"
+    #define MBEDTLS_ERR_OID_NOT_FOUND     -0x002E
+    #define MBEDTLS_ERR_OID_BUF_TOO_SMALL PSA_ERROR_BUFFER_TOO_SMALL
+#endif /* WOLFPSA_MBEDTLS_3 */
 
 #if defined(MBEDTLS_X509_CRT_PARSE_C)
 
