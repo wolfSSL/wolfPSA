@@ -126,6 +126,9 @@ Mbed TLS 3.6, with `WOLFPSA_MBEDTLS_3`:
   and `MBEDTLS_PK_ECKEY`
 - `mbedtls_ecp_gen_key` and `mbedtls_rsa_gen_key` on a context from
   `mbedtls_pk_setup`, and `mbedtls_rsa_get_len`
+- `mbedtls_high_level_strerr` and `mbedtls_low_level_strerr`
+- `mbedtls_oid_*`: get_attr_short_name, get_pk_alg, get_oid_by_pk_alg,
+  get_ec_grp, get_oid_by_ec_grp
 
 TF-PSA-Crypto, in every build:
 
@@ -193,7 +196,8 @@ Mbed TLS 3.6:
 
 - The `f_rng` and `p_rng` arguments of `mbedtls_pk_parse_key` and
   `mbedtls_pk_parse_keyfile`
-- `mbedtls_ssl_conf_curves` and the other names that 4.x removed
+- `mbedtls_ssl_conf_curves` and the other names that 4.x removed or made
+  private
 
 ## Known differences from Mbed TLS
 
@@ -420,6 +424,8 @@ Mbed TLS 3.6:
 - `mbedtls_pk_info_from_type` returns NULL for `MBEDTLS_PK_ECKEY_DH`,
   `MBEDTLS_PK_ECDSA` and the other types. `mbedtls_pk_get_type` returns
   `MBEDTLS_PK_ECKEY` for EC, X25519 and X448 keys.
+- `mbedtls_oid_get_ec_grp` and `mbedtls_oid_get_oid_by_ec_grp` know every
+  curve of 3.6, where Mbed TLS knows only the curves in its build.
 
 ## Tests
 

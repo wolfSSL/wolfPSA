@@ -19,7 +19,7 @@
  * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1335, USA
  */
 
-/* The function only, without the MBEDTLS_OID_* values */
+/* The functions only, without the MBEDTLS_OID_* values */
 
 #ifndef MBEDTLS_OID_H
 #define MBEDTLS_OID_H
@@ -29,7 +29,14 @@
 
 #include <stddef.h>
 
+#define MBEDTLS_ERR_OID_NOT_FOUND -0x002E
+
 #if defined(MBEDTLS_X509_CRT_PARSE_C)
+
+#ifdef WOLFPSA_MBEDTLS_3
+    #include "mbedtls/ecp.h"
+    #include "mbedtls/pk.h"
+#endif /* WOLFPSA_MBEDTLS_3 */
 
 #ifdef __cplusplus
     extern "C" {
@@ -37,6 +44,19 @@
 
 int mbedtls_oid_get_numeric_string(char* buf, size_t size,
     const mbedtls_asn1_buf* oid);
+
+#ifdef WOLFPSA_MBEDTLS_3
+int mbedtls_oid_get_attr_short_name(const mbedtls_asn1_buf* oid,
+    const char** short_name);
+int mbedtls_oid_get_pk_alg(const mbedtls_asn1_buf* oid,
+    mbedtls_pk_type_t* pk_alg);
+int mbedtls_oid_get_oid_by_pk_alg(mbedtls_pk_type_t pk_alg, const char** oid,
+    size_t* olen);
+int mbedtls_oid_get_ec_grp(const mbedtls_asn1_buf* oid,
+    mbedtls_ecp_group_id* grp_id);
+int mbedtls_oid_get_oid_by_ec_grp(mbedtls_ecp_group_id grp_id,
+    const char** oid, size_t* olen);
+#endif /* WOLFPSA_MBEDTLS_3 */
 
 #ifdef __cplusplus
     } /* extern "C" */

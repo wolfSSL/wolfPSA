@@ -19,8 +19,10 @@
  * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1335, USA
  */
 
-/* The Mbed TLS 3.6 API, built with WOLFPSA_MBEDTLS_3 */
+/* The Mbed TLS 3.6 API, built with WOLFPSA_MBEDTLS_3. Run from
+ * framework/data_files in an Mbed TLS checkout. */
 
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -29,6 +31,8 @@
 #include <mbedtls/ecp.h>
 #include <mbedtls/entropy.h>
 #include <mbedtls/error.h>
+#include <mbedtls/net_sockets.h>
+#include <mbedtls/oid.h>
 #include <mbedtls/pk.h>
 #include <mbedtls/rsa.h>
 #include <mbedtls/ssl.h>
@@ -767,6 +771,194 @@ static int RsaGenKey(void)
     return ok;
 }
 
+
+/* An OID and the ID it names */
+typedef struct {
+    const char* oid;
+    size_t len;
+    int id;
+} TestOid;
+
+#define TEST_OID(s, id) { s, sizeof(s) - 1, id }
+
+static const TestOid pkAlgs[] = {
+    TEST_OID("\x2A\x86\x48\x86\xF7\x0D\x01\x01\x01", MBEDTLS_PK_RSA),
+    TEST_OID("\x2A\x86\x48\xCE\x3D\x02\x01", MBEDTLS_PK_ECKEY),
+    TEST_OID("\x2B\x81\x04\x01\x0C", MBEDTLS_PK_ECKEY_DH)
+};
+
+static const TestOid ecGrps[] = {
+    TEST_OID("\x2A\x86\x48\xCE\x3D\x03\x01\x01", MBEDTLS_ECP_DP_SECP192R1),
+    TEST_OID("\x2B\x81\x04\x00\x21", MBEDTLS_ECP_DP_SECP224R1),
+    TEST_OID("\x2A\x86\x48\xCE\x3D\x03\x01\x07", MBEDTLS_ECP_DP_SECP256R1),
+    TEST_OID("\x2B\x81\x04\x00\x22", MBEDTLS_ECP_DP_SECP384R1),
+    TEST_OID("\x2B\x81\x04\x00\x23", MBEDTLS_ECP_DP_SECP521R1),
+    TEST_OID("\x2B\x81\x04\x00\x1F", MBEDTLS_ECP_DP_SECP192K1),
+    TEST_OID("\x2B\x81\x04\x00\x20", MBEDTLS_ECP_DP_SECP224K1),
+    TEST_OID("\x2B\x81\x04\x00\x0A", MBEDTLS_ECP_DP_SECP256K1),
+    TEST_OID("\x2B\x24\x03\x03\x02\x08\x01\x01\x07", MBEDTLS_ECP_DP_BP256R1),
+    TEST_OID("\x2B\x24\x03\x03\x02\x08\x01\x01\x0B", MBEDTLS_ECP_DP_BP384R1),
+    TEST_OID("\x2B\x24\x03\x03\x02\x08\x01\x01\x0D", MBEDTLS_ECP_DP_BP512R1)
+};
+
+static mbedtls_asn1_buf TestOidBuf(const TestOid* t)
+{
+    mbedtls_asn1_buf buf;
+
+    buf.tag = MBEDTLS_ASN1_OID;
+    buf.len = t->len;
+    buf.p = (unsigned char*)t->oid;
+    return buf;
+}
+
+/* The OID lookups, with the IDs as int */
+static int PkAlgOf(const mbedtls_asn1_buf* oid, int* id)
+{
+    mbedtls_pk_type_t type = MBEDTLS_PK_NONE;
+    int ret = mbedtls_oid_get_pk_alg(oid, &type);
+
+    *id = (int)type;
+    return ret;
+}
+
+static int PkAlgOid(int id, const char** oid, size_t* len)
+{
+    return mbedtls_oid_get_oid_by_pk_alg((mbedtls_pk_type_t)id, oid, len);
+}
+
+static int EcGrpOf(const mbedtls_asn1_buf* oid, int* id)
+{
+    mbedtls_ecp_group_id grp = MBEDTLS_ECP_DP_NONE;
+    int ret = mbedtls_oid_get_ec_grp(oid, &grp);
+
+    *id = (int)grp;
+    return ret;
+}
+
+static int EcGrpOid(int id, const char** oid, size_t* len)
+{
+    return mbedtls_oid_get_oid_by_ec_grp((mbedtls_ecp_group_id)id, oid, len);
+}
+
+/* oids map both ways; the IDs in noOid and the OID notIn are not found */
+static int OidTable(const TestOid* oids, size_t n, const int* noOid,
+    size_t noOidCount, const TestOid* notIn,
+    int (*idOf)(const mbedtls_asn1_buf*, int*),
+    int (*oidOf)(int, const char**, size_t*))
+{
+    mbedtls_asn1_buf buf;
+    const char* oid;
+    size_t len;
+    size_t i;
+    int id;
+    int ok = 1;
+
+    for (i = 0; ok && i < n; i++) {
+        buf = TestOidBuf(&oids[i]);
+        oid = NULL;
+        len = 0;
+        ok = idOf(&buf, &id) == 0 && id == oids[i].id &&
+            oidOf(oids[i].id, &oid, &len) == 0 && len == oids[i].len &&
+            memcmp(oid, oids[i].oid, len) == 0;
+    }
+    for (i = 0; ok && i < noOidCount; i++) {
+        ok = oidOf(noOid[i], &oid, &len) == MBEDTLS_ERR_OID_NOT_FOUND;
+    }
+    buf = TestOidBuf(notIn);
+    ok = ok && idOf(&buf, &id) == MBEDTLS_ERR_OID_NOT_FOUND;
+    /* A prefix of an OID in the table */
+    buf = TestOidBuf(&oids[0]);
+    buf.len--;
+    return ok && idOf(&buf, &id) == MBEDTLS_ERR_OID_NOT_FOUND &&
+        idOf(NULL, &id) == MBEDTLS_ERR_OID_NOT_FOUND;
+}
+
+/* NULL in a case is no text */
+static int SameText(const char* got, const char* want)
+{
+    return (got == NULL || want == NULL) ? got == want :
+        strcmp(got, want) == 0;
+}
+
+static int ErrorParts(void)
+{
+    static const struct {
+        int code;
+        const char* high;
+        const char* low;
+    } errs[] = {
+        { MBEDTLS_ERR_X509_INVALID_DATE,
+            "X509 - The date tag or value is invalid", NULL },
+        { MBEDTLS_ERR_NET_SOCKET_FAILED, NULL,
+            "NET - Failed to open a socket" },
+        { MBEDTLS_ERR_OID_NOT_FOUND, NULL, "OID - OID is not found" },
+        { MBEDTLS_ERR_PK_FILE_IO_ERROR + MBEDTLS_ERR_NET_SOCKET_FAILED,
+            "PK - Read/write of file failed",
+            "NET - Failed to open a socket" },
+        { -(MBEDTLS_ERR_X509_INVALID_DATE),
+            "X509 - The date tag or value is invalid", NULL },
+        { -0x88FF, NULL, NULL },
+        { 0, NULL, NULL },
+        { INT_MIN, NULL, NULL }
+    };
+    size_t i;
+    int ok = 1;
+
+    for (i = 0; ok && i < ARRAY_LEN(errs); i++) {
+        ok = SameText(mbedtls_high_level_strerr(errs[i].code), errs[i].high) &&
+            SameText(mbedtls_low_level_strerr(errs[i].code), errs[i].low);
+    }
+    return ok;
+}
+
+/* The short names of a certificate's subject, as a DN printer finds them */
+static int OidShortNames(void)
+{
+    static const char* const want[] = { "C", "O", "CN" };
+    static const TestOid unknown = TEST_OID("\x55\x04\x63", 0);
+    const mbedtls_x509_name* name;
+    const char* shortName = NULL;
+    mbedtls_asn1_buf buf = TestOidBuf(&unknown);
+    mbedtls_x509_crt crt;
+    size_t i = 0;
+    int ok;
+
+    mbedtls_x509_crt_init(&crt);
+    ok = mbedtls_x509_crt_parse_file(&crt, "server5.crt") == 0;
+    for (name = &crt.subject; ok && name != NULL; name = name->next) {
+        ok = i < ARRAY_LEN(want) &&
+            mbedtls_oid_get_attr_short_name(&name->oid, &shortName) == 0 &&
+            strcmp(shortName, want[i++]) == 0;
+    }
+    mbedtls_x509_crt_free(&crt);
+    shortName = NULL;
+    return ok && i == ARRAY_LEN(want) &&
+        mbedtls_oid_get_attr_short_name(&buf, &shortName) ==
+        MBEDTLS_ERR_OID_NOT_FOUND &&
+        mbedtls_oid_get_attr_short_name(NULL, &shortName) ==
+        MBEDTLS_ERR_OID_NOT_FOUND && shortName == NULL;
+}
+
+static int OidPkAlgs(void)
+{
+    static const int noOid[] = {
+        MBEDTLS_PK_NONE, MBEDTLS_PK_ECDSA, MBEDTLS_PK_RSASSA_PSS
+    };
+
+    return OidTable(pkAlgs, ARRAY_LEN(pkAlgs), noOid, ARRAY_LEN(noOid),
+        &ecGrps[0], PkAlgOf, PkAlgOid);
+}
+
+static int OidEcGrps(void)
+{
+    static const int noOid[] = {
+        MBEDTLS_ECP_DP_NONE, MBEDTLS_ECP_DP_CURVE25519, MBEDTLS_ECP_DP_CURVE448
+    };
+
+    return OidTable(ecGrps, ARRAY_LEN(ecGrps), noOid, ARRAY_LEN(noOid),
+        &pkAlgs[0], EcGrpOf, EcGrpOid);
+}
+
 static const struct {
     const char* name;
     int (*test)(void);
@@ -801,7 +993,11 @@ static const struct {
     { "ecp_gen_key again and errors", EcpGenKeyAgain },
     { "ecp_gen_key and rsa_gen_key with each allocation failing",
         GenKeyFailEachAlloc },
-    { "rsa_gen_key", RsaGenKey }
+    { "rsa_gen_key", RsaGenKey },
+    { "high_level_strerr and low_level_strerr", ErrorParts },
+    { "oid_get_attr_short_name", OidShortNames },
+    { "oid_get_pk_alg and oid_get_oid_by_pk_alg", OidPkAlgs },
+    { "oid_get_ec_grp and oid_get_oid_by_ec_grp", OidEcGrps }
 };
 
 /* 1 for a failure */

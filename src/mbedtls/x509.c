@@ -311,8 +311,6 @@ static int MbedSeqParse(unsigned char* der, word32 idx, word32 end,
     return ret;
 }
 
-#define MBED_OID(s) (const byte*)(s), (word32)(sizeof(s) - 1)
-
 typedef struct {
     const byte* oid;
     word32 len;
@@ -343,8 +341,7 @@ static const struct {
         MBEDTLS_X509_EXT_AUTHORITY_KEY_IDENTIFIER }
 };
 
-static int MbedOidIs(const mbedtls_x509_buf* oid, const byte* want,
-    word32 len)
+int MbedOidIs(const mbedtls_x509_buf* oid, const byte* want, word32 len)
 {
     return oid->len == len && XMEMCMP(oid->p, want, len) == 0;
 }
@@ -1086,6 +1083,11 @@ static const MbedOidName mbedAttrs[] = {
     { MBED_OID("\x55\x04\x2D"), "uniqueIdentifier" }
 };
 
+const char* MbedAttrShortName(const mbedtls_x509_buf* oid)
+{
+    return MBED_OID_FIND(mbedAttrs, oid);
+}
+
 /* Appends oid in dotted decimal form. Nothing is appended on error. */
 static int MbedOidPrint(char** p, size_t* n, const mbedtls_x509_buf* oid)
 {
@@ -1242,7 +1244,7 @@ int mbedtls_x509_dn_gets(char* buf, size_t size, const mbedtls_x509_name* dn)
         hex = name->val.tag != MBEDTLS_ASN1_UTF8_STRING &&
             name->val.tag != MBEDTLS_ASN1_PRINTABLE_STRING &&
             name->val.tag != MBEDTLS_ASN1_IA5_STRING;
-        shortName = MBED_OID_FIND(mbedAttrs, &name->oid);
+        shortName = MbedAttrShortName(&name->oid);
         if (ret == 0 && shortName != NULL) {
             ret = MbedAdvance(XSNPRINTF(p, n, "%s=", shortName), &p, &n);
         }
