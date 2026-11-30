@@ -305,7 +305,7 @@ typedef struct mbedtls_ssl_context {
     int (*f_vrfy)(void*, mbedtls_x509_crt*, int, uint32_t*);
     void* p_vrfy;
     int verify_ret; /* the verify callback's error */
-    int peer_cert; /* the peer sent a certificate */
+    mbedtls_x509_crt peer_cert; /* the peer's chain, empty without one */
     uint32_t* chain_flags; /* of each certificate, while the chain is checked */
     int chain_len;
     mbedtls_ssl_user_data_t user_data;
@@ -399,6 +399,8 @@ int mbedtls_ssl_set_hostname(mbedtls_ssl_context* ssl, const char* hostname);
 int mbedtls_ssl_handshake(mbedtls_ssl_context* ssl);
 int mbedtls_ssl_is_handshake_over(mbedtls_ssl_context* ssl);
 uint32_t mbedtls_ssl_get_verify_result(const mbedtls_ssl_context* ssl);
+const mbedtls_x509_crt* mbedtls_ssl_get_peer_cert(
+    const mbedtls_ssl_context* ssl);
 const char* mbedtls_ssl_get_ciphersuite(const mbedtls_ssl_context* ssl);
 int mbedtls_ssl_get_ciphersuite_id_from_ssl(const mbedtls_ssl_context* ssl);
 const char* mbedtls_ssl_get_version(const mbedtls_ssl_context* ssl);

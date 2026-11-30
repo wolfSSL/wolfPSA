@@ -16,7 +16,11 @@ jobs:
       matrix:
         # The compatibility layer needs wolfSSL master, not a release
         wolfssl-ref: [ master ]
-        options: [ "", "MBEDTLS_THREADING_C=1 ASAN=1" ]
+        options:
+          - ""
+          - "MBEDTLS_THREADING_C=1 ASAN=1"
+          # Keep the peer's certificate on resume
+          - "WOLFSSL_CPPFLAGS='-DWOLFSSL_USER_SETTINGS -DSESSION_CERTS'"
 
     steps:
       - name: Check out wolfPSA

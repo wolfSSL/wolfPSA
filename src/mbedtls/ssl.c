@@ -391,6 +391,21 @@ static int MbedChainCA(const mbedtls_ssl_config* conf,
     return ret;
 }
 
+/* Keeps the chain the peer sent, for the verify callback and get_peer_cert */
+static int MbedPeerCertSet(mbedtls_ssl_context* ssl,
+    const WOLFSSL_X509_STORE_CTX* store)
+{
+    int ret = 0;
+    int i;
+
+    mbedtls_x509_crt_free(&ssl->peer_cert);
+    for (i = 0; ret == 0 && i < store->totalCerts; i++) {
+        ret = mbedtls_x509_crt_parse_der(&ssl->peer_cert,
+            store->certs[i].buffer, store->certs[i].length);
+    }
+    return ret;
+}
+
 /* As Mbed TLS does once it has checked the chain: calls the verify callback
  * for each certificate from the top down, with its flags and the certificates
  * the peer sent after it, the CA from the CA list first */
@@ -401,7 +416,6 @@ static int MbedVerifyChain(mbedtls_ssl_context* ssl,
     void* p_vrfy = ssl->p_vrfy;
     const uint32_t* chain = ssl->chain_flags;
     const int top = ssl->chain_len - 1;
-    mbedtls_x509_crt peer;
     mbedtls_x509_crt* ca = NULL;
     mbedtls_x509_crt* crt;
     uint32_t flags = 0;
@@ -414,12 +428,7 @@ static int MbedVerifyChain(mbedtls_ssl_context* ssl,
         f_vrfy = ssl->conf->f_vrfy;
         p_vrfy = ssl->conf->p_vrfy;
     }
-    mbedtls_x509_crt_init(&peer);
-    for (i = 0; f_vrfy != NULL && ret == 0 && i <= top; i++) {
-        ret = mbedtls_x509_crt_parse_der(&peer, store->certs[i].buffer,
-            store->certs[i].length);
-    }
-    if (f_vrfy != NULL && ret == 0 &&
+    if (f_vrfy != NULL &&
             (chain[top] & MBEDTLS_X509_BADCERT_NOT_TRUSTED) == 0) {
         ret = MbedChainCA(ssl->conf, &store->certs[top], &ca);
     }
@@ -432,14 +441,13 @@ static int MbedVerifyChain(mbedtls_ssl_context* ssl,
         usage = (depth == 0) ? (chain[0] & MBED_USAGE_FLAGS) : 0;
         flags = chain[depth] & ~usage;
         if (f_vrfy != NULL) {
-            for (crt = &peer, i = 0; i < depth; i++) {
+            for (crt = &ssl->peer_cert, i = 0; i < depth; i++) {
                 crt = crt->next;
             }
             ret = f_vrfy(p_vrfy, crt, depth, &flags);
         }
         ssl->verify_flags |= flags | usage;
     }
-    mbedtls_x509_crt_free(&peer);
 
     /* As in Mbed TLS, so it does not read as a failed verify */
     return (ret == MBEDTLS_ERR_X509_CERT_VERIFY_FAILED) ?
@@ -467,7 +475,6 @@ static int MbedVerifyCb(int preverify, WOLFSSL_X509_STORE_CTX* store)
     if (depth == store->totalCerts) {
         return 1;
     }
-    s->peer_cert = 1;
     if (s->chain_flags == NULL) {
         ret = MbedChainNew(s, store->totalCerts);
     }
@@ -484,6 +491,10 @@ static int MbedVerifyCb(int preverify, WOLFSSL_X509_STORE_CTX* store)
     }
 
     if (ret == 0) {
+        ret = MbedPeerCertSet(s, store);
+    }
+    /* As in Mbed TLS, VERIFY_NONE keeps the chain without checking it */
+    if (ret == 0 && s->authmode != MBEDTLS_SSL_VERIFY_NONE) {
         ret = MbedVerifyChain(s, store);
     }
     MbedChainFree(s);
@@ -546,8 +557,7 @@ void mbedtls_ssl_conf_authmode(mbedtls_ssl_config* conf, int authmode)
     conf->err[MBED_CONF_ERR_AUTHMODE] = 0;
     conf->authmode = authmode;
     if (conf->ctx != NULL) {
-        wolfSSL_CTX_set_verify(conf->ctx, modes[i].wolf,
-            (authmode == MBEDTLS_SSL_VERIFY_NONE) ? NULL : MbedVerifyCb);
+        wolfSSL_CTX_set_verify(conf->ctx, modes[i].wolf, MbedVerifyCb);
     }
 }
 
@@ -1039,6 +1049,7 @@ void mbedtls_ssl_free(mbedtls_ssl_context* ssl)
 
     if (ssl != NULL) {
         MbedChainFree(ssl);
+        mbedtls_x509_crt_free(&ssl->peer_cert);
         wolfSSL_free(ssl->ssl);
         XFREE(ssl->hostname, NULL, DYNAMIC_TYPE_DOMAIN);
         XMEMSET(ssl, 0, sizeof(*ssl));
@@ -1198,7 +1209,7 @@ static int MbedSslNew(mbedtls_ssl_context* ssl)
         ssl->verify_flags = 0;
         MbedChainFree(ssl);
         ssl->verify_ret = 0;
-        ssl->peer_cert = 0;
+        mbedtls_x509_crt_free(&ssl->peer_cert);
         ssl->io_err = 0;
         wolfSSL_SSLSetIORecv(ssl->ssl, MbedRecvCb);
         wolfSSL_SSLSetIOSend(ssl->ssl, MbedSendCb);
@@ -1379,6 +1390,25 @@ static int MbedSslStart(mbedtls_ssl_context* ssl)
     return ret;
 }
 
+/* As in Mbed TLS, a resumed session has only the peer's own certificate */
+static int MbedPeerCertResumed(mbedtls_ssl_context* ssl)
+{
+    int ret = 0;
+#ifdef SESSION_CERTS
+    WOLFSSL_X509_CHAIN* chain = wolfSSL_get_peer_chain(ssl->ssl);
+    const byte* der = wolfSSL_get_chain_cert(chain, 0);
+
+    if (ssl->peer_cert.raw.p == NULL && der != NULL &&
+            wolfSSL_session_reused(ssl->ssl)) {
+        ret = mbedtls_x509_crt_parse_der(&ssl->peer_cert, der,
+            (size_t)wolfSSL_get_chain_length(chain, 0));
+    }
+#else
+    (void)ssl;
+#endif /* SESSION_CERTS */
+    return ret;
+}
+
 int mbedtls_ssl_handshake(mbedtls_ssl_context* ssl)
 {
     int ret;
@@ -1390,7 +1420,8 @@ int mbedtls_ssl_handshake(mbedtls_ssl_context* ssl)
         return ret;
     }
     ret = wolfSSL_negotiate(ssl->ssl);
-    return (ret == WOLFSSL_SUCCESS) ? 0 : MbedSslErr(ssl, ret);
+    return (ret == WOLFSSL_SUCCESS) ? MbedPeerCertResumed(ssl) :
+        MbedSslErr(ssl, ret);
 }
 
 int mbedtls_ssl_is_handshake_over(mbedtls_ssl_context* ssl)
@@ -1422,12 +1453,25 @@ uint32_t mbedtls_ssl_get_verify_result(const mbedtls_ssl_context* ssl)
         return MBEDTLS_X509_BADCERT_SKIP_VERIFY;
     }
     /* With VERIFY_OPTIONAL, a client may send no certificate */
-    if (!ssl->peer_cert) {
+    if (ssl->peer_cert.raw.p == NULL) {
         return MBEDTLS_X509_BADCERT_MISSING;
     }
     /* A server keeps no verify result with a session it resumes */
     return wolfSSL_session_reused(ssl->ssl) ? MBEDTLS_X509_BADCERT_MISSING :
         0;
+}
+
+/* As in Mbed TLS, none until the handshake is over */
+const mbedtls_x509_crt* mbedtls_ssl_get_peer_cert(
+    const mbedtls_ssl_context* ssl)
+{
+    WOLFSSL_ENTER("mbedtls_ssl_get_peer_cert");
+
+    if (ssl == NULL || ssl->ssl == NULL || ssl->peer_cert.raw.p == NULL ||
+            !wolfSSL_is_init_finished(ssl->ssl)) {
+        return NULL;
+    }
+    return &ssl->peer_cert;
 }
 
 const char* mbedtls_ssl_get_ciphersuite(const mbedtls_ssl_context* ssl)

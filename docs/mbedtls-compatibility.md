@@ -39,14 +39,24 @@ of the TF-PSA-Crypto parts that every build has. See
   they return `MBEDTLS_ERR_SSL_FEATURE_UNAVAILABLE`. As TLS 1.3 resumes only
   with a ticket, `mbedtls_ssl_session_save` also returns it for a TLS 1.3
   session until the client, with `HAVE_SESSION_TICKET`, reads a ticket.
+- `mbedtls_ssl_get_peer_cert` returns NULL after a resumed handshake unless
+  wolfSSL has `SESSION_CERTS`, which wolfPSA's `user_settings.h` leaves out.
+  It makes each wolfSSL session about 160 KB larger in wolfPSA's build, and
+  each connection, each `mbedtls_ssl_session` and each of the 33 entries of
+  wolfSSL's static session cache has one. Even with it, a resumed session
+  keeps no peer certificate of `MAX_X509_SIZE` bytes or more, 9 KB with
+  ML-DSA. A TLS 1.3 server resumes from a ticket, with
+  `HAVE_SESSION_TICKET`, and then has the client's certificate only when
+  wolfSSL also has `OPENSSL_ALL` and `KEEP_PEER_CERT`, which put it in the
+  ticket.
 - TLS needs the X.509 API and wolfSSL's TLS with `HAVE_SNI`: without them,
   for example with `WOLFCRYPT_ONLY`, `MBEDTLS_SSL_TLS_C` is not defined.
   `MBEDTLS_NET_C` needs TLS and wolfSSL's socket I/O (no `WOLFSSL_USER_IO`).
   `MBEDTLS_PEM_PARSE_C` needs `MBEDTLS_BASE64_C`, which `NO_CODING` turns
   off.
-- The verify callbacks need `WOLFSSL_ALWAYS_VERIFY_CB`, which wolfPSA's
-  `user_settings.h` defines. A build with its own `USER_SETTINGS_PATH`
-  defines it too.
+- The verify callbacks and `mbedtls_ssl_get_peer_cert` need
+  `WOLFSSL_ALWAYS_VERIFY_CB`, which wolfPSA's `user_settings.h` defines. A
+  build with its own `USER_SETTINGS_PATH` defines it too.
 
 ## Currently supported
 
@@ -65,7 +75,7 @@ TLS:
   get_ciphersuite_id_from_ssl, get_version, get_version_number,
   get_bytes_avail, check_pending, read, write, get_record_expansion,
   send_alert_message, close_notify, set_user_data_p, set_user_data_n,
-  get_user_data_p, get_user_data_n
+  get_user_data_p, get_user_data_n, get_peer_cert
 - Cipher suite lookup: `mbedtls_ssl_list_ciphersuites`,
   `mbedtls_ssl_get_ciphersuite_name`, `mbedtls_ssl_get_ciphersuite_id`,
   `mbedtls_ssl_ciphersuite_from_id`, `mbedtls_ssl_ciphersuite_from_string`,
@@ -149,8 +159,6 @@ TF-PSA-Crypto, in every build:
 TLS:
 
 - Session tickets
-- The peer certificate (`mbedtls_ssl_get_peer_cert`), for certificate
-  pinning
 - CRLs through `mbedtls_ssl_conf_ca_chain`
 - ALPN (`mbedtls_ssl_conf_alpn_protocols`, `mbedtls_ssl_get_alpn_protocol`)
 - PSK and opaque keys
