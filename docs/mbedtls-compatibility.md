@@ -126,6 +126,7 @@ Mbed TLS 3.6, with `WOLFPSA_MBEDTLS_3`:
   and `MBEDTLS_PK_ECKEY`
 - `mbedtls_ecp_gen_key` and `mbedtls_rsa_gen_key` on a context from
   `mbedtls_pk_setup`, and `mbedtls_rsa_get_len`
+- `mbedtls_pk_write_pubkey`, with `MBEDTLS_PK_WRITE_C`
 - `mbedtls_high_level_strerr` and `mbedtls_low_level_strerr`
 - `mbedtls_oid_*`: get_attr_short_name, get_pk_alg, get_oid_by_pk_alg,
   get_ec_grp, get_oid_by_ec_grp (`MBEDTLS_X509_CRT_PARSE_C`)
@@ -137,6 +138,19 @@ TF-PSA-Crypto, in every build:
   PEM or DER, traditional or PKCS #8. Public keys are RSA, EC, X25519 and
   X448, PEM or DER, SubjectPublicKeyInfo or, for RSA, PKCS #1. EC keys are
   on the curves the PSA engine has.
+- `mbedtls_pk_write_*`: key_der, pubkey_der, key_pem, pubkey_pem, with
+  `MBEDTLS_PK_WRITE_C`. As in Mbed TLS, private keys are written as PKCS #1
+  or SEC1, also when parsed from PKCS #8, and public keys as
+  SubjectPublicKeyInfo, from a public or private key or a certificate's
+  `pk`. RSA keys need wolfCrypt's `WOLFSSL_KEY_TO_DER`, which
+  `WOLFSSL_KEY_GEN` turns on, and EC keys `HAVE_ECC_KEY_EXPORT`. wolfPSA's
+  `user_settings.h` has both. With neither, `MBEDTLS_PK_WRITE_C` is not
+  defined; with one, keys of the other type return
+  `MBEDTLS_ERR_PK_FEATURE_UNAVAILABLE`. The PEM functions need
+  `MBEDTLS_BASE64_C`. `mbedtls/pk.h` also has
+  `MBEDTLS_ERR_ASN1_BUF_TOO_SMALL`, and `MBEDTLS_MPI_MAX_SIZE` (1024, as
+  Mbed TLS's default) and `MBEDTLS_ECP_MAX_BYTES`, which applications use to
+  size the buffers.
 - `mbedtls_base64_*`: encode, decode
 - `mbedtls_md_*`: info_from_type, init, free, setup, clone, get_size,
   get_size_from_type, get_type, starts, update, finish, and `mbedtls_md`,
@@ -182,8 +196,8 @@ X.509:
 
 Other:
 
-- The rest of `mbedtls/pk.h`: key writing, sign and verify, PSA key
-  wrapping
+- The rest of `mbedtls/pk.h`: sign and verify, PSA key wrapping,
+  `mbedtls_pk_write_pubkey_psa`
 - The `mbedtls/asn1.h` functions. The header has the types and constants.
 - `mbedtls/asn1write.h`, `mbedtls/nist_kw.h` and `mbedtls/constant_time.h`
 - The rest of `mbedtls/psa_util.h`: `mbedtls_psa_get_random` and ECDSA
@@ -360,6 +374,12 @@ Other:
   for encrypted PEM. No `mbedtls_pem_write_buffer`.
 - `mbedtls_pk_parse_key` and `mbedtls_pk_parse_public_key` do not take
   encrypted keys or EC keys with a compressed public key.
+- `MBEDTLS_PEM_WRITE_C` is not defined, as there is no
+  `mbedtls_pem_write_buffer`, but `mbedtls_pk_write_key_pem` and
+  `mbedtls_pk_write_pubkey_pem` are there with `MBEDTLS_PK_WRITE_C`.
+- `mbedtls_pk_write_key_der` of an EC public key returns
+  `PSA_ERROR_NOT_SUPPORTED`, also with a buffer too small for the public
+  key and curve, where TF-PSA-Crypto returns `PSA_ERROR_BUFFER_TOO_SMALL`.
 - `mbedtls/md.h` has the public API only. The functions TF-PSA-Crypto
   declares only with `MBEDTLS_DECLARE_PRIVATE_IDENTIFIERS` are not
   implemented, such as `mbedtls_md_hmac_setup`, `mbedtls_md_hmac_starts`,
@@ -426,6 +446,12 @@ Mbed TLS 3.6:
 - `mbedtls_pk_info_from_type` returns NULL for `MBEDTLS_PK_ECKEY_DH`,
   `MBEDTLS_PK_ECDSA` and the other types. `mbedtls_pk_get_type` returns
   `MBEDTLS_PK_ECKEY` for EC, X25519 and X448 keys.
+- `mbedtls_pk_write_key_der` and `mbedtls_pk_write_key_pem` of a public key
+  return the 4.x codes, `PSA_ERROR_INVALID_HANDLE` for RSA and
+  `PSA_ERROR_NOT_SUPPORTED` for EC keys, where 3.6 returns
+  `MBEDTLS_ERR_RSA_BAD_INPUT_DATA` and `MBEDTLS_ERR_ECP_BAD_INPUT_DATA`. The
+  write functions return `MBEDTLS_ERR_PK_FEATURE_UNAVAILABLE` for a context
+  from `mbedtls_pk_setup` without a key.
 - `mbedtls_oid_get_ec_grp` and `mbedtls_oid_get_oid_by_ec_grp` know every
   curve of 3.6, where Mbed TLS knows only the curves in its build.
 
@@ -440,7 +466,8 @@ runs these against `libwolfpsa.a`. Each is also a target of its own;
 
 - `mbedtls-compat-unit`: `test/mbedtls_compat/error_test.c` checks
   `mbedtls_strerror`. `x509_crt_test.c`, `pk_test.c` and `pem_test.c` parse
-  Mbed TLS's test certificates and keys. `x509_crt_test.c` also runs the
+  Mbed TLS's test certificates and keys. `pk_test.c` also writes keys, with
+  the cases of Mbed TLS's pkwrite suite. `x509_crt_test.c` also runs the
   `x509_cert_info` cases of Mbed TLS's x509parse suite. `ssl_test.c` checks
   return codes, verify results and the verify callbacks, client and server
   in one process. `timing_test.c` checks the timers and `mbedtls_ms_time`,

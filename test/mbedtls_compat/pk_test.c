@@ -19,16 +19,21 @@
  * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1335, USA
  */
 
-/* Key parsing through the TF-PSA-Crypto 1.x API. The cases of
+/* Key parsing and writing through the TF-PSA-Crypto 1.x API. The cases of
  * mbedtls_pk_parse_keyfile and mbedtls_pk_parse_public_keyfile come from
  * TF-PSA-Crypto's tests/suites/test_suite_pkparse.data, those without a
- * password. Run from framework/data_files in an Mbed TLS checkout. */
+ * password, and the writing cases from test_suite_pkwrite.data. Run from
+ * framework/data_files in an Mbed TLS checkout. */
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <psa/crypto.h>
 #include <mbedtls/pk.h>
+#if defined(MBEDTLS_X509_CRT_PARSE_C)
+#include <mbedtls/x509_crt.h>
+#endif /* MBEDTLS_X509_CRT_PARSE_C */
 
 #define INVALID MBEDTLS_ERR_PK_KEY_INVALID_FORMAT
 #define ENCRYPTED MBEDTLS_ERR_PK_FEATURE_UNAVAILABLE
@@ -299,6 +304,250 @@ static void BadInput(void)
     mbedtls_pk_free(&pk);
 }
 
+#if defined(MBEDTLS_PK_WRITE_C)
+#define CERT(name) WOLFSSL_CERTS_DIR "/" name
+
+typedef int (*WriteKey)(const mbedtls_pk_context* ctx, unsigned char* buf,
+    size_t size);
+
+/* By public key, then by DER. PEM needs Base64. */
+static const WriteKey writers[2][2] = {
+#if defined(MBEDTLS_BASE64_C)
+    { mbedtls_pk_write_key_pem, mbedtls_pk_write_key_der },
+    { mbedtls_pk_write_pubkey_pem, mbedtls_pk_write_pubkey_der }
+#else
+    { NULL, mbedtls_pk_write_key_der },
+    { NULL, mbedtls_pk_write_pubkey_der }
+#endif /* MBEDTLS_BASE64_C */
+};
+
+/* Each file, parsed and written back, gives the same bytes. Cases from
+ * TF-PSA-Crypto's test_suite_pkwrite.data, except unsupported Brainpool
+ * and X25519/X448 private keys. PEM cases need Base64. */
+static const struct {
+    const char* file;
+    int pub;
+} writeCases[] = {
+    { "server1.pubkey.der", 1 },
+    { "rsa4096_pub.der", 1 },
+    { "ec_256_pub.der", 1 },
+    { "ec_521_pub.der", 1 },
+    { "ec_x25519_pub.der", 1 },
+    { "ec_x448_pub.der", 1 },
+    { "server1.key.der", 0 },
+    { "rsa4096_prv.der", 0 },
+    { "ec_256_prv.der", 0 },
+    { "ec_256_long_prv.der", 0 },
+    { "ec_521_prv.der", 0 },
+    { "ec_521_short_prv.der", 0 },
+    /* Not in TF-PSA-Crypto's cases */
+    { CERT("ca-ecc384-key.der"), 0 },
+#if defined(MBEDTLS_BASE64_C)
+    { "server1.pubkey", 1 },
+    { "rsa4096_pub.pem", 1 },
+    { "ec_256_pub.pem", 1 },
+    { "ec_521_pub.pem", 1 },
+    { "ec_x25519_pub.pem", 1 },
+    { "ec_x448_pub.pem", 1 },
+    { "server1.key", 0 },
+    { "rsa4096_prv.pem", 0 },
+    { "ec_256_prv.pem", 0 },
+    { "ec_256_long_prv.pem", 0 },
+    { "ec_521_prv.pem", 0 },
+    { "ec_521_short_prv.pem", 0 },
+    /* Not in TF-PSA-Crypto's cases */
+    { "ec_384_pub.pem", 1 },
+    { "ec_384_prv.pem", 0 }
+#endif /* MBEDTLS_BASE64_C */
+};
+
+/* Writing the private key, or with pub its public key, gives the file */
+static const struct {
+    const char* key;
+    const char* file;
+    int pub;
+} writeFromCases[] = {
+    /* TF-PSA-Crypto's cases of the public key of a private key */
+    { "server1.key.der", "server1.pubkey.der", 1 },
+    { "rsa4096_prv.der", "rsa4096_pub.der", 1 },
+    { "ec_256_prv.der", "ec_256_pub.der", 1 },
+    { "ec_521_prv.der", "ec_521_pub.der", 1 },
+    /* PKCS #8 is written as PKCS #1 or SEC1 */
+    { CERT("server-keyPkcs8.der"), CERT("server-key.der"), 0 },
+    { CERT("ecc-keyPkcs8.der"), CERT("ecc-key.der"), 0 },
+    { CERT("ecc-keyPkcs8.der"), CERT("ecc-keyPub.der"), 1 },
+    /* SEC1 without the public key, which Mbed TLS derives */
+    { CERT("ecc-privkey.der"), CERT("ecc-key.der"), 0 },
+    { CERT("ecc-privkey.der"), CERT("ecc-keyPub.der"), 1 },
+#if defined(MBEDTLS_BASE64_C)
+    { "ec_384_prv.pem", "ec_384_pub.pem", 1 },
+    { CERT("server-keyPkcs8.pem"), CERT("server-key.pem"), 0 }
+#endif /* MBEDTLS_BASE64_C */
+};
+
+static int ParseKey(mbedtls_pk_context* pk, const char* file, int pub)
+{
+    return pub ? mbedtls_pk_parse_public_keyfile(pk, file) :
+        mbedtls_pk_parse_keyfile(pk, file, NULL);
+}
+
+/* As TF-PSA-Crypto's pk_write_check_context(), each buffer size up to two
+ * bytes more than the file needs. DER is at the end of the buffer. PEM has
+ * a NUL after it, and the rest of the buffer is zeroed. */
+static int WriteCheck(const mbedtls_pk_context* pk, int pub, const char* file)
+{
+    static unsigned char exp[4096];
+    int der = strstr(file, ".der") != NULL;
+    size_t len = ReadFile(file, exp, sizeof(exp));
+    unsigned char* buf;
+    size_t size;
+    size_t i;
+    int ret;
+    int ok = len > 0;
+
+    if (!der) {
+        exp[len++] = '\0';
+    }
+    for (size = 1; ok && size <= len + 2; size++) {
+        buf = (unsigned char*)malloc(size);
+        ret = (buf == NULL) ? -1 : writers[pub][der](pk, buf, size);
+        if (size < len) {
+            ok = ret == PSA_ERROR_BUFFER_TOO_SMALL;
+        }
+        else if (der) {
+            ok = ret == (int)len && memcmp(buf + size - len, exp, len) == 0;
+        }
+        else {
+            ok = ret == 0 && memcmp(buf, exp, len) == 0;
+            for (i = len; ok && i < size; i++) {
+                ok = buf[i] == 0;
+            }
+        }
+        if (!ok) {
+            printf("buffer of %u bytes: returned %d\n", (unsigned)size, ret);
+        }
+        free(buf);
+    }
+    return ok;
+}
+
+static void Write(void)
+{
+    mbedtls_pk_context pk;
+    char name[256];
+    size_t i;
+
+    for (i = 0; i < sizeof(writeCases) / sizeof(writeCases[0]); i++) {
+        (void)snprintf(name, sizeof(name), "write %s", writeCases[i].file);
+        mbedtls_pk_init(&pk);
+        Check(ParseKey(&pk, writeCases[i].file, writeCases[i].pub) == 0 &&
+            WriteCheck(&pk, writeCases[i].pub, writeCases[i].file), name);
+        mbedtls_pk_free(&pk);
+    }
+    for (i = 0; i < sizeof(writeFromCases) / sizeof(writeFromCases[0]);
+            i++) {
+        (void)snprintf(name, sizeof(name), "write %s from %s",
+            writeFromCases[i].file, writeFromCases[i].key);
+        mbedtls_pk_init(&pk);
+        Check(ParseKey(&pk, writeFromCases[i].key, 0) == 0 &&
+            WriteCheck(&pk, writeFromCases[i].pub, writeFromCases[i].file),
+            name);
+        mbedtls_pk_free(&pk);
+    }
+}
+
+#if defined(MBEDTLS_X509_CRT_PARSE_C)
+/* The key of a parsed certificate, as curl writes it to pin it */
+static void WriteCert(void)
+{
+    static const struct {
+        const char* crt;
+        const char* file;
+    } certs[] = {
+        { "server1.der", "server1.pubkey.der" },
+        { CERT("server-ecc.der"), CERT("ecc-keyPub.der") },
+#if defined(MBEDTLS_BASE64_C)
+        { "server1.crt", "server1.pubkey" }
+#endif /* MBEDTLS_BASE64_C */
+    };
+    mbedtls_x509_crt crt;
+    char name[256];
+    size_t i;
+
+    for (i = 0; i < sizeof(certs) / sizeof(certs[0]); i++) {
+        (void)snprintf(name, sizeof(name), "write %s of %s", certs[i].file,
+            certs[i].crt);
+        mbedtls_x509_crt_init(&crt);
+        Check(mbedtls_x509_crt_parse_file(&crt, certs[i].crt) == 0 &&
+            WriteCheck(&crt.pk, 1, certs[i].file), name);
+        mbedtls_x509_crt_free(&crt);
+    }
+}
+#endif /* MBEDTLS_X509_CRT_PARSE_C */
+
+/* Error codes as in TF-PSA-Crypto. With an empty context, DER checks the
+ * buffer size first. Writing the private key of a public key returns what
+ * TF-PSA-Crypto's psa_export_key() returns. */
+static void WriteErrors(void)
+{
+    static const struct {
+        const char* file;
+        int ret;
+    } pubKeys[] = {
+        { RSA_PUB, PSA_ERROR_INVALID_HANDLE },
+        { EC_PUB, PSA_ERROR_NOT_SUPPORTED },
+        { X25519_PUB, PSA_ERROR_NOT_SUPPORTED }
+    };
+    unsigned char buf[1024];
+    mbedtls_pk_context pk;
+    size_t i;
+    size_t j;
+    int ok = 1;
+
+    mbedtls_pk_init(&pk);
+    for (i = 0; ok && i < 2; i++) {
+        for (j = 0; ok && j < 2; j++) {
+            ok = writers[i][j] == NULL ||
+                (writers[i][j](&pk, buf, sizeof(buf)) ==
+                    MBEDTLS_ERR_PK_FEATURE_UNAVAILABLE &&
+                writers[i][j](NULL, buf, sizeof(buf)) ==
+                    MBEDTLS_ERR_PK_FEATURE_UNAVAILABLE &&
+                writers[i][j](&pk, buf, 0) == (j ?
+                    PSA_ERROR_BUFFER_TOO_SMALL :
+                    MBEDTLS_ERR_PK_FEATURE_UNAVAILABLE));
+        }
+    }
+    Check(ok, "write an empty context");
+
+    for (i = 0; i < sizeof(pubKeys) / sizeof(pubKeys[0]); i++) {
+        (void)snprintf((char*)buf, sizeof(buf), "write the private key of %s",
+            pubKeys[i].file);
+        mbedtls_pk_init(&pk);
+        Check(mbedtls_pk_parse_public_keyfile(&pk, pubKeys[i].file) == 0 &&
+            mbedtls_pk_write_key_der(&pk, buf + 128, sizeof(buf) - 128) ==
+                pubKeys[i].ret &&
+#if defined(MBEDTLS_BASE64_C)
+            mbedtls_pk_write_key_pem(&pk, buf + 128, sizeof(buf) - 128) ==
+                pubKeys[i].ret &&
+#endif /* MBEDTLS_BASE64_C */
+            mbedtls_pk_write_pubkey_der(&pk, buf + 128, sizeof(buf) - 128) >
+                0, (const char*)buf);
+        mbedtls_pk_free(&pk);
+    }
+
+#if defined(MBEDTLS_BASE64_C)
+    /* PEM too small leaves the buffer as it was */
+    memset(buf, 0xA5, sizeof(buf));
+    Check(mbedtls_pk_parse_keyfile(&pk, EC_KEY, NULL) == 0 &&
+        mbedtls_pk_write_key_pem(&pk, buf, 0) == PSA_ERROR_BUFFER_TOO_SMALL &&
+        mbedtls_pk_write_key_pem(&pk, buf, 100) ==
+            PSA_ERROR_BUFFER_TOO_SMALL && buf[0] == 0xA5 && buf[99] == 0xA5,
+        "write PEM, buffer too small");
+    mbedtls_pk_free(&pk);
+#endif /* MBEDTLS_BASE64_C */
+}
+#endif /* MBEDTLS_PK_WRITE_C */
+
 int main(void)
 {
     if (psa_crypto_init() != PSA_SUCCESS) {
@@ -312,6 +561,13 @@ int main(void)
     CanDo();
     KeyDer();
     BadInput();
+#if defined(MBEDTLS_PK_WRITE_C)
+    Write();
+#if defined(MBEDTLS_X509_CRT_PARSE_C)
+    WriteCert();
+#endif /* MBEDTLS_X509_CRT_PARSE_C */
+    WriteErrors();
+#endif /* MBEDTLS_PK_WRITE_C */
     mbedtls_psa_crypto_free();
     return (fails == 0) ? 0 : 1;
 }

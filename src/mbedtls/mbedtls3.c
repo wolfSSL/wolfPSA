@@ -528,6 +528,23 @@ mbedtls_pk_type_t mbedtls_pk_get_type(const mbedtls_pk_context* ctx)
     return MBEDTLS_PK_NONE;
 }
 
+#if defined(MBEDTLS_PK_WRITE_C)
+int mbedtls_pk_write_pubkey(unsigned char** p, unsigned char* start,
+    const mbedtls_pk_context* key)
+{
+    int ret;
+
+    if (p == NULL || *p == NULL || start == NULL) {
+        return MBEDTLS_ERR_PK_BAD_INPUT_DATA;
+    }
+    ret = wolfPSA_MbedPkWriteDer(key, PK_FORM_PUBLIC, start, *p);
+    if (ret > 0) {
+        *p -= ret;
+    }
+    return ret;
+}
+#endif /* MBEDTLS_PK_WRITE_C */
+
 #if defined(HAVE_ECC) && defined(HAVE_ECC_KEY_EXPORT) && !defined(NO_ASN)
     #define MBED_ECP_GEN
 #endif /* HAVE_ECC && HAVE_ECC_KEY_EXPORT && !NO_ASN */
