@@ -473,6 +473,31 @@ static int ConfRng(void)
 #endif /* MBEDTLS_ENTROPY_C */
 #endif /* MBEDTLS_CTR_DRBG_C */
 
+#ifdef MBEDTLS_SSL_ALPN
+/* 3.6's type of the list. The assignment fails to compile with 4.x's. */
+static int ConfAlpn(void)
+{
+    static const char* protos[] = { "h2", "http/1.1", NULL };
+    int (*confAlpn)(mbedtls_ssl_config*, const char**) =
+        mbedtls_ssl_conf_alpn_protocols;
+    mbedtls_ssl_config conf;
+    mbedtls_ssl_context ssl;
+    int ok;
+
+    mbedtls_ssl_config_init(&conf);
+    mbedtls_ssl_init(&ssl);
+    ok = confAlpn(&conf, protos) == 0 &&
+        confAlpn(NULL, protos) == MBEDTLS_ERR_SSL_BAD_INPUT_DATA &&
+        mbedtls_ssl_config_defaults(&conf, MBEDTLS_SSL_IS_CLIENT,
+            MBEDTLS_SSL_TRANSPORT_STREAM, MBEDTLS_SSL_PRESET_DEFAULT) == 0 &&
+        mbedtls_ssl_setup(&ssl, &conf) == 0 &&
+        mbedtls_ssl_get_alpn_protocol(&ssl) == NULL;
+    mbedtls_ssl_free(&ssl);
+    mbedtls_ssl_config_free(&conf);
+    return ok;
+}
+#endif /* MBEDTLS_SSL_ALPN */
+
 /* The types that set up a context, as their keys' type */
 static int PkInfo(void)
 {
@@ -1148,6 +1173,9 @@ static const struct {
     { "ssl_conf_rng", ConfRng },
 #endif /* MBEDTLS_ENTROPY_C */
 #endif /* MBEDTLS_CTR_DRBG_C */
+#ifdef MBEDTLS_SSL_ALPN
+    { "ssl_conf_alpn_protocols", ConfAlpn },
+#endif /* MBEDTLS_SSL_ALPN */
     { "pk_info_from_type", PkInfo },
     { "pk_setup", PkSetup },
     { "pk_ec and pk_rsa of parsed keys", PkParsedKeys },

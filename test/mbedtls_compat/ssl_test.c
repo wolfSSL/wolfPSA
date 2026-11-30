@@ -2152,6 +2152,302 @@ static int ExportLimits(void)
 }
 #endif /* MBEDTLS_SSL_KEYING_MATERIAL_EXPORT */
 
+#ifdef MBEDTLS_SSL_ALPN
+static const char* const alpnH2[] = { "h2", "http/1.1", NULL };
+static const char* const alpnHttp[] = { "http/1.1", "h2", NULL };
+static const char* const alpnMqtt[] = { "x-amzn-mqtt-ca", NULL };
+
+/* Each end's list, the protocol both get, or the server's error */
+static const struct {
+    const char* const* cli;
+    const char* const* srv;
+    const char* want;
+    int srvRet;
+} alpns[] = {
+    { alpnH2, alpnH2, "h2", 0 },
+    { alpnHttp, alpnH2, "http/1.1", 0 },
+    { alpnH2, alpnHttp, "h2", 0 },
+    { alpnH2, NULL, NULL, 0 },
+    { NULL, alpnH2, NULL, 0 },
+    { alpnMqtt, alpnH2, NULL, MBEDTLS_ERR_SSL_NO_APPLICATION_PROTOCOL }
+};
+
+/* As in Mbed TLS, the protocol is a pointer into the end's own list */
+static int AlpnIs(const mbedtls_ssl_context* ssl, const char* want)
+{
+    const char* const* list = mbedtls_ssl_context_get_config(ssl)->alpn_list;
+    const char* got = mbedtls_ssl_get_alpn_protocol(ssl);
+
+    for (; got != NULL && list != NULL && *list != NULL; list++) {
+        if (got == *list) {
+            return want != NULL && strcmp(got, want) == 0;
+        }
+    }
+    return got == NULL && want == NULL;
+}
+
+static int AlpnConf(Peer* p, const char* const* protos)
+{
+    return protos == NULL ||
+        mbedtls_ssl_conf_alpn_protocols(&p->conf, protos) == 0;
+}
+
+/* The client's result after the server's no_application_protocol alert */
+static int AlpnAlert(int ret)
+{
+    WOLFSSL_ALERT_HISTORY alerts;
+
+    return ret == MBEDTLS_ERR_SSL_FATAL_ALERT_MESSAGE &&
+        wolfSSL_get_alert_history(cli.ssl.ssl, &alerts) == WOLFSSL_SUCCESS &&
+        alerts.last_rx.level == MBEDTLS_SSL_ALERT_LEVEL_FATAL &&
+        alerts.last_rx.code == MBEDTLS_SSL_ALERT_MSG_NO_APPLICATION_PROTOCOL;
+}
+
+/* The server's BIO blocks during the alert, then sends it or fails */
+static int AlpnAlertBlocked(mbedtls_ssl_protocol_version version,
+    int sendErr)
+{
+    int want = (sendErr != 0) ? sendErr :
+        MBEDTLS_ERR_SSL_NO_APPLICATION_PROTOCOL;
+    int ok = PeersVersion(version) && AlpnConf(&cli, alpnMqtt) &&
+        AlpnConf(&srv, alpnH2) &&
+        mbedtls_ssl_handshake(&cli.ssl) == MBEDTLS_ERR_SSL_WANT_READ;
+
+    if (ok) {
+        srv.sendRoom = 3;
+        ok = mbedtls_ssl_handshake(&srv.ssl) == MBEDTLS_ERR_SSL_WANT_WRITE &&
+            toClient.len == 3 &&
+            mbedtls_ssl_handshake(&srv.ssl) == MBEDTLS_ERR_SSL_WANT_WRITE &&
+            mbedtls_ssl_handshake(&cli.ssl) == MBEDTLS_ERR_SSL_WANT_READ;
+        srv.sendRoom = -1;
+        srv.sendErr = sendErr;
+        ok = ok && mbedtls_ssl_handshake(&srv.ssl) == want &&
+            (sendErr != 0 || AlpnAlert(mbedtls_ssl_handshake(&cli.ssl)));
+    }
+    PeerFree(&cli);
+    PeerFree(&srv);
+    return ok;
+}
+
+static int AlpnVersion(mbedtls_ssl_protocol_version version)
+{
+    size_t i;
+    int c = 0;
+    int s = 0;
+    int ok = 1;
+
+    for (i = 0; ok && i < sizeof(alpns) / sizeof(alpns[0]); i++) {
+        ok = PeersVersion(version) && AlpnConf(&cli, alpns[i].cli) &&
+            AlpnConf(&srv, alpns[i].srv);
+        if (ok) {
+            c = Handshake(&s);
+            ok = s == alpns[i].srvRet &&
+                ((s == 0) ? c == 0 : AlpnAlert(c)) &&
+                AlpnIs(&cli.ssl, alpns[i].want) &&
+                AlpnIs(&srv.ssl, alpns[i].want);
+        }
+        if (!ok) {
+            printf("FAIL: ALPN case %zu: client %d, server %d\n", i, c, s);
+        }
+        PeerFree(&cli);
+        PeerFree(&srv);
+    }
+    return ok && AlpnAlertBlocked(version, 0) &&
+        AlpnAlertBlocked(version, MBEDTLS_ERR_NET_SEND_FAILED);
+}
+
+#ifdef MBEDTLS_SSL_PROTO_TLS1_2
+static int AlpnTls12(void)
+{
+    return AlpnVersion(MBEDTLS_SSL_VERSION_TLS1_2);
+}
+#endif /* MBEDTLS_SSL_PROTO_TLS1_2 */
+
+/* A handshake on new connection objects, which have no protocol before it */
+static int AlpnHandshake(const char* want)
+{
+    int s;
+
+    memset(&toClient, 0, sizeof(toClient));
+    memset(&toServer, 0, sizeof(toServer));
+    return mbedtls_ssl_get_alpn_protocol(&cli.ssl) == NULL &&
+        mbedtls_ssl_get_alpn_protocol(&srv.ssl) == NULL &&
+        Handshake(&s) == 0 && s == 0 && AlpnIs(&cli.ssl, want) &&
+        AlpnIs(&srv.ssl, want);
+}
+
+#ifdef MBEDTLS_SSL_PROTO_TLS1_3
+static int AlpnTls13(void)
+{
+    return AlpnVersion(MBEDTLS_SSL_VERSION_TLS1_3);
+}
+
+#if defined(PSA_WANT_ECC_SECP_R1_256) && defined(PSA_WANT_ECC_SECP_R1_384)
+/* The start of a HelloRetryRequest's random, RFC 8446 4.1.3 */
+#define HRR_RANDOM "\xCF\x21\xAD\x74\xE5\x9A\x61\x11"
+
+/* The server picks again from the ClientHello after a HelloRetryRequest */
+static int AlpnRetry(void)
+{
+    int cliGroups[] = { WOLFSSL_ECC_SECP256R1, WOLFSSL_ECC_SECP384R1 };
+    int srvGroups[] = { WOLFSSL_ECC_SECP384R1 };
+    int s;
+    int ok = PeersVersion(MBEDTLS_SSL_VERSION_TLS1_3) &&
+        wolfSSL_CTX_set_groups(cli.conf.ctx, cliGroups, 2) ==
+            WOLFSSL_SUCCESS &&
+        wolfSSL_CTX_set_groups(srv.conf.ctx, srvGroups, 1) ==
+            WOLFSSL_SUCCESS &&
+        mbedtls_ssl_conf_alpn_protocols(&cli.conf, alpnHttp) == 0 &&
+        mbedtls_ssl_conf_alpn_protocols(&srv.conf, alpnH2) == 0 &&
+        mbedtls_ssl_handshake(&cli.ssl) == MBEDTLS_ERR_SSL_WANT_READ &&
+        mbedtls_ssl_handshake(&srv.ssl) == MBEDTLS_ERR_SSL_WANT_READ &&
+        PipeHas(&toClient, HRR_RANDOM) &&
+        Handshake(&s) == 0 && s == 0 && AlpnIs(&cli.ssl, "http/1.1") &&
+        AlpnIs(&srv.ssl, "http/1.1");
+
+    PeerFree(&cli);
+    PeerFree(&srv);
+    return ok;
+}
+#endif /* PSA_WANT_ECC_SECP_R1_256 && PSA_WANT_ECC_SECP_R1_384 */
+#endif /* MBEDTLS_SSL_PROTO_TLS1_3 */
+
+/* Each new connection has the list: setup, reset, new host name */
+static int AlpnNewConnection(void)
+{
+    int ok;
+
+    PeerInit(&cli, MBEDTLS_SSL_IS_CLIENT);
+    ok = PeerNew(&srv, MBEDTLS_SSL_IS_SERVER, MBEDTLS_SSL_VERIFY_NONE, 0,
+            NULL) == 0 &&
+        mbedtls_ssl_conf_alpn_protocols(&srv.conf, alpnH2) == 0 &&
+        mbedtls_ssl_config_defaults(&cli.conf, MBEDTLS_SSL_IS_CLIENT,
+            MBEDTLS_SSL_TRANSPORT_STREAM, MBEDTLS_SSL_PRESET_DEFAULT) == 0 &&
+        mbedtls_ssl_conf_alpn_protocols(&cli.conf, alpnHttp) == 0;
+    if (ok) {
+        mbedtls_ssl_conf_ca_chain(&cli.conf, &ca, NULL);
+        ok = mbedtls_ssl_setup(&cli.ssl, &cli.conf) == 0 &&
+            mbedtls_ssl_set_hostname(&cli.ssl, HOST_NAME) == 0 &&
+            AlpnHandshake("http/1.1") &&
+            mbedtls_ssl_session_reset(&cli.ssl) == 0 &&
+            mbedtls_ssl_session_reset(&srv.ssl) == 0 &&
+            AlpnHandshake("http/1.1") &&
+            mbedtls_ssl_session_reset(&cli.ssl) == 0 &&
+            mbedtls_ssl_session_reset(&srv.ssl) == 0 &&
+            mbedtls_ssl_set_hostname(&cli.ssl, HOST_NAME) == 0 &&
+            AlpnHandshake("http/1.1");
+    }
+    PeerFree(&cli);
+    PeerFree(&srv);
+    return ok;
+}
+
+/* 65535 bytes of extensions, less the ALPN extension's headers */
+#define ALPN_LIST_MAX (MBEDTLS_SSL_MAX_ALPN_LIST_LEN - 6)
+
+/* Name and list limits. A failed call keeps the list set before. */
+static int AlpnInput(void)
+{
+    /* 256 bytes: name + 1 is the longest name */
+    static char name[MBEDTLS_SSL_MAX_ALPN_NAME_LEN + 2];
+    static const char* const tooLong[] = { name, NULL };
+    static const char* const longest[] = { name + 1, NULL };
+    static const char* const empty[] = { "h2", "", NULL };
+    static const char* const comma[] = { "h2,http/1.1", NULL };
+    /* As many longest names as fit, then one that fills the rest */
+    static const char* most[ALPN_LIST_MAX /
+        (MBEDTLS_SSL_MAX_ALPN_NAME_LEN + 1) + 2];
+    static const char* many[WOLFSSL_MAX_ALPN_NUMBER + 2];
+    const size_t n = sizeof(most) / sizeof(most[0]) - 2;
+    const char* rest = name + sizeof(name) -
+        (ALPN_LIST_MAX - n * (MBEDTLS_SSL_MAX_ALPN_NAME_LEN + 1));
+    size_t i;
+    int ok;
+
+    memset(name, 'a', sizeof(name) - 1);
+    for (i = 0; i < n; i++) {
+        most[i] = name + 1;
+    }
+    most[n] = rest;
+    for (i = 0; i < sizeof(many) / sizeof(many[0]) - 1; i++) {
+        many[i] = "a";
+    }
+    ok = mbedtls_ssl_conf_alpn_protocols(NULL, alpnH2) ==
+            MBEDTLS_ERR_SSL_BAD_INPUT_DATA &&
+        mbedtls_ssl_get_alpn_protocol(NULL) == NULL &&
+        PeerNew(&cli, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_VERIFY_NONE, 0,
+            NULL) == 0 &&
+        PeerNew(&srv, MBEDTLS_SSL_IS_SERVER, MBEDTLS_SSL_VERIFY_NONE, 0,
+            NULL) == 0 &&
+        mbedtls_ssl_conf_alpn_protocols(&cli.conf, most) == 0 &&
+        mbedtls_ssl_conf_alpn_protocols(&cli.conf, longest) == 0 &&
+        mbedtls_ssl_conf_alpn_protocols(&srv.conf, longest) == 0;
+    most[n] = rest - 1;
+    ok = ok &&
+        mbedtls_ssl_conf_alpn_protocols(&cli.conf, empty) ==
+            MBEDTLS_ERR_SSL_BAD_INPUT_DATA &&
+        mbedtls_ssl_conf_alpn_protocols(&cli.conf, tooLong) ==
+            MBEDTLS_ERR_SSL_BAD_INPUT_DATA &&
+        mbedtls_ssl_conf_alpn_protocols(&cli.conf, most) ==
+            MBEDTLS_ERR_SSL_BAD_INPUT_DATA &&
+        mbedtls_ssl_conf_alpn_protocols(&cli.conf, comma) ==
+            MBEDTLS_ERR_SSL_BAD_INPUT_DATA &&
+        mbedtls_ssl_conf_alpn_protocols(&cli.conf, many) ==
+            MBEDTLS_ERR_SSL_BAD_INPUT_DATA &&
+        AlpnHandshake(name + 1) &&
+        mbedtls_ssl_session_reset(&cli.ssl) == 0 &&
+        mbedtls_ssl_session_reset(&srv.ssl) == 0 &&
+        mbedtls_ssl_conf_alpn_protocols(&cli.conf, NULL) == 0 &&
+        AlpnHandshake(NULL);
+    PeerFree(&cli);
+    PeerFree(&srv);
+    return ok;
+}
+
+/* A new client context from cli.conf. *n gets the setup's allocations. */
+static int AlpnSetup(int* n)
+{
+    int ret;
+
+    mbedtls_ssl_free(&cli.ssl);
+    mbedtls_ssl_init(&cli.ssl);
+    mbedtls_ssl_set_bio(&cli.ssl, &cli, PipeSend, PipeRecv, NULL);
+    allocs = 0;
+    ret = mbedtls_ssl_setup(&cli.ssl, &cli.conf);
+    *n = allocs;
+    return ret;
+}
+
+/* Each allocation the list adds to setup fails in turn */
+static int AlpnNoMemory(void)
+{
+    wolfSSL_Free_cb ff;
+    wolfSSL_Realloc_cb rf;
+    int before = 0;
+    int n = 0;
+    int ok = PeerNew(&cli, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_VERIFY_NONE, 0,
+            NULL) == 0 &&
+        PeerNew(&srv, MBEDTLS_SSL_IS_SERVER, MBEDTLS_SSL_VERIFY_NONE, 0,
+            NULL) == 0 &&
+        mbedtls_ssl_conf_alpn_protocols(&srv.conf, alpnH2) == 0;
+
+    (void)wolfSSL_GetAllocators(&realMalloc, &ff, &rf);
+    (void)wolfSSL_SetAllocators(FailMalloc, ff, rf);
+    ok = ok && AlpnSetup(&before) == 0 &&
+        mbedtls_ssl_conf_alpn_protocols(&cli.conf, alpnHttp) == 0 &&
+        AlpnSetup(&n) == 0 && n > before;
+    for (failAt = before + 1; ok && failAt <= n; failAt++) {
+        ok = AlpnSetup(&n) == MBEDTLS_ERR_SSL_ALLOC_FAILED;
+    }
+    failAt = 0;
+    (void)wolfSSL_SetAllocators(realMalloc, ff, rf);
+    ok = ok && AlpnSetup(&n) == 0 && AlpnHandshake("http/1.1");
+    PeerFree(&cli);
+    PeerFree(&srv);
+    return ok;
+}
+#endif /* MBEDTLS_SSL_ALPN */
+
 /* The tests below change the config between mbedtls_ssl_setup and the
  * handshake, which Mbed TLS reads the config in */
 
@@ -3689,6 +3985,20 @@ static const struct {
     { "key export, TLS 1.3", ExportTls13 },
     { "key export, input limits", ExportLimits },
 #endif /* MBEDTLS_SSL_KEYING_MATERIAL_EXPORT */
+#ifdef MBEDTLS_SSL_ALPN
+#ifdef MBEDTLS_SSL_PROTO_TLS1_2
+    { "ALPN, TLS 1.2", AlpnTls12 },
+#endif /* MBEDTLS_SSL_PROTO_TLS1_2 */
+#ifdef MBEDTLS_SSL_PROTO_TLS1_3
+    { "ALPN, TLS 1.3", AlpnTls13 },
+#if defined(PSA_WANT_ECC_SECP_R1_256) && defined(PSA_WANT_ECC_SECP_R1_384)
+    { "ALPN, TLS 1.3 HelloRetryRequest", AlpnRetry },
+#endif /* PSA_WANT_ECC_SECP_R1_256 && PSA_WANT_ECC_SECP_R1_384 */
+#endif /* MBEDTLS_SSL_PROTO_TLS1_3 */
+    { "ALPN on each new connection object", AlpnNewConnection },
+    { "ALPN, bad input", AlpnInput },
+    { "ALPN, each allocation of setup fails", AlpnNoMemory },
+#endif /* MBEDTLS_SSL_ALPN */
     { "client certificate set after setup", ClientCertAfterSetup },
     { "server certificate replaced after setup", ServerCertReplaced },
     { "cipher suites set after setup", SuitesAfterSetup },

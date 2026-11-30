@@ -137,6 +137,8 @@ static int MbedSslCallErr(const mbedtls_ssl_context* ssl, int ret)
         { WOLFSSL_ERROR_WANT_WRITE, MBEDTLS_ERR_SSL_WANT_WRITE },
         { WOLFSSL_ERROR_ZERO_RETURN, MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY },
         { WC_NO_ERR_TRACE(SOCKET_PEER_CLOSED_E), MBEDTLS_ERR_SSL_CONN_EOF },
+        { WC_NO_ERR_TRACE(UNKNOWN_ALPN_PROTOCOL_NAME_E),
+            MBEDTLS_ERR_SSL_NO_APPLICATION_PROTOCOL },
         { WC_NO_ERR_TRACE(NO_PEER_CERT), MBEDTLS_ERR_SSL_NO_CLIENT_CERTIFICATE }
     };
     int err = wolfSSL_get_error(ssl->ssl, ret);
@@ -621,6 +623,40 @@ static void MbedConfCAs(mbedtls_ssl_config* conf)
     conf->err[MBED_CONF_ERR_CA] = ret;
 }
 
+#ifdef MBEDTLS_SSL_ALPN
+/* The config's list, joined with the commas wolfSSL_UseALPN() splits on */
+static int MbedSetAlpn(WOLFSSL* ssl, const mbedtls_ssl_config* conf)
+{
+    const char* const* p;
+    char* list;
+    size_t len = 0;
+    size_t n;
+    int ret;
+
+    for (p = conf->alpn_list; p != NULL && *p != NULL; p++) {
+        len += XSTRLEN(*p) + 1;
+    }
+    if (len == 0) {
+        return 0;
+    }
+    list = (char*)XMALLOC(len, NULL, DYNAMIC_TYPE_ALPN);
+    if (list == NULL) {
+        return MBEDTLS_ERR_SSL_ALLOC_FAILED;
+    }
+    len = 0;
+    for (p = conf->alpn_list; *p != NULL; p++) {
+        n = XSTRLEN(*p);
+        XMEMCPY(list + len, *p, n);
+        len += n;
+        list[len++] = ',';
+    }
+    ret = MbedRet(wolfSSL_UseALPN(ssl, list, (word32)(len - 1),
+        WOLFSSL_ALPN_FAILED_ON_MISMATCH), MBEDTLS_ERR_SSL_ALLOC_FAILED);
+    XFREE(list, NULL, DYNAMIC_TYPE_ALPN);
+    return ret;
+}
+#endif /* MBEDTLS_SSL_ALPN */
+
 int mbedtls_ssl_config_defaults(mbedtls_ssl_config* conf,
     int endpoint, int transport, int preset)
 {
@@ -859,6 +895,41 @@ void mbedtls_ssl_conf_ciphersuites(mbedtls_ssl_config* conf,
         conf->changes++;
     }
 }
+
+#ifdef MBEDTLS_SSL_ALPN
+/* The names and their length bytes, after the extension's headers */
+#define MBED_ALPN_LIST_MAX \
+    (MBEDTLS_SSL_MAX_ALPN_LIST_LEN - HELLO_EXT_SZ - OPAQUE16_LEN)
+
+/* Keeps the caller's pointer, not a copy. NULL clears the list. */
+int mbedtls_ssl_conf_alpn_protocols(mbedtls_ssl_config* conf,
+    const char* const* protos)
+{
+    const char* const* p;
+    size_t len;
+    size_t total = 0;
+
+    WOLFSSL_ENTER("mbedtls_ssl_conf_alpn_protocols");
+
+    if (conf == NULL) {
+        return MBEDTLS_ERR_SSL_BAD_INPUT_DATA;
+    }
+    for (p = protos; p != NULL && *p != NULL; p++) {
+        len = XSTRLEN(*p);
+        total += len + 1;
+        /* wolfSSL_UseALPN() takes the names joined with commas */
+        if (len == 0 || len > MBEDTLS_SSL_MAX_ALPN_NAME_LEN ||
+                total > MBED_ALPN_LIST_MAX ||
+                XSTRSTR(*p, ",") != NULL ||
+                p - protos >= WOLFSSL_MAX_ALPN_NUMBER) {
+            return MBEDTLS_ERR_SSL_BAD_INPUT_DATA;
+        }
+    }
+    conf->alpn_list = protos;
+    conf->changes++;
+    return 0;
+}
+#endif /* MBEDTLS_SSL_ALPN */
 
 void mbedtls_ssl_conf_cert_profile(mbedtls_ssl_config* conf,
     const mbedtls_x509_crt_profile* profile)
@@ -1231,6 +1302,11 @@ static int MbedSslNew(mbedtls_ssl_context* ssl)
     if (ret == 0) {
         ret = MbedSetMaxFrag(ssl->ssl, ssl->conf);
     }
+#ifdef MBEDTLS_SSL_ALPN
+    if (ret == 0) {
+        ret = MbedSetAlpn(ssl->ssl, ssl->conf);
+    }
+#endif /* MBEDTLS_SSL_ALPN */
     if (ret == 0 && session != NULL) {
         /* One that expired since gets a full handshake, as in Mbed TLS */
         (void)wolfSSL_set_session(ssl->ssl, session);
@@ -1409,6 +1485,13 @@ static void MbedPeerCertResumed(mbedtls_ssl_context* ssl)
 #endif /* SESSION_CERTS */
 }
 
+/* wolfSSL's fatal alert is not all sent */
+static int MbedAlertPending(const WOLFSSL* s)
+{
+    return s->alert_history.last_tx.level == alert_fatal &&
+        s->buffers.outputBuffer.length > 0;
+}
+
 int mbedtls_ssl_handshake(mbedtls_ssl_context* ssl)
 {
     int ret;
@@ -1419,12 +1502,22 @@ int mbedtls_ssl_handshake(mbedtls_ssl_context* ssl)
     if (ret != 0) {
         return ret;
     }
-    ret = wolfSSL_negotiate(ssl->ssl);
-    if (ret != WOLFSSL_SUCCESS) {
-        return MbedSslErr(ssl, ret);
+    if (MbedAlertPending(ssl->ssl)) {
+        (void)SendBuffered(ssl->ssl);
+        ret = WOLFSSL_FATAL_ERROR;
     }
-    MbedPeerCertResumed(ssl);
-    return 0;
+    else {
+        ret = wolfSSL_negotiate(ssl->ssl);
+        if (ret == WOLFSSL_SUCCESS) {
+            MbedPeerCertResumed(ssl);
+            return 0;
+        }
+    }
+    /* As in Mbed TLS, WANT_WRITE until the fatal alert is sent */
+    if (MbedAlertPending(ssl->ssl)) {
+        return (ssl->io_err != 0) ? ssl->io_err : MBEDTLS_ERR_SSL_WANT_WRITE;
+    }
+    return MbedSslErr(ssl, ret);
 }
 
 int mbedtls_ssl_is_handshake_over(mbedtls_ssl_context* ssl)
@@ -1497,6 +1590,31 @@ int mbedtls_ssl_get_ciphersuite_id_from_ssl(const mbedtls_ssl_context* ssl)
     }
     return wolfSSL_get_current_cipher_suite(ssl->ssl);
 }
+
+#ifdef MBEDTLS_SSL_ALPN
+/* As in Mbed TLS, the name in the config's list */
+const char* mbedtls_ssl_get_alpn_protocol(const mbedtls_ssl_context* ssl)
+{
+    const char* const* proto;
+    char* name;
+    word16 len;
+
+    WOLFSSL_ENTER("mbedtls_ssl_get_alpn_protocol");
+
+    if (ssl == NULL || ssl->ssl == NULL ||
+            wolfSSL_ALPN_GetProtocol(ssl->ssl, &name, &len) !=
+            WOLFSSL_SUCCESS) {
+        return NULL;
+    }
+    for (proto = ssl->conf->alpn_list; proto != NULL && *proto != NULL;
+            proto++) {
+        if (XSTRLEN(*proto) == len && XMEMCMP(*proto, name, len) == 0) {
+            return *proto;
+        }
+    }
+    return NULL;
+}
+#endif /* MBEDTLS_SSL_ALPN */
 
 const char* mbedtls_ssl_get_version(const mbedtls_ssl_context* ssl)
 {
