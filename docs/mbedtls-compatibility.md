@@ -149,8 +149,8 @@ TF-PSA-Crypto, in every build:
   `MBEDTLS_ERR_PK_FEATURE_UNAVAILABLE`. The PEM functions need
   `MBEDTLS_BASE64_C`. `mbedtls/pk.h` also has
   `MBEDTLS_ERR_ASN1_BUF_TOO_SMALL`, and `MBEDTLS_MPI_MAX_SIZE` (1024, as
-  Mbed TLS's default) and `MBEDTLS_ECP_MAX_BYTES`, which applications use to
-  size the buffers.
+  Mbed TLS's default) and `MBEDTLS_ECP_MAX_BYTES` (1 without EC curves, as
+  in Mbed TLS), which applications use to size the buffers.
 - `mbedtls_base64_*`: encode, decode
 - `mbedtls_md_*`: info_from_type, init, free, setup, clone, get_size,
   get_size_from_type, get_type, starts, update, finish, and `mbedtls_md`,
@@ -452,6 +452,9 @@ Mbed TLS 3.6:
   `MBEDTLS_ERR_RSA_BAD_INPUT_DATA` and `MBEDTLS_ERR_ECP_BAD_INPUT_DATA`. The
   write functions return `MBEDTLS_ERR_PK_FEATURE_UNAVAILABLE` for a context
   from `mbedtls_pk_setup` without a key.
+- `MBEDTLS_ERR_ASN1_BUF_TOO_SMALL` and `MBEDTLS_ERR_BASE64_BUFFER_TOO_SMALL`
+  are the 4.x `PSA_ERROR_BUFFER_TOO_SMALL` (-138), where 3.6 has -0x006C
+  and -0x002A.
 - `mbedtls_oid_get_ec_grp` and `mbedtls_oid_get_oid_by_ec_grp` know every
   curve of 3.6, where Mbed TLS knows only the curves in its build.
 

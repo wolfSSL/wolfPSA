@@ -55,7 +55,12 @@
 #if !defined(MBEDTLS_MPI_MAX_SIZE)
 #define MBEDTLS_MPI_MAX_SIZE  1024
 #endif /* !MBEDTLS_MPI_MAX_SIZE */
+#if PSA_VENDOR_ECC_MAX_CURVE_BITS > 0
 #define MBEDTLS_ECP_MAX_BYTES PSA_BITS_TO_BYTES(PSA_VENDOR_ECC_MAX_CURVE_BITS)
+#else
+/* As Mbed TLS without EC, so arrays of this size still build */
+#define MBEDTLS_ECP_MAX_BYTES 1
+#endif /* PSA_VENDOR_ECC_MAX_CURVE_BITS > 0 */
 
 #if defined(PSA_WANT_ALG_DETERMINISTIC_ECDSA)
     #define MBEDTLS_PK_ALG_ECDSA(hash_alg) PSA_ALG_DETERMINISTIC_ECDSA(hash_alg)

@@ -591,7 +591,7 @@ static int PkEccToDer(const mbedtls_pk_context* ctx, int form, byte** der,
     word32 idx = 0;
     int ret;
 
-    ecc = wc_ecc_key_new(NULL);
+    ecc = wc_ecc_key_new_ex(NULL, wolfPSA_GetDefaultDevID());
     if (ecc == NULL) {
         return MEMORY_E;
     }
@@ -685,14 +685,14 @@ typedef struct {
 /* As Mbed TLS, private keys are PKCS #1 for RSA and SEC1 for EC */
 static const PkWriter pkWriters[] = {
 #ifdef PK_WRITE_RSA
-    { PK_TYPE_RSA, 0, PkRsaToDer, 0, PK_PEM_BEGIN("RSA PRIVATE KEY"),
-        PK_PEM_END("RSA PRIVATE KEY") },
+    { PK_TYPE_RSA, 0, PkRsaToDer, MBEDTLS_ERR_PK_FEATURE_UNAVAILABLE,
+        PK_PEM_BEGIN("RSA PRIVATE KEY"), PK_PEM_END("RSA PRIVATE KEY") },
     { PK_TYPE_RSA_PUBLIC, 0, PkRsaToDer, PSA_ERROR_INVALID_HANDLE, NULL,
         NULL },
 #endif /* PK_WRITE_RSA */
 #ifdef PK_WRITE_ECC
-    { PK_TYPE_ECC, 0, PkEccToDer, 0, PK_PEM_BEGIN("EC PRIVATE KEY"),
-        PK_PEM_END("EC PRIVATE KEY") },
+    { PK_TYPE_ECC, 0, PkEccToDer, MBEDTLS_ERR_PK_FEATURE_UNAVAILABLE,
+        PK_PEM_BEGIN("EC PRIVATE KEY"), PK_PEM_END("EC PRIVATE KEY") },
     { PK_TYPE_ECC_PUBLIC, 0, PkEccToDer, PSA_ERROR_NOT_SUPPORTED, NULL,
         NULL },
 #endif /* PK_WRITE_ECC */
@@ -781,7 +781,7 @@ int mbedtls_pk_write_pubkey_der(const mbedtls_pk_context* ctx,
 }
 
 #if defined(MBEDTLS_BASE64_C)
-/* Write bytes from begin to end to buf, NUL terminated, rest of buf zeroed. */
+/* der as PEM between begin and end, NUL terminated, rest of buf zeroed */
 static int PkDerToPem(const char* begin, const char* end, const byte* der,
     word32 derLen, unsigned char* buf, size_t size)
 {
