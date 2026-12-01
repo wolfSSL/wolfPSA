@@ -42,12 +42,14 @@
 #include <mbedtls/error.h>
 #include <mbedtls/md.h>
 #include <mbedtls/net_sockets.h>
+#include <mbedtls/oid.h>
 #include <mbedtls/pem.h>
 #include <mbedtls/pk.h>
 #include <mbedtls/rsa.h>
 #include <mbedtls/ssl.h>
 #include <mbedtls/threading.h>
 #include <mbedtls/x509.h>
+#include "mbedtls_compat_internal.h"
 
 /* The high-level part of a code; the rest is the low-level part */
 #define MBED_ERR_HIGH 0xFF80U
@@ -96,6 +98,7 @@ static const struct {
     MBED_ERR(NET, CONN_RESET, "Connection was reset by peer"),
     MBED_ERR(NET, UNKNOWN_HOST,
         "Failed to get an IP address for the given hostname"),
+    MBED_ERR(OID, NOT_FOUND, "OID is not found"),
     MBED_ERR(PEM, NO_HEADER_FOOTER_PRESENT, "No PEM header or footer found"),
     MBED_ERR(PEM, INVALID_DATA, "PEM string is not as expected"),
     MBED_ERR(PEM, INVALID_ENC_IV, "RSA IV is not in hex-format"),
@@ -240,17 +243,37 @@ static const struct {
         "too long or the vrfy callback failed")
 };
 
+/* errnum without its sign */
+static unsigned int MbedErrCode(int errnum)
+{
+    return (errnum < 0) ? 0U - (unsigned int)errnum : (unsigned int)errnum;
+}
+
+/* The text of one part of a code, or NULL */
+static const char* MbedErrFind(unsigned int part)
+{
+    size_t i;
+
+    for (i = 0; i < XELEM_CNT(mbedErrors); i++) {
+        if ((unsigned int)-mbedErrors[i].code == part) {
+            return mbedErrors[i].str;
+        }
+    }
+    return NULL;
+}
+
+const char* MbedErrStr(int errnum, int high)
+{
+    unsigned int code = MbedErrCode(errnum);
+
+    return MbedErrFind(high ? (code & MBED_ERR_HIGH) : (code & ~MBED_ERR_HIGH));
+}
+
 /* Writes the text of one part of a code, truncated to sz */
 static void MbedErrPart(unsigned int part, char* buf, size_t sz)
 {
-    const char* str = NULL;
-    size_t i;
+    const char* str = MbedErrFind(part);
 
-    for (i = 0; i < XELEM_CNT(mbedErrors) && str == NULL; i++) {
-        if ((unsigned int)-mbedErrors[i].code == part) {
-            str = mbedErrors[i].str;
-        }
-    }
     if (str != NULL) {
         (void)XSNPRINTF(buf, sz, "%s", str);
     }
@@ -261,8 +284,7 @@ static void MbedErrPart(unsigned int part, char* buf, size_t sz)
 
 void mbedtls_strerror(int errnum, char* buffer, size_t buflen)
 {
-    unsigned int code = (errnum < 0) ? 0U - (unsigned int)errnum :
-        (unsigned int)errnum;
+    unsigned int code = MbedErrCode(errnum);
     unsigned int high = code & MBED_ERR_HIGH;
     unsigned int low = code & ~MBED_ERR_HIGH;
     size_t len = 0;

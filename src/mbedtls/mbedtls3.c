@@ -43,10 +43,13 @@
 #include <wolfssl/wolfcrypt/rsa.h>
 #include <wolfpsa/psa_engine.h>
 #include <mbedtls/ctr_drbg.h>
+#include <mbedtls/error.h>
+#include <mbedtls/oid.h>
 #include <mbedtls/pk.h>
 #include <mbedtls/platform_util.h>
 #include <mbedtls/ssl.h>
 #include "psa_tf_psa_internal.h"
+#include "mbedtls_compat_internal.h"
 
 #ifdef MBEDTLS_THREADING_C
 #define MBED_LOCK(m)   mbedtls_mutex_lock(m)
@@ -549,27 +552,46 @@ static int MbedPkTakeKey(mbedtls_pk_context* ctx, int ret, unsigned char* der,
 }
 #endif /* MBED_ECP_GEN || MBED_RSA_GEN */
 
-#ifdef MBED_ECP_GEN
-extern int wc_psa_get_ecc_curve_id(psa_key_type_t type, size_t bits);
-
-/* The PSA curve of each group. pk has Montgomery public keys only. */
-static const struct {
-    mbedtls_ecp_group_id id;
+#if defined(MBED_ECP_GEN) || defined(MBEDTLS_X509_CRT_PARSE_C)
+/* An OID, the 3.6 ID of what it names and, for a curve, its PSA curve */
+typedef struct {
+    const byte* oid;
+    word32 len;
+    int id;
     psa_ecc_family_t family;
     size_t bits;
-} ecpGroups[] = {
-    { MBEDTLS_ECP_DP_SECP192R1, PSA_ECC_FAMILY_SECP_R1, 192 },
-    { MBEDTLS_ECP_DP_SECP224R1, PSA_ECC_FAMILY_SECP_R1, 224 },
-    { MBEDTLS_ECP_DP_SECP256R1, PSA_ECC_FAMILY_SECP_R1, 256 },
-    { MBEDTLS_ECP_DP_SECP384R1, PSA_ECC_FAMILY_SECP_R1, 384 },
-    { MBEDTLS_ECP_DP_SECP521R1, PSA_ECC_FAMILY_SECP_R1, 521 },
-    { MBEDTLS_ECP_DP_BP256R1, PSA_ECC_FAMILY_BRAINPOOL_P_R1, 256 },
-    { MBEDTLS_ECP_DP_BP384R1, PSA_ECC_FAMILY_BRAINPOOL_P_R1, 384 },
-    { MBEDTLS_ECP_DP_BP512R1, PSA_ECC_FAMILY_BRAINPOOL_P_R1, 512 },
-    { MBEDTLS_ECP_DP_SECP192K1, PSA_ECC_FAMILY_SECP_K1, 192 },
-    { MBEDTLS_ECP_DP_SECP224K1, PSA_ECC_FAMILY_SECP_K1, 224 },
-    { MBEDTLS_ECP_DP_SECP256K1, PSA_ECC_FAMILY_SECP_K1, 256 }
+} MbedOidId;
+
+/* Each 3.6 group with a NamedCurve OID, in the build or not, and its PSA
+ * curve. pk has Montgomery public keys only. */
+static const MbedOidId ecpGroups[] = {
+    { MBED_OID("\x2A\x86\x48\xCE\x3D\x03\x01\x01"), MBEDTLS_ECP_DP_SECP192R1,
+        PSA_ECC_FAMILY_SECP_R1, 192 },
+    { MBED_OID("\x2B\x81\x04\x00\x21"), MBEDTLS_ECP_DP_SECP224R1,
+        PSA_ECC_FAMILY_SECP_R1, 224 },
+    { MBED_OID("\x2A\x86\x48\xCE\x3D\x03\x01\x07"), MBEDTLS_ECP_DP_SECP256R1,
+        PSA_ECC_FAMILY_SECP_R1, 256 },
+    { MBED_OID("\x2B\x81\x04\x00\x22"), MBEDTLS_ECP_DP_SECP384R1,
+        PSA_ECC_FAMILY_SECP_R1, 384 },
+    { MBED_OID("\x2B\x81\x04\x00\x23"), MBEDTLS_ECP_DP_SECP521R1,
+        PSA_ECC_FAMILY_SECP_R1, 521 },
+    { MBED_OID("\x2B\x24\x03\x03\x02\x08\x01\x01\x07"), MBEDTLS_ECP_DP_BP256R1,
+        PSA_ECC_FAMILY_BRAINPOOL_P_R1, 256 },
+    { MBED_OID("\x2B\x24\x03\x03\x02\x08\x01\x01\x0B"), MBEDTLS_ECP_DP_BP384R1,
+        PSA_ECC_FAMILY_BRAINPOOL_P_R1, 384 },
+    { MBED_OID("\x2B\x24\x03\x03\x02\x08\x01\x01\x0D"), MBEDTLS_ECP_DP_BP512R1,
+        PSA_ECC_FAMILY_BRAINPOOL_P_R1, 512 },
+    { MBED_OID("\x2B\x81\x04\x00\x1F"), MBEDTLS_ECP_DP_SECP192K1,
+        PSA_ECC_FAMILY_SECP_K1, 192 },
+    { MBED_OID("\x2B\x81\x04\x00\x20"), MBEDTLS_ECP_DP_SECP224K1,
+        PSA_ECC_FAMILY_SECP_K1, 224 },
+    { MBED_OID("\x2B\x81\x04\x00\x0A"), MBEDTLS_ECP_DP_SECP256K1,
+        PSA_ECC_FAMILY_SECP_K1, 256 }
 };
+#endif /* MBED_ECP_GEN || MBEDTLS_X509_CRT_PARSE_C */
+
+#ifdef MBED_ECP_GEN
+extern int wc_psa_get_ecc_curve_id(psa_key_type_t type, size_t bits);
 
 /* wolfCrypt's curve for the group, if the PSA engine has it */
 static int MbedEcpCurveId(mbedtls_ecp_group_id id)
@@ -577,7 +599,7 @@ static int MbedEcpCurveId(mbedtls_ecp_group_id id)
     size_t i;
 
     for (i = 0; i < XELEM_CNT(ecpGroups); i++) {
-        if (ecpGroups[i].id == id) {
+        if (ecpGroups[i].id == (int)id) {
             return wc_psa_get_ecc_curve_id(
                 PSA_KEY_TYPE_ECC_KEY_PAIR(ecpGroups[i].family),
                 ecpGroups[i].bits);
@@ -731,5 +753,123 @@ int mbedtls_rsa_gen_key(mbedtls_rsa_context* ctx,
     return MBEDTLS_ERR_RSA_KEY_GEN_FAILED;
 }
 #endif /* MBED_RSA_GEN */
+
+const char* mbedtls_high_level_strerr(int error_code)
+{
+    WOLFSSL_ENTER("mbedtls_high_level_strerr");
+
+    return MbedErrStr(error_code, 1);
+}
+
+const char* mbedtls_low_level_strerr(int error_code)
+{
+    WOLFSSL_ENTER("mbedtls_low_level_strerr");
+
+    return MbedErrStr(error_code, 0);
+}
+
+#if defined(MBEDTLS_X509_CRT_PARSE_C)
+/* The PublicKeyAlgorithm OIDs of Mbed TLS 3.6 */
+static const MbedOidId pkAlgOids[] = {
+    { MBED_OID("\x2A\x86\x48\x86\xF7\x0D\x01\x01\x01"), MBEDTLS_PK_RSA, 0, 0 },
+    { MBED_OID("\x2A\x86\x48\xCE\x3D\x02\x01"), MBEDTLS_PK_ECKEY, 0, 0 },
+    { MBED_OID("\x2B\x81\x04\x01\x0C"), MBEDTLS_PK_ECKEY_DH, 0, 0 }
+};
+
+/* Sets id to the ID of oid in the n entries at ids */
+static int MbedOidToId(const MbedOidId* ids, size_t n,
+    const mbedtls_asn1_buf* oid, int* id)
+{
+    size_t i;
+
+    for (i = 0; oid != NULL && i < n; i++) {
+        if (MbedOidIs(oid, ids[i].oid, ids[i].len)) {
+            *id = ids[i].id;
+            return 0;
+        }
+    }
+    return MBEDTLS_ERR_OID_NOT_FOUND;
+}
+
+/* Sets oid and olen to the OID of id in the n entries at ids */
+static int MbedIdToOid(const MbedOidId* ids, size_t n, int id,
+    const char** oid, size_t* olen)
+{
+    size_t i;
+
+    for (i = 0; i < n; i++) {
+        if (ids[i].id == id) {
+            *oid = (const char*)ids[i].oid;
+            *olen = ids[i].len;
+            return 0;
+        }
+    }
+    return MBEDTLS_ERR_OID_NOT_FOUND;
+}
+
+#define MBED_OID_TO_ID(ids, oid, id) MbedOidToId(ids, XELEM_CNT(ids), oid, id)
+#define MBED_ID_TO_OID(ids, id, oid, olen) \
+    MbedIdToOid(ids, XELEM_CNT(ids), id, oid, olen)
+
+int mbedtls_oid_get_attr_short_name(const mbedtls_asn1_buf* oid,
+    const char** short_name)
+{
+    const char* name = (oid == NULL) ? NULL : MbedAttrShortName(oid);
+
+    WOLFSSL_ENTER("mbedtls_oid_get_attr_short_name");
+
+    if (name == NULL) {
+        return MBEDTLS_ERR_OID_NOT_FOUND;
+    }
+    *short_name = name;
+    return 0;
+}
+
+int mbedtls_oid_get_pk_alg(const mbedtls_asn1_buf* oid,
+    mbedtls_pk_type_t* pk_alg)
+{
+    int id = 0;
+    int ret;
+
+    WOLFSSL_ENTER("mbedtls_oid_get_pk_alg");
+
+    ret = MBED_OID_TO_ID(pkAlgOids, oid, &id);
+    if (ret == 0) {
+        *pk_alg = (mbedtls_pk_type_t)id;
+    }
+    return ret;
+}
+
+int mbedtls_oid_get_oid_by_pk_alg(mbedtls_pk_type_t pk_alg, const char** oid,
+    size_t* olen)
+{
+    WOLFSSL_ENTER("mbedtls_oid_get_oid_by_pk_alg");
+
+    return MBED_ID_TO_OID(pkAlgOids, (int)pk_alg, oid, olen);
+}
+
+int mbedtls_oid_get_ec_grp(const mbedtls_asn1_buf* oid,
+    mbedtls_ecp_group_id* grp_id)
+{
+    int id = 0;
+    int ret;
+
+    WOLFSSL_ENTER("mbedtls_oid_get_ec_grp");
+
+    ret = MBED_OID_TO_ID(ecpGroups, oid, &id);
+    if (ret == 0) {
+        *grp_id = (mbedtls_ecp_group_id)id;
+    }
+    return ret;
+}
+
+int mbedtls_oid_get_oid_by_ec_grp(mbedtls_ecp_group_id grp_id,
+    const char** oid, size_t* olen)
+{
+    WOLFSSL_ENTER("mbedtls_oid_get_oid_by_ec_grp");
+
+    return MBED_ID_TO_OID(ecpGroups, (int)grp_id, oid, olen);
+}
+#endif /* MBEDTLS_X509_CRT_PARSE_C */
 
 #endif /* WOLFSSL_PSA_ENGINE && WOLFPSA_MBEDTLS_COMPAT */

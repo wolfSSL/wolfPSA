@@ -19,7 +19,7 @@
  * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1335, USA
  */
 
-/* Shared by ssl.c, net.c and x509.c. Not part of the public API. */
+/* Shared by the files in src/mbedtls. Not part of the public API. */
 
 #ifndef MBEDTLS_COMPAT_INTERNAL_H
 #define MBEDTLS_COMPAT_INTERNAL_H
@@ -42,5 +42,19 @@ struct DecodedCert;
  * regardless of result. */
 WOLFSSL_LOCAL int MbedCertDecode(struct DecodedCert* cert, const byte* der,
     word32 len);
+
+/* An OID's content and length, for tables */
+#define MBED_OID(s) (const byte*)(s), (word32)(sizeof(s) - 1)
+
+struct mbedtls_asn1_buf;
+/* Whether oid is the len bytes at want */
+WOLFSSL_LOCAL int MbedOidIs(const struct mbedtls_asn1_buf* oid,
+    const byte* want, word32 len);
+/* The short name of an X.520 attribute type, or NULL */
+WOLFSSL_LOCAL const char* MbedAttrShortName(
+    const struct mbedtls_asn1_buf* oid);
+
+/* Text of the high (high != 0) or low-level part of errnum, or NULL */
+WOLFSSL_LOCAL const char* MbedErrStr(int errnum, int high);
 
 #endif /* MBEDTLS_COMPAT_INTERNAL_H */

@@ -35,6 +35,10 @@
 #endif /* __cplusplus */
 
 void mbedtls_strerror(int errnum, char* buffer, size_t buflen);
+#ifdef WOLFPSA_MBEDTLS_3
+const char* mbedtls_high_level_strerr(int error_code);
+const char* mbedtls_low_level_strerr(int error_code);
+#endif /* WOLFPSA_MBEDTLS_3 */
 
 #ifdef __cplusplus
     } /* extern "C" */
