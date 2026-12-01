@@ -498,6 +498,30 @@ static int ConfAlpn(void)
 }
 #endif /* MBEDTLS_SSL_ALPN */
 
+#if defined(MBEDTLS_SSL_SESSION_TICKETS) && defined(MBEDTLS_SSL_CLI_C) && \
+    defined(MBEDTLS_SSL_PROTO_TLS1_3)
+/* As in Mbed TLS 3.6, a read returns TLS 1.3 tickets only once turned on.
+ * ssl_test has the reads. */
+static int SignalTickets(void)
+{
+    mbedtls_ssl_config conf;
+    int ok;
+
+    mbedtls_ssl_config_init(&conf);
+    ok = mbedtls_ssl_config_defaults(&conf, MBEDTLS_SSL_IS_CLIENT,
+            MBEDTLS_SSL_TRANSPORT_STREAM, MBEDTLS_SSL_PRESET_DEFAULT) == 0 &&
+        !conf.signal_tickets;
+    mbedtls_ssl_conf_tls13_enable_signal_new_session_tickets(&conf,
+        MBEDTLS_SSL_TLS1_3_SIGNAL_NEW_SESSION_TICKETS_ENABLED);
+    ok = ok && conf.signal_tickets;
+    mbedtls_ssl_conf_tls13_enable_signal_new_session_tickets(&conf,
+        MBEDTLS_SSL_TLS1_3_SIGNAL_NEW_SESSION_TICKETS_DISABLED);
+    ok = ok && !conf.signal_tickets;
+    mbedtls_ssl_config_free(&conf);
+    return ok;
+}
+#endif /* MBEDTLS_SSL_SESSION_TICKETS && MBEDTLS_SSL_CLI_C && TLS1_3 */
+
 /* The types that set up a context, as their keys' type */
 static int PkInfo(void)
 {
@@ -1176,6 +1200,10 @@ static const struct {
 #ifdef MBEDTLS_SSL_ALPN
     { "ssl_conf_alpn_protocols", ConfAlpn },
 #endif /* MBEDTLS_SSL_ALPN */
+#if defined(MBEDTLS_SSL_SESSION_TICKETS) && defined(MBEDTLS_SSL_CLI_C) && \
+    defined(MBEDTLS_SSL_PROTO_TLS1_3)
+    { "TLS 1.3 tickets signaled only once turned on", SignalTickets },
+#endif /* MBEDTLS_SSL_SESSION_TICKETS && MBEDTLS_SSL_CLI_C && TLS1_3 */
     { "pk_info_from_type", PkInfo },
     { "pk_setup", PkSetup },
     { "pk_ec and pk_rsa of parsed keys", PkParsedKeys },

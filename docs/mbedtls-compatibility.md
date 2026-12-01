@@ -38,7 +38,12 @@ of the TF-PSA-Crypto parts that every build has. See
   `HAVE_EXT_CACHE`, which wolfPSA's `user_settings.h` defines. Without it,
   they return `MBEDTLS_ERR_SSL_FEATURE_UNAVAILABLE`. As TLS 1.3 resumes only
   with a ticket, `mbedtls_ssl_session_save` also returns it for a TLS 1.3
-  session until the client, with `HAVE_SESSION_TICKET`, reads a ticket.
+  session until the client reads a ticket.
+- Client session tickets (`MBEDTLS_SSL_SESSION_TICKETS`) need
+  `HAVE_SESSION_TICKET`, `HAVE_EXT_CACHE` and wolfSSL's session cache (no
+  `NO_SESSION_CACHE`), which wolfPSA's `user_settings.h` has, with
+  `HAVE_SYS_TIME_H` for the ticket's age. A build with its own
+  `USER_SETTINGS_PATH` defines them too.
 - `MBEDTLS_SSL_KEEP_PEER_CERTIFICATE` is defined with TLS, but
   `mbedtls_ssl_get_peer_cert` returns NULL after a resumed handshake unless
   wolfSSL has `SESSION_CERTS`, which wolfPSA's `user_settings.h` leaves out.
@@ -97,6 +102,11 @@ TLS:
 - The three macros above need wolfSSL's `HAVE_MAX_FRAGMENT`,
   `HAVE_KEYING_MATERIAL` and `HAVE_ALPN`, which wolfPSA's `user_settings.h`
   defines.
+- Client session tickets, with `MBEDTLS_SSL_SESSION_TICKETS`:
+  `mbedtls_ssl_conf_session_tickets` for TLS 1.2. As in Mbed TLS 4.x, a TLS
+  1.3 client's `mbedtls_ssl_read` returns
+  `MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET` for each ticket, before any
+  data after it, and `mbedtls_ssl_get_session` then has the ticket.
 - Every `MBEDTLS_ERR_SSL_*` code, and `MBEDTLS_SSL_IN_CONTENT_LEN` and
   `MBEDTLS_SSL_OUT_CONTENT_LEN`, so clients compile. Most of the codes are
   not returned. A fatal alert from the peer returns
@@ -137,6 +147,9 @@ Mbed TLS 3.6, with `WOLFPSA_MBEDTLS_3`:
   `MBEDTLS_SSL_MINOR_VERSION_4`. As in 3.6, `MBEDTLS_DEPRECATED_WARNING`
   warns on them and `MBEDTLS_DEPRECATED_REMOVED` removes them.
 - `mbedtls_ssl_conf_rng`
+- `mbedtls_ssl_conf_tls13_enable_signal_new_session_tickets`. As in 3.6, a
+  TLS 1.3 client returns no ticket from `mbedtls_ssl_read` until it is
+  turned on.
 - `mbedtls_ctr_drbg_*`: init, free, seed, random, reseed,
   set_prediction_resistance, on wolfCrypt's RNG
 - `mbedtls_entropy_*`: init, free, add_source, func
@@ -185,7 +198,11 @@ TF-PSA-Crypto, in every build:
 
 TLS:
 
-- Session tickets
+- Server session tickets (`mbedtls/ssl_ticket.h`). Until then, a server
+  sends no tickets. `mbedtls_ssl_conf_session_tickets_cb`,
+  `mbedtls_ssl_conf_new_session_tickets` and
+  `mbedtls_ssl_session_get_ticket_creation_time` are placeholders so server
+  code builds: the first two do nothing and the last returns an error.
 - CRLs through `mbedtls_ssl_conf_ca_chain`
 - PSK and opaque keys
 - DTLS, with timers, cookies, connection ID, and context save and load.
@@ -271,6 +288,11 @@ TLS:
   certificates reports `MBEDTLS_X509_BADCERT_MISSING` for a resumed session,
   even when, with `SESSION_CERTS`, `mbedtls_ssl_get_peer_cert` returns the
   client's certificate.
+- A TLS 1.3 client keeps each ticket, even when `mbedtls_ssl_read` does not
+  return it (the Mbed TLS 3.6 default), so a session from
+  `mbedtls_ssl_get_session` after a ticket arrived resumes with it. Mbed TLS
+  drops the ticket. Tickets in one record are returned once, and the session
+  has the last.
 - `mbedtls_ssl_export_keying_material` takes shorter inputs, as wolfSSL's
   key derivation limits them: in TLS 1.2 a label of at most 64 bytes, or 62
   for the label and context together; in TLS 1.3 a label of at most 53

@@ -30,6 +30,9 @@
 #include "psa/crypto.h"
 /* Mbed TLS includes it through ssl_cache.h, on by default there */
 #include "mbedtls/threading.h"
+#if defined(MBEDTLS_HAVE_TIME)
+    #include "mbedtls/platform_time.h"
+#endif /* MBEDTLS_HAVE_TIME */
 
 #include <stddef.h>
 #include <stdint.h>
@@ -60,6 +63,14 @@
 #define MBEDTLS_SSL_LEGACY_BREAK_HANDSHAKE     2
 #define MBEDTLS_SSL_EARLY_DATA_DISABLED   0
 #define MBEDTLS_SSL_EARLY_DATA_ENABLED    1
+/* For mbedtls_ssl_conf_session_tickets(), enabled by default */
+#define MBEDTLS_SSL_SESSION_TICKETS_DISABLED 0
+#define MBEDTLS_SSL_SESSION_TICKETS_ENABLED  1
+#ifdef WOLFPSA_MBEDTLS_3
+/* Disabled by default, as in Mbed TLS 3.6. Mbed TLS 4.x always signals. */
+#define MBEDTLS_SSL_TLS1_3_SIGNAL_NEW_SESSION_TICKETS_DISABLED 0
+#define MBEDTLS_SSL_TLS1_3_SIGNAL_NEW_SESSION_TICKETS_ENABLED  1
+#endif /* WOLFPSA_MBEDTLS_3 */
 
 /* The most data in a record. The library takes no other value. */
 #ifndef MBEDTLS_SSL_IN_CONTENT_LEN
@@ -276,6 +287,8 @@ typedef struct mbedtls_ssl_config {
     int (*f_vrfy)(void*, mbedtls_x509_crt*, int, uint32_t*);
     void* p_vrfy;
     uint32_t read_timeout; /* ms, passed to f_recv_timeout */
+    int session_tickets; /* MBEDTLS_SSL_SESSION_TICKETS_*, TLS 1.2 client */
+    int signal_tickets; /* mbedtls_ssl_read() reports new TLS 1.3 tickets */
     mbedtls_ssl_user_data_t user_data;
 } mbedtls_ssl_config;
 
@@ -311,6 +324,8 @@ typedef struct mbedtls_ssl_context {
     mbedtls_x509_crt peer_cert; /* the peer's chain, empty without one */
     uint32_t* chain_flags; /* of each certificate, while the chain is checked */
     int chain_len;
+    int new_ticket; /* a TLS 1.3 ticket arrived, not yet returned from read */
+    int reading; /* in mbedtls_ssl_read(), which a new ticket ends */
     mbedtls_ssl_user_data_t user_data;
 } mbedtls_ssl_context;
 
@@ -371,6 +386,59 @@ void mbedtls_ssl_conf_cert_profile(mbedtls_ssl_config* conf,
 void mbedtls_ssl_conf_verify(mbedtls_ssl_config* conf,
     int (*f_vrfy)(void*, mbedtls_x509_crt*, int, uint32_t*), void* p_vrfy);
 void mbedtls_ssl_conf_read_timeout(mbedtls_ssl_config* conf, uint32_t timeout);
+#if defined(MBEDTLS_SSL_SESSION_TICKETS) && defined(MBEDTLS_SSL_CLI_C)
+void mbedtls_ssl_conf_session_tickets(mbedtls_ssl_config* conf,
+    int use_tickets);
+#if defined(WOLFPSA_MBEDTLS_3) && defined(MBEDTLS_SSL_PROTO_TLS1_3)
+void mbedtls_ssl_conf_tls13_enable_signal_new_session_tickets(
+    mbedtls_ssl_config* conf, int signal_new_session_tickets);
+
+/* As in Mbed TLS 3.6, TLS 1.3 tickets are not signaled by default */
+static inline int wolfPSA_MbedSslConfigDefaults3(mbedtls_ssl_config* conf,
+    int endpoint, int transport, int preset)
+{
+    int ret = mbedtls_ssl_config_defaults(conf, endpoint, transport, preset);
+
+    if (ret == 0) {
+        mbedtls_ssl_conf_tls13_enable_signal_new_session_tickets(conf,
+            MBEDTLS_SSL_TLS1_3_SIGNAL_NEW_SESSION_TICKETS_DISABLED);
+    }
+    return ret;
+}
+#define mbedtls_ssl_config_defaults wolfPSA_MbedSslConfigDefaults3
+#endif /* WOLFPSA_MBEDTLS_3 && MBEDTLS_SSL_PROTO_TLS1_3 */
+#endif /* MBEDTLS_SSL_SESSION_TICKETS && MBEDTLS_SSL_CLI_C */
+
+typedef int mbedtls_ssl_ticket_write_t(void* p_ticket,
+    const mbedtls_ssl_session* session, unsigned char* start,
+    const unsigned char* end, size_t* tlen, uint32_t* lifetime);
+typedef int mbedtls_ssl_ticket_parse_t(void* p_ticket,
+    mbedtls_ssl_session* session, unsigned char* buf, size_t len);
+
+#if defined(MBEDTLS_SSL_SESSION_TICKETS) && defined(MBEDTLS_SSL_SRV_C)
+/* Placeholders to allow compilation until server tickets are added. The
+ * server sends no tickets. */
+void mbedtls_ssl_conf_session_tickets_cb(mbedtls_ssl_config* conf,
+    mbedtls_ssl_ticket_write_t* f_ticket_write,
+    mbedtls_ssl_ticket_parse_t* f_ticket_parse, void* p_ticket);
+#ifdef MBEDTLS_SSL_PROTO_TLS1_3
+void mbedtls_ssl_conf_new_session_tickets(mbedtls_ssl_config* conf,
+    uint16_t num_tickets);
+#endif /* MBEDTLS_SSL_PROTO_TLS1_3 */
+#ifdef MBEDTLS_HAVE_TIME
+static inline int mbedtls_ssl_session_get_ticket_creation_time(
+    mbedtls_ssl_session* session, mbedtls_ms_time_t* ticket_creation_time)
+{
+    (void)session;
+    (void)ticket_creation_time;
+#ifdef WOLFPSA_MBEDTLS_3
+    return MBEDTLS_ERR_SSL_BAD_INPUT_DATA;
+#else
+    return PSA_ERROR_INVALID_ARGUMENT;
+#endif /* WOLFPSA_MBEDTLS_3 */
+}
+#endif /* MBEDTLS_HAVE_TIME */
+#endif /* MBEDTLS_SSL_SESSION_TICKETS && MBEDTLS_SSL_SRV_C */
 
 static inline void mbedtls_ssl_conf_set_user_data_p(mbedtls_ssl_config* conf,
     void* p)

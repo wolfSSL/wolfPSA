@@ -93,6 +93,20 @@ void mbedtls_ssl_conf_rng(mbedtls_ssl_config* conf,
 }
 #endif /* MBEDTLS_SSL_TLS_C */
 
+#if defined(MBEDTLS_SSL_SESSION_TICKETS) && defined(MBEDTLS_SSL_CLI_C) && \
+    defined(MBEDTLS_SSL_PROTO_TLS1_3)
+void mbedtls_ssl_conf_tls13_enable_signal_new_session_tickets(
+    mbedtls_ssl_config* conf, int signal_new_session_tickets)
+{
+    WOLFSSL_ENTER("mbedtls_ssl_conf_tls13_enable_signal_new_session_tickets");
+
+    if (conf != NULL) {
+        conf->signal_tickets = signal_new_session_tickets !=
+            MBEDTLS_SSL_TLS1_3_SIGNAL_NEW_SESSION_TICKETS_DISABLED;
+    }
+}
+#endif /* MBEDTLS_SSL_SESSION_TICKETS && MBEDTLS_SSL_CLI_C && TLS1_3 */
+
 #ifdef MBEDTLS_ENTROPY_C
 #ifdef MBEDTLS_ENTROPY_SHA512_ACCUMULATOR
 #define MBED_ENTROPY_HASH WC_HASH_TYPE_SHA512

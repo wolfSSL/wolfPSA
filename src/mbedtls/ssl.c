@@ -246,6 +246,10 @@ static int MbedRecvCb(WOLFSSL* ssl, char* buf, int sz, void* ctx)
     mbedtls_ssl_context* s = (mbedtls_ssl_context*)ctx;
     int ret = MBEDTLS_ERR_SSL_BAD_INPUT_DATA;
 
+    /* Ends the read for mbedtls_ssl_read() to return the ticket */
+    if (s->reading && s->new_ticket) {
+        return WOLFSSL_CBIO_ERR_WANT_READ;
+    }
     /* As in Mbed TLS, a timeout once the read timer expires (2) */
     if (s->f_get_timer != NULL && s->f_get_timer(s->p_timer) == 2) {
         ret = MBEDTLS_ERR_SSL_TIMEOUT;
@@ -685,6 +689,47 @@ static int MbedSetAlpn(WOLFSSL* ssl, const mbedtls_ssl_config* conf)
 }
 #endif /* MBEDTLS_SSL_ALPN */
 
+#if defined(MBEDTLS_SSL_SESSION_TICKETS) && defined(MBEDTLS_SSL_CLI_C) && \
+    defined(MBEDTLS_SSL_PROTO_TLS1_3)
+/* wolfSSL caches a TLS 1.3 client's session for each ticket. As in Mbed TLS,
+ * one with zero lifetime is not signaled. */
+static int MbedNewSessionCb(WOLFSSL* ssl, WOLFSSL_SESSION* session)
+{
+    mbedtls_ssl_context* s = (mbedtls_ssl_context*)wolfSSL_GetIOReadCtx(ssl);
+
+    if (s->conf->signal_tickets &&
+            wolfSSL_version(ssl) == MBEDTLS_SSL_VERSION_TLS1_3 &&
+            wolfSSL_SESSION_get_ticket_lifetime_hint(session) > 0) {
+        s->new_ticket = 1;
+    }
+    return 0;
+}
+#endif /* MBEDTLS_SSL_SESSION_TICKETS && MBEDTLS_SSL_CLI_C && TLS1_3 */
+
+/* As in Mbed TLS without mbedtls_ssl_conf_session_tickets_cb(), a server
+ * sends no tickets */
+static void MbedCtxTickets(WOLFSSL_CTX* ctx, int endpoint)
+{
+#if defined(HAVE_SESSION_TICKET) && !defined(NO_WOLFSSL_SERVER)
+    if (endpoint == MBEDTLS_SSL_IS_SERVER) {
+        (void)wolfSSL_CTX_NoTicketTLSv12(ctx);
+    #ifdef WOLFSSL_TLS13
+        (void)wolfSSL_CTX_no_ticket_TLSv13(ctx);
+    #endif /* WOLFSSL_TLS13 */
+    }
+#endif /* HAVE_SESSION_TICKET && !NO_WOLFSSL_SERVER */
+#if defined(MBEDTLS_SSL_SESSION_TICKETS) && defined(MBEDTLS_SSL_CLI_C) && \
+    defined(MBEDTLS_SSL_PROTO_TLS1_3)
+    if (endpoint == MBEDTLS_SSL_IS_CLIENT) {
+        wolfSSL_CTX_sess_set_new_cb(ctx, MbedNewSessionCb);
+    }
+#endif /* MBEDTLS_SSL_SESSION_TICKETS && MBEDTLS_SSL_CLI_C && TLS1_3 */
+    (void)ctx;
+    (void)endpoint;
+}
+
+/* The 4.x function, also in a library built with WOLFPSA_MBEDTLS_3 */
+#undef mbedtls_ssl_config_defaults
 int mbedtls_ssl_config_defaults(mbedtls_ssl_config* conf,
     int endpoint, int transport, int preset)
 {
@@ -750,10 +795,14 @@ int mbedtls_ssl_config_defaults(mbedtls_ssl_config* conf,
     conf->max_tls_version = MBEDTLS_SSL_VERSION_TLS1_2;
 #endif /* MBEDTLS_SSL_PROTO_TLS1_3 */
     conf->ciphersuites = NULL;
+    conf->session_tickets = MBEDTLS_SSL_SESSION_TICKETS_ENABLED;
+    /* As in Mbed TLS 4.x. The 3.6 API turns it off. */
+    conf->signal_tickets = 1;
     conf->ctx = wolfSSL_CTX_new(methods[i].method());
     if (conf->ctx == NULL) {
         return MBEDTLS_ERR_SSL_ALLOC_FAILED;
     }
+    MbedCtxTickets(conf->ctx, endpoint);
     mbedtls_ssl_conf_authmode(conf,
         (endpoint == MBEDTLS_SSL_IS_CLIENT) ? MBEDTLS_SSL_VERIFY_REQUIRED :
         MBEDTLS_SSL_VERIFY_NONE);
@@ -990,6 +1039,47 @@ void mbedtls_ssl_conf_read_timeout(mbedtls_ssl_config* conf, uint32_t timeout)
         conf->read_timeout = timeout;
     }
 }
+
+#if defined(MBEDTLS_SSL_SESSION_TICKETS) && defined(MBEDTLS_SSL_CLI_C)
+/* As in Mbed TLS, TLS 1.2 only: a TLS 1.3 client takes any ticket */
+void mbedtls_ssl_conf_session_tickets(mbedtls_ssl_config* conf,
+    int use_tickets)
+{
+    WOLFSSL_ENTER("mbedtls_ssl_conf_session_tickets");
+
+    if (conf != NULL) {
+        conf->session_tickets = use_tickets;
+        conf->changes++;
+    }
+}
+#endif /* MBEDTLS_SSL_SESSION_TICKETS && MBEDTLS_SSL_CLI_C */
+
+#if defined(MBEDTLS_SSL_SESSION_TICKETS) && defined(MBEDTLS_SSL_SRV_C)
+/* Placeholders to allow compilation until server tickets are added. The
+ * server sends no tickets. */
+void mbedtls_ssl_conf_session_tickets_cb(mbedtls_ssl_config* conf,
+    mbedtls_ssl_ticket_write_t* f_ticket_write,
+    mbedtls_ssl_ticket_parse_t* f_ticket_parse, void* p_ticket)
+{
+    WOLFSSL_ENTER("mbedtls_ssl_conf_session_tickets_cb");
+
+    (void)conf;
+    (void)f_ticket_write;
+    (void)f_ticket_parse;
+    (void)p_ticket;
+}
+
+#ifdef MBEDTLS_SSL_PROTO_TLS1_3
+void mbedtls_ssl_conf_new_session_tickets(mbedtls_ssl_config* conf,
+    uint16_t num_tickets)
+{
+    WOLFSSL_ENTER("mbedtls_ssl_conf_new_session_tickets");
+
+    (void)conf;
+    (void)num_tickets;
+}
+#endif /* MBEDTLS_SSL_PROTO_TLS1_3 */
+#endif /* MBEDTLS_SSL_SESSION_TICKETS && MBEDTLS_SSL_SRV_C */
 
 #define MBED_SUITES_MAX     (WOLFSSL_MAX_SUITE_SZ / 2)
 #define MBED_SUITE_NAME_SZ  64
@@ -1284,6 +1374,41 @@ static int MbedSetMaxFrag(WOLFSSL* ssl, const mbedtls_ssl_config* conf)
     return ret;
 }
 
+/* A client asks for a TLS 1.2 ticket unless tickets are off */
+static int MbedSetTickets(WOLFSSL* ssl, const mbedtls_ssl_config* conf)
+{
+    int ret = 0;
+
+#if defined(MBEDTLS_SSL_SESSION_TICKETS) && defined(MBEDTLS_SSL_CLI_C)
+    if (conf->endpoint == MBEDTLS_SSL_IS_CLIENT &&
+            conf->session_tickets != MBEDTLS_SSL_SESSION_TICKETS_DISABLED) {
+        ret = MbedRet(wolfSSL_UseSessionTicket(ssl),
+            MBEDTLS_ERR_SSL_ALLOC_FAILED);
+    }
+#endif /* MBEDTLS_SSL_SESSION_TICKETS && MBEDTLS_SSL_CLI_C */
+    (void)ssl;
+    (void)conf;
+    return ret;
+}
+
+/* As in Mbed TLS, a client with tickets off sends no TLS 1.2 ticket, not even
+ * the session's */
+static int MbedSetSession(WOLFSSL* ssl, const mbedtls_ssl_config* conf,
+    WOLFSSL_SESSION* session)
+{
+    int ret = wolfSSL_set_session(ssl, session);
+
+#if defined(MBEDTLS_SSL_SESSION_TICKETS) && defined(MBEDTLS_SSL_CLI_C)
+    if (ret == WOLFSSL_SUCCESS &&
+            conf->session_tickets == MBEDTLS_SSL_SESSION_TICKETS_DISABLED &&
+            !IsAtLeastTLSv1_3(ssl->session->version)) {
+        ret = wolfSSL_set_SessionTicket(ssl, NULL, 0);
+    }
+#endif /* MBEDTLS_SSL_SESSION_TICKETS && MBEDTLS_SSL_CLI_C */
+    (void)conf;
+    return ret;
+}
+
 /* Replaces the WOLFSSL with a new one from the config, with this context's
  * callbacks, host name and session. Leaves none on failure. */
 static int MbedSslNew(mbedtls_ssl_context* ssl)
@@ -1313,6 +1438,7 @@ static int MbedSslNew(mbedtls_ssl_context* ssl)
         ssl->verify_ret = 0;
         mbedtls_x509_crt_free(&ssl->peer_cert);
         ssl->io_err = 0;
+        ssl->new_ticket = 0;
         wolfSSL_SSLSetIORecv(ssl->ssl, MbedRecvCb);
         wolfSSL_SSLSetIOSend(ssl->ssl, MbedSendCb);
         wolfSSL_SetIOReadCtx(ssl->ssl, ssl);
@@ -1338,9 +1464,12 @@ static int MbedSslNew(mbedtls_ssl_context* ssl)
         ret = MbedSetAlpn(ssl->ssl, ssl->conf);
     }
 #endif /* MBEDTLS_SSL_ALPN */
+    if (ret == 0) {
+        ret = MbedSetTickets(ssl->ssl, ssl->conf);
+    }
     if (ret == 0 && session != NULL) {
         /* One that expired since gets a full handshake, as in Mbed TLS */
-        (void)wolfSSL_set_session(ssl->ssl, session);
+        (void)MbedSetSession(ssl->ssl, ssl->conf, session);
     }
     wolfSSL_SESSION_free(session);
     if (ret == 0) {
@@ -1721,12 +1850,20 @@ int mbedtls_ssl_read(mbedtls_ssl_context* ssl, unsigned char* buf, size_t len)
             ssl->f_get_timer(ssl->p_timer) == -1) {
         MbedSetTimer(ssl, ssl->conf->read_timeout);
     }
+    ssl->reading = 1;
     ret = wolfSSL_read(ssl->ssl, buf, MbedIoLen(len, INT_MAX));
-    if (!buffered && (ret > 0 || wolfSSL_pending(ssl->ssl) > 0)) {
+    ssl->reading = 0;
+    if (!buffered && (ret > 0 || ssl->new_ticket ||
+            wolfSSL_pending(ssl->ssl) > 0)) {
         MbedSetTimer(ssl, 0);
     }
     if (ret > 0) {
         return ret;
+    }
+    /* As in Mbed TLS, return a new ticket before the data that follows it */
+    if (ssl->new_ticket) {
+        ssl->new_ticket = 0;
+        return MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET;
     }
     ret = MbedSslErr(ssl, ret);
     /* As in Mbed TLS, EOF without close_notify reads 0 */
@@ -1915,7 +2052,7 @@ int mbedtls_ssl_set_session(mbedtls_ssl_context* ssl,
     if (copy == NULL) {
         return MBEDTLS_ERR_SSL_ALLOC_FAILED;
     }
-    ret = MbedRet(wolfSSL_set_session(ssl->ssl, copy),
+    ret = MbedRet(MbedSetSession(ssl->ssl, ssl->conf, copy),
         MBEDTLS_ERR_SSL_BAD_INPUT_DATA);
     wolfSSL_SESSION_free(copy);
     if (ret == 0) {

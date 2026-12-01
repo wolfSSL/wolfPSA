@@ -335,6 +335,11 @@ __WPSA_EMIT__MBEDTLS_SSL_KEYING_MATERIAL_EXPORT
 #if defined(HAVE_ALPN)
 __WPSA_EMIT__MBEDTLS_SSL_ALPN
 #endif /* HAVE_ALPN */
+/* A TLS 1.3 ticket is signaled from wolfSSL's session cache callback */
+#if defined(HAVE_SESSION_TICKET) && defined(HAVE_EXT_CACHE) && \
+    !defined(NO_SESSION_CACHE)
+__WPSA_EMIT__MBEDTLS_SSL_SESSION_TICKETS
+#endif /* HAVE_SESSION_TICKET && HAVE_EXT_CACHE && !NO_SESSION_CACHE */
 #endif
 #endif
 /* A monotonic clock, on Windows and Unix-like systems */

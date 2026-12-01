@@ -4,7 +4,7 @@ wolfPSA provides the Mbed TLS 4.x API on top of wolfCrypt, wolfSSL's crypto
 library. Built with `MBEDTLS_COMPAT=1` against wolfSSL master, it lets
 applications written for Mbed TLS 4.x build without source changes and link
 `libwolfpsa.a` in place of Mbed TLS's libraries. Parts of the API are not
-available yet, such as session tickets and DTLS, and some behave
+available yet, such as server session tickets and DTLS, and some behave
 differently: see [coming soon][soon] and the [known differences][differences].
 
 [soon]: docs/mbedtls-compatibility.md#coming-soon
