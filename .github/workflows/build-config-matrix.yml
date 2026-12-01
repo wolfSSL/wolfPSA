@@ -101,6 +101,8 @@ jobs:
             modifiers: "-WOLFSSL_SP_1024 -RSA_MIN_SIZE +RSA_MIN_SIZE=2048"
           - name: no-rsa
             modifiers: "+NO_RSA +ECC_USER_CURVES -WOLFSSL_HAVE_MLDSA"
+          - name: no-certs
+            modifiers: "+NO_CERTS +NO_RSA +ECC_USER_CURVES -WOLFSSL_HAVE_MLDSA"
           - name: no-rng
             modifiers: "+WC_NO_RNG +WC_BLINDING_NO_RNG_ACKNOWLEDGE_WEAKNESS"
             target: psa-objects

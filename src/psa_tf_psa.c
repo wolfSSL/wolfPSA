@@ -384,7 +384,6 @@ static int PkParseArgs(const mbedtls_pk_context* ctx, const unsigned char* key,
 static int PkPemToDer(const unsigned char* key, size_t keylen, int type,
     int dynType, unsigned char** out, size_t* outLen)
 {
-    DerBuffer* der = NULL;
     int ret;
 
     if (!wolfPSA_CryptoReady()) {
@@ -395,22 +394,25 @@ static int PkPemToDer(const unsigned char* key, size_t keylen, int type,
     if (*out == NULL) {
         return PSA_ERROR_INSUFFICIENT_MEMORY;
     }
-#ifdef WOLFSSL_PEM_TO_DER
+#if defined(WOLFSSL_PEM_TO_DER) && !defined(NO_CERTS)
     if (type == PRIVATEKEY_TYPE) {
         /* Keeps a PKCS #8 header, which names the curve of an EC key */
         ret = wc_KeyPemToDer(key, (int)keylen, *out, (int)keylen, NULL);
     }
     else {
+        DerBuffer* der = NULL;
+
         ret = wc_PemToDer(key, (long)keylen, type, &der, NULL, NULL, NULL);
         if (ret == 0) {
             XMEMCPY(*out, der->buffer, der->length);
             ret = (int)der->length;
         }
+        wc_FreeDer(&der);
     }
 #else
     (void)type;
     ret = WC_NO_ERR_TRACE(ASN_NO_PEM_HEADER);
-#endif /* WOLFSSL_PEM_TO_DER */
+#endif /* WOLFSSL_PEM_TO_DER && !NO_CERTS */
     if (ret > 0) {
         *outLen = (size_t)ret;
         ret = 0;
@@ -423,7 +425,6 @@ static int PkPemToDer(const unsigned char* key, size_t keylen, int type,
     else {
         ret = wolfPSA_MbedRet(ret, MBEDTLS_ERR_PK_KEY_INVALID_FORMAT);
     }
-    wc_FreeDer(&der);
     return ret;
 }
 

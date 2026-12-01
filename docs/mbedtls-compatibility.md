@@ -149,7 +149,8 @@ TF-PSA-Crypto, in every build:
   parse_public_keyfile, get_bitlen, can_do_psa. Private keys are RSA and EC,
   PEM or DER, traditional or PKCS #8. Public keys are RSA, EC, X25519 and
   X448, PEM or DER, SubjectPublicKeyInfo or, for RSA, PKCS #1. EC keys are
-  on the curves the PSA engine has.
+  on the curves the PSA engine has. PEM needs wolfCrypt's
+  `WOLFSSL_PEM_TO_DER` and certificate code: with `NO_CERTS`, keys are DER.
 - `mbedtls_pk_write_*`: key_der, pubkey_der, key_pem, pubkey_pem, with
   `MBEDTLS_PK_WRITE_C`. As in Mbed TLS, private keys are written as PKCS #1
   or SEC1, also when parsed from PKCS #8, and public keys as
