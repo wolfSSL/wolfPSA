@@ -1391,22 +1391,18 @@ static int MbedSetTickets(WOLFSSL* ssl, const mbedtls_ssl_config* conf)
     return ret;
 }
 
-/* As in Mbed TLS, a client with tickets off sends no TLS 1.2 ticket, not even
- * the session's */
-static int MbedSetSession(WOLFSSL* ssl, const mbedtls_ssl_config* conf,
-    WOLFSSL_SESSION* session)
+/* As in Mbed TLS, a client with tickets off when the handshake starts does
+ * not send the session's TLS 1.2 ticket */
+static void MbedDropTicket(mbedtls_ssl_context* ssl)
 {
-    int ret = wolfSSL_set_session(ssl, session);
-
 #if defined(MBEDTLS_SSL_SESSION_TICKETS) && defined(MBEDTLS_SSL_CLI_C)
-    if (ret == WOLFSSL_SUCCESS &&
-            conf->session_tickets == MBEDTLS_SSL_SESSION_TICKETS_DISABLED &&
-            !IsAtLeastTLSv1_3(ssl->session->version)) {
-        ret = wolfSSL_set_SessionTicket(ssl, NULL, 0);
+    if (ssl->session_set && ssl->conf->session_tickets ==
+            MBEDTLS_SSL_SESSION_TICKETS_DISABLED &&
+            !IsAtLeastTLSv1_3(ssl->ssl->session->version)) {
+        (void)wolfSSL_set_SessionTicket(ssl->ssl, NULL, 0);
     }
 #endif /* MBEDTLS_SSL_SESSION_TICKETS && MBEDTLS_SSL_CLI_C */
-    (void)conf;
-    return ret;
+    (void)ssl;
 }
 
 /* Replaces the WOLFSSL with a new one from the config, with this context's
@@ -1469,7 +1465,7 @@ static int MbedSslNew(mbedtls_ssl_context* ssl)
     }
     if (ret == 0 && session != NULL) {
         /* One that expired since gets a full handshake, as in Mbed TLS */
-        (void)MbedSetSession(ssl->ssl, ssl->conf, session);
+        (void)wolfSSL_set_session(ssl->ssl, session);
     }
     wolfSSL_SESSION_free(session);
     if (ret == 0) {
@@ -1628,6 +1624,9 @@ static int MbedSslStart(mbedtls_ssl_context* ssl)
     }
 #endif /* MBEDTLS_SSL_ALPN */
     if (ret == 0) {
+        if (!ssl->started) {
+            MbedDropTicket(ssl);
+        }
         ssl->started = 1;
         MbedIoStart(ssl);
     }
@@ -2052,7 +2051,7 @@ int mbedtls_ssl_set_session(mbedtls_ssl_context* ssl,
     if (copy == NULL) {
         return MBEDTLS_ERR_SSL_ALLOC_FAILED;
     }
-    ret = MbedRet(MbedSetSession(ssl->ssl, ssl->conf, copy),
+    ret = MbedRet(wolfSSL_set_session(ssl->ssl, copy),
         MBEDTLS_ERR_SSL_BAD_INPUT_DATA);
     wolfSSL_SESSION_free(copy);
     if (ret == 0) {

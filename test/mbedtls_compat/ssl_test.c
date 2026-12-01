@@ -3259,40 +3259,60 @@ static int ServerTickets(void)
     return mbedtls_ssl_session_reset(&srv.ssl);
 }
 
-/* A new handshake with session: 1 when resumed, 0 when not, -1 on error */
-static int Reconnect(const mbedtls_ssl_session* session)
+/* Resets both peers for a new handshake with session */
+static int Restart(const mbedtls_ssl_session* session)
 {
     memset(&toClient, 0, sizeof(toClient));
     memset(&toServer, 0, sizeof(toServer));
-    if (mbedtls_ssl_session_reset(&cli.ssl) != 0 ||
-            mbedtls_ssl_session_reset(&srv.ssl) != 0 ||
-            mbedtls_ssl_set_session(&cli.ssl, session) != 0 || !Connected()) {
+    return mbedtls_ssl_session_reset(&cli.ssl) == 0 &&
+        mbedtls_ssl_session_reset(&srv.ssl) == 0 &&
+        mbedtls_ssl_set_session(&cli.ssl, session) == 0;
+}
+
+/* A new handshake with session: 1 when resumed, 0 when not, -1 on error */
+static int Reconnect(const mbedtls_ssl_session* session)
+{
+    if (!Restart(session) || !Connected()) {
         return -1;
     }
     return wolfSSL_session_reused(cli.ssl.ssl);
 }
 
 #ifdef MBEDTLS_SSL_PROTO_TLS1_2
+/* Turns client tickets on or off, only when that changes them */
+static void ClientTickets(int from, int to)
+{
+    if (to != from) {
+        mbedtls_ssl_conf_session_tickets(&cli.conf, to ?
+            MBEDTLS_SSL_SESSION_TICKETS_ENABLED :
+            MBEDTLS_SSL_SESSION_TICKETS_DISABLED);
+    }
+}
+
 /* The client asks for a ticket and sends it only while tickets are on, for
- * the first handshake and then for the one that resumes */
-static int Tls12Ticket(int first, int second)
+ * the first handshake and then for the one that resumes. Tickets may change
+ * after the session is set. */
+static int Tls12Ticket(int first, int set, int second)
 {
     mbedtls_ssl_session session;
     int ok;
 
     mbedtls_ssl_session_init(&session);
     ok = PeersVersion(MBEDTLS_SSL_VERSION_TLS1_2) && ServerTickets() == 0;
-    if (ok && !first) {
-        mbedtls_ssl_conf_session_tickets(&cli.conf,
-            MBEDTLS_SSL_SESSION_TICKETS_DISABLED);
+    if (ok) {
+        ClientTickets(1, first);
     }
     ok = ok && Connected() &&
         mbedtls_ssl_get_session(&cli.ssl, &session) == 0;
-    if (ok && !second) {
-        mbedtls_ssl_conf_session_tickets(&cli.conf,
-            MBEDTLS_SSL_SESSION_TICKETS_DISABLED);
+    if (ok) {
+        ClientTickets(first, set);
     }
-    ok = ok && Reconnect(&session) == (first && second);
+    ok = ok && Restart(&session);
+    if (ok) {
+        ClientTickets(set, second);
+    }
+    ok = ok && Connected() &&
+        wolfSSL_session_reused(cli.ssl.ssl) == (first && second);
     mbedtls_ssl_session_free(&session);
     PeerFree(&cli);
     PeerFree(&srv);
@@ -3301,17 +3321,27 @@ static int Tls12Ticket(int first, int second)
 
 static int Tls12TicketDefault(void)
 {
-    return Tls12Ticket(1, 1);
+    return Tls12Ticket(1, 1, 1);
 }
 
 static int Tls12TicketOff(void)
 {
-    return Tls12Ticket(0, 0);
+    return Tls12Ticket(0, 0, 0);
 }
 
 static int Tls12TicketOffAfter(void)
 {
-    return Tls12Ticket(1, 0);
+    return Tls12Ticket(1, 0, 0);
+}
+
+static int Tls12TicketOnAfter(void)
+{
+    return Tls12Ticket(0, 1, 1);
+}
+
+static int Tls12TicketOnAfterSet(void)
+{
+    return Tls12Ticket(1, 0, 1);
 }
 #endif /* MBEDTLS_SSL_PROTO_TLS1_2 */
 
@@ -4371,6 +4401,10 @@ static const struct {
     { "TLS 1.2 tickets off, not resumed", Tls12TicketOff },
     { "TLS 1.2 tickets off after a ticket, not resumed",
         Tls12TicketOffAfter },
+    { "TLS 1.2 tickets on after a handshake without, not resumed",
+        Tls12TicketOnAfter },
+    { "TLS 1.2 tickets on after the session is set, resumed",
+        Tls12TicketOnAfterSet },
 #endif /* MBEDTLS_SSL_SESSION_TICKETS && MBEDTLS_SSL_PROTO_TLS1_2 */
 #if defined(MBEDTLS_SSL_SESSION_TICKETS) && defined(MBEDTLS_SSL_PROTO_TLS1_3)
     { "TLS 1.3 ticket read before data, saved and resumed",
