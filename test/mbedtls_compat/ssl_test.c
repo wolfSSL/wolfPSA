@@ -2447,6 +2447,94 @@ static int AlpnNoMemory(void)
     PeerFree(&srv);
     return ok;
 }
+
+/* A list of names of bytes in all, with a length byte for each */
+static const char* const* AlpnNames(size_t bytes)
+{
+    static char name[MBEDTLS_SSL_MAX_ALPN_NAME_LEN + 1];
+    static const char* names[ALPN_LIST_MAX /
+        (MBEDTLS_SSL_MAX_ALPN_NAME_LEN + 1) + 3];
+    size_t n = 0;
+    size_t len;
+
+    memset(name, 'a', sizeof(name) - 1);
+    while (bytes > 0 && n < sizeof(names) / sizeof(names[0]) - 1) {
+        len = bytes - 1;
+        /* One byte more than the longest name takes two names */
+        if (len == MBEDTLS_SSL_MAX_ALPN_NAME_LEN + 1) {
+            len -= 2;
+        }
+        else if (len > MBEDTLS_SSL_MAX_ALPN_NAME_LEN) {
+            len = MBEDTLS_SSL_MAX_ALPN_NAME_LEN;
+        }
+        names[n++] = name + sizeof(name) - 1 - len;
+        bytes -= len + 1;
+    }
+    names[n] = NULL;
+    return names;
+}
+
+/* The client's first handshake call, with names of bytes in all. *len gets
+ * the length of the record it sent. */
+static int AlpnHello(mbedtls_ssl_protocol_version version, size_t bytes,
+    size_t* len)
+{
+    int ret = -1;
+
+    memset(&toClient, 0, sizeof(toClient));
+    memset(&toServer, 0, sizeof(toServer));
+    if (PeersVersion(version) && AlpnConf(&cli, AlpnNames(bytes))) {
+        ret = mbedtls_ssl_handshake(&cli.ssl);
+    }
+    *len = (toServer.len >= 5) ?
+        ((size_t)toServer.buf[3] << 8 | toServer.buf[4]) : 0;
+    return ret;
+}
+
+/* As in Mbed TLS, a ClientHello longer than a record fails before any of it
+ * is sent. The longest list makes one of more than 64 KB. */
+static int AlpnHelloLong(mbedtls_ssl_protocol_version version)
+{
+    size_t base = 0;
+    size_t len = 0;
+    size_t fill;
+    int s = 0;
+    int ok = AlpnHello(version, 2, &base) == MBEDTLS_ERR_SSL_WANT_READ &&
+        base > 0 && base < MBEDTLS_SSL_OUT_CONTENT_LEN;
+
+    PeerFree(&cli);
+    PeerFree(&srv);
+    /* The names that fill the record */
+    fill = 2 + MBEDTLS_SSL_OUT_CONTENT_LEN - base;
+    ok = ok && AlpnHello(version, fill, &len) == MBEDTLS_ERR_SSL_WANT_READ &&
+        len == MBEDTLS_SSL_OUT_CONTENT_LEN && toServer.len == 5 + len &&
+        Handshake(&s) == 0 && s == 0;
+    PeerFree(&cli);
+    PeerFree(&srv);
+    ok = ok && AlpnHello(version, fill + 1, &len) ==
+            MBEDTLS_ERR_SSL_BUFFER_TOO_SMALL && toServer.len == 0;
+    PeerFree(&cli);
+    PeerFree(&srv);
+    ok = ok && AlpnHello(version, ALPN_LIST_MAX, &len) ==
+            MBEDTLS_ERR_SSL_BUFFER_TOO_SMALL && toServer.len == 0;
+    PeerFree(&cli);
+    PeerFree(&srv);
+    return ok;
+}
+
+#ifdef MBEDTLS_SSL_PROTO_TLS1_2
+static int AlpnHelloTls12(void)
+{
+    return AlpnHelloLong(MBEDTLS_SSL_VERSION_TLS1_2);
+}
+#endif /* MBEDTLS_SSL_PROTO_TLS1_2 */
+
+#ifdef MBEDTLS_SSL_PROTO_TLS1_3
+static int AlpnHelloTls13(void)
+{
+    return AlpnHelloLong(MBEDTLS_SSL_VERSION_TLS1_3);
+}
+#endif /* MBEDTLS_SSL_PROTO_TLS1_3 */
 #endif /* MBEDTLS_SSL_ALPN */
 
 /* The tests below change the config between mbedtls_ssl_setup and the
@@ -3999,6 +4087,12 @@ static const struct {
     { "ALPN on each new connection object", AlpnNewConnection },
     { "ALPN, bad input", AlpnInput },
     { "ALPN, each allocation of setup fails", AlpnNoMemory },
+#ifdef MBEDTLS_SSL_PROTO_TLS1_2
+    { "ALPN, ClientHello longer than a record, TLS 1.2", AlpnHelloTls12 },
+#endif /* MBEDTLS_SSL_PROTO_TLS1_2 */
+#ifdef MBEDTLS_SSL_PROTO_TLS1_3
+    { "ALPN, ClientHello longer than a record, TLS 1.3", AlpnHelloTls13 },
+#endif /* MBEDTLS_SSL_PROTO_TLS1_3 */
 #endif /* MBEDTLS_SSL_ALPN */
     { "client certificate set after setup", ClientCertAfterSetup },
     { "server certificate replaced after setup", ServerCertReplaced },

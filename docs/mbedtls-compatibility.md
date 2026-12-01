@@ -296,10 +296,6 @@ TLS:
   ALPN extension and a server ignores the client's. Mbed TLS sends an empty
   extension, which servers reject, and a server with an empty list fails
   each client that sends one.
-- A client sends its ClientHello in one record, so with a list of more than
-  about 16 KB, servers end the handshake with a `record_overflow` alert.
-  Mbed TLS fails the handshake before it sends, with
-  `MBEDTLS_ERR_SSL_BUFFER_TOO_SMALL`.
 - `mbedtls_ssl_get_alpn_protocol` finds the protocol in the config's list
   when called, so after a new list it returns that list's entry, or NULL.
   Mbed TLS returns the entry of the list the handshake used.
@@ -500,7 +496,7 @@ Mbed TLS 3.6:
 - `mbedtls_ssl_conf_alpn_protocols` is a macro for an inline function that
   takes 3.6's `const char **` and calls the 4.x function. Code that finds
   `mbedtls_ssl_conf_alpn_protocols` by symbol name gets the 4.x function,
-  which takes `const char *const *`, a pointer of the same form.
+  and must call it with the 4.x type, which takes `const char *const *`.
 
 ## Tests
 

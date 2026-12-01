@@ -268,13 +268,32 @@ static int MbedRecvCb(WOLFSSL* ssl, char* buf, int sz, void* ctx)
     return ret;
 }
 
+/* wolfSSL sends a ClientHello in one record, even one too long for it */
+static int MbedHelloTooLong(const WOLFSSL* ssl, const byte* buf, int sz)
+{
+    word32 len = 0;
+
+    /* Before the ServerHello, the client's records are not encrypted */
+    if (ssl->options.side == WOLFSSL_CLIENT_END && !ssl->options.dtls &&
+            ssl->options.serverState < SERVER_HELLO_COMPLETE &&
+            ssl->buffers.outputBuffer.idx == 0 &&
+            sz >= RECORD_HEADER_SZ + HANDSHAKE_HEADER_SZ &&
+            buf[0] == handshake && buf[RECORD_HEADER_SZ] == client_hello) {
+        c24to32(buf + RECORD_HEADER_SZ + 1, &len);
+    }
+    return HANDSHAKE_HEADER_SZ + len > MBEDTLS_SSL_OUT_CONTENT_LEN;
+}
+
 static int MbedSendCb(WOLFSSL* ssl, char* buf, int sz, void* ctx)
 {
     mbedtls_ssl_context* s = (mbedtls_ssl_context*)ctx;
     int ret = MBEDTLS_ERR_SSL_BAD_INPUT_DATA;
 
-    (void)ssl;
-    if (s->f_send != NULL) {
+    /* As in Mbed TLS, none of it is sent */
+    if (MbedHelloTooLong(ssl, (const byte*)buf, sz)) {
+        ret = MBEDTLS_ERR_SSL_BUFFER_TOO_SMALL;
+    }
+    else if (s->f_send != NULL) {
         ret = s->f_send(s->p_bio, (const unsigned char*)buf, (size_t)sz);
     }
     return MbedIoRet(s, ret, MBED_IO_SEND);
@@ -624,18 +643,27 @@ static void MbedConfCAs(mbedtls_ssl_config* conf)
 }
 
 #ifdef MBEDTLS_SSL_ALPN
+/* The config's names, with a length byte for each */
+static size_t MbedAlpnLen(const mbedtls_ssl_config* conf)
+{
+    const char* const* p;
+    size_t len = 0;
+
+    for (p = conf->alpn_list; p != NULL && *p != NULL; p++) {
+        len += XSTRLEN(*p) + 1;
+    }
+    return len;
+}
+
 /* The config's list, joined with the commas wolfSSL_UseALPN() splits on */
 static int MbedSetAlpn(WOLFSSL* ssl, const mbedtls_ssl_config* conf)
 {
     const char* const* p;
     char* list;
-    size_t len = 0;
+    size_t len = MbedAlpnLen(conf);
     size_t n;
     int ret;
 
-    for (p = conf->alpn_list; p != NULL && *p != NULL; p++) {
-        len += XSTRLEN(*p) + 1;
-    }
     if (len == 0) {
         return 0;
     }
@@ -1459,6 +1487,14 @@ static int MbedSslStart(mbedtls_ssl_context* ssl)
             !ssl->hostname_set) {
         ret = MBEDTLS_ERR_SSL_CERTIFICATE_VERIFICATION_WITHOUT_HOSTNAME;
     }
+#ifdef MBEDTLS_SSL_ALPN
+    /* As in Mbed TLS. wolfSSL fails lists of near 64 KB with BUFFER_E. */
+    if (ret == 0 && !ssl->started &&
+            ssl->conf->endpoint == MBEDTLS_SSL_IS_CLIENT &&
+            MbedAlpnLen(ssl->conf) > MBEDTLS_SSL_OUT_CONTENT_LEN) {
+        ret = MBEDTLS_ERR_SSL_BUFFER_TOO_SMALL;
+    }
+#endif /* MBEDTLS_SSL_ALPN */
     if (ret == 0) {
         ssl->started = 1;
         MbedIoStart(ssl);
