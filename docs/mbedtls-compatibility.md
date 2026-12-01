@@ -39,8 +39,10 @@ of the TF-PSA-Crypto parts that every build has. See
   they return `MBEDTLS_ERR_SSL_FEATURE_UNAVAILABLE`. As TLS 1.3 resumes only
   with a ticket, `mbedtls_ssl_session_save` also returns it for a TLS 1.3
   session until the client, with `HAVE_SESSION_TICKET`, reads a ticket.
-- `mbedtls_ssl_get_peer_cert` returns NULL after a resumed handshake unless
+- `MBEDTLS_SSL_KEEP_PEER_CERTIFICATE` is defined with TLS, but
+  `mbedtls_ssl_get_peer_cert` returns NULL after a resumed handshake unless
   wolfSSL has `SESSION_CERTS`, which wolfPSA's `user_settings.h` leaves out.
+  Code that pins the peer's certificate has none to check then.
   It makes each wolfSSL session about 160 KB larger in wolfPSA's build, and
   each connection, each `mbedtls_ssl_session` and each of the 33 entries of
   wolfSSL's static session cache has one. Even with it, a resumed session
@@ -241,7 +243,9 @@ TLS:
   say why it failed.
 - A server resumes sessions from wolfSSL's session cache, where Mbed TLS
   needs `mbedtls_ssl_conf_session_cache`. A server that verifies client
-  certificates reports `MBEDTLS_X509_BADCERT_MISSING` for a resumed session.
+  certificates reports `MBEDTLS_X509_BADCERT_MISSING` for a resumed session,
+  even when, with `SESSION_CERTS`, `mbedtls_ssl_get_peer_cert` returns the
+  client's certificate.
 - `mbedtls_ssl_export_keying_material` takes shorter inputs, as wolfSSL's
   key derivation limits them: in TLS 1.2 a label of at most 64 bytes, or 62
   for the label and context together; in TLS 1.3 a label of at most 53

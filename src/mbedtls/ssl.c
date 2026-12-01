@@ -1390,23 +1390,23 @@ static int MbedSslStart(mbedtls_ssl_context* ssl)
     return ret;
 }
 
-/* As in Mbed TLS, a resumed session has only the peer's own certificate */
-static int MbedPeerCertResumed(mbedtls_ssl_context* ssl)
+/* As in Mbed TLS, a resumed session has only the peer's own certificate.
+ * wolfSSL has finished, so ignore parse errors, which would replace the
+ * handshake result. */
+static void MbedPeerCertResumed(mbedtls_ssl_context* ssl)
 {
-    int ret = 0;
 #ifdef SESSION_CERTS
     WOLFSSL_X509_CHAIN* chain = wolfSSL_get_peer_chain(ssl->ssl);
     const byte* der = wolfSSL_get_chain_cert(chain, 0);
 
     if (ssl->peer_cert.raw.p == NULL && der != NULL &&
             wolfSSL_session_reused(ssl->ssl)) {
-        ret = mbedtls_x509_crt_parse_der(&ssl->peer_cert, der,
+        (void)mbedtls_x509_crt_parse_der(&ssl->peer_cert, der,
             (size_t)wolfSSL_get_chain_length(chain, 0));
     }
 #else
     (void)ssl;
 #endif /* SESSION_CERTS */
-    return ret;
 }
 
 int mbedtls_ssl_handshake(mbedtls_ssl_context* ssl)
@@ -1420,8 +1420,11 @@ int mbedtls_ssl_handshake(mbedtls_ssl_context* ssl)
         return ret;
     }
     ret = wolfSSL_negotiate(ssl->ssl);
-    return (ret == WOLFSSL_SUCCESS) ? MbedPeerCertResumed(ssl) :
-        MbedSslErr(ssl, ret);
+    if (ret != WOLFSSL_SUCCESS) {
+        return MbedSslErr(ssl, ret);
+    }
+    MbedPeerCertResumed(ssl);
+    return 0;
 }
 
 int mbedtls_ssl_is_handshake_over(mbedtls_ssl_context* ssl)

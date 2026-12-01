@@ -1034,6 +1034,24 @@ static int AllocsCb(void* ctx, mbedtls_x509_crt* crt, int depth,
     return 0;
 }
 
+/* The layer's wolfSSL verify callback, and the allocations before and after
+ * its last call for the peer's certificate */
+static VerifyCallback layerVerifyCb;
+static int peerFirst;
+static int peerLast;
+
+static int PeerAllocsCb(int preverify, WOLFSSL_X509_STORE_CTX* store)
+{
+    const int first = allocs;
+    const int ret = layerVerifyCb(preverify, store);
+
+    if (store->error_depth == 0) {
+        peerFirst = first;
+        peerLast = allocs;
+    }
+    return ret;
+}
+
 /* Fails each of the last allocations before the CA's verify callback. The
  * handshake fails, or passes after the callback for the CA. */
 static int VerifyNoMemory(void)
@@ -1386,6 +1404,50 @@ static int PeerCertHandshakeOver(void)
     }
     PeerFree(&cli);
     PeerFree(&srv);
+    return ok;
+}
+
+/* With VERIFY_NONE, the client keeps the server's chain. Each allocation
+ * failing then fails the handshake and leaves no peer certificate. */
+static int PeerCertNoMemory(void)
+{
+    wolfSSL_Free_cb ff;
+    wolfSSL_Realloc_cb rf;
+    int first = 0;
+    int last = 0;
+    int ret;
+    int s;
+    int i;
+    int ok = 1;
+
+    (void)wolfSSL_GetAllocators(&realMalloc, &ff, &rf);
+    (void)wolfSSL_SetAllocators(FailMalloc, ff, rf);
+    for (i = 0; ok && i <= last - first; i++) {
+        ok = PeerNewCerts(&cli, MBEDTLS_SSL_IS_CLIENT,
+                MBEDTLS_SSL_VERIFY_NONE, &untrustedCerts, 0, NULL) == 0 &&
+            PeerNewCerts(&srv, MBEDTLS_SSL_IS_SERVER,
+                MBEDTLS_SSL_VERIFY_NONE, &untrustedCerts, 0, NULL) == 0;
+        if (ok) {
+            layerVerifyCb = cli.ssl.ssl->verifyCallback;
+            wolfSSL_set_verify(cli.ssl.ssl, WOLFSSL_VERIFY_NONE,
+                PeerAllocsCb);
+            allocs = 0;
+            failAt = (i == 0) ? 0 : first + i;
+            ret = Handshake(&s);
+            failAt = 0;
+            ok = (i == 0) ? (ret == 0 && peerLast > peerFirst &&
+                    SameList(mbedtls_ssl_get_peer_cert(&cli.ssl), &chain)) :
+                (ret == MBEDTLS_ERR_X509_ALLOC_FAILED &&
+                    mbedtls_ssl_get_peer_cert(&cli.ssl) == NULL);
+        }
+        if (i == 0) {
+            first = peerFirst;
+            last = peerLast;
+        }
+        PeerFree(&cli);
+        PeerFree(&srv);
+    }
+    (void)wolfSSL_SetAllocators(realMalloc, ff, rf);
     return ok;
 }
 
@@ -2618,6 +2680,68 @@ static int ResumeServerPeerIo(void)
     return ResumeServerPeerOf(1);
 }
 
+#ifdef SESSION_CERTS
+/* Keeping the server's certificate is the last thing a resumed client does.
+ * wolfSSL has finished then, so each allocation failing leaves no
+ * certificate and the handshake passes. */
+static int ResumeNoMemory(void)
+{
+    mbedtls_ssl_session session;
+    mbedtls_x509_crt copy;
+    wolfSSL_Free_cb ff;
+    wolfSSL_Realloc_cb rf;
+    int leafAllocs;
+    int last = 0;
+    int s = 0;
+    int i;
+    int ok;
+
+    mbedtls_ssl_session_init(&session);
+    mbedtls_x509_crt_init(&copy);
+    (void)wolfSSL_GetAllocators(&realMalloc, &ff, &rf);
+    (void)wolfSSL_SetAllocators(FailMalloc, ff, rf);
+    allocs = 0;
+    ok = mbedtls_x509_crt_parse_der(&copy, cert.raw.p, cert.raw.len) == 0;
+    leafAllocs = allocs;
+    ok = ok && PeerNew(&cli, MBEDTLS_SSL_IS_CLIENT,
+            MBEDTLS_SSL_VERIFY_REQUIRED, 1, HOST_NAME) == 0 &&
+        PeerNew(&srv, MBEDTLS_SSL_IS_SERVER, MBEDTLS_SSL_VERIFY_NONE, 0,
+            NULL) == 0;
+    if (ok) {
+        mbedtls_ssl_conf_max_tls_version(&cli.conf, MBEDTLS_SSL_VERSION_TLS1_2);
+        ok = Handshake(&s) == 0 && s == 0 &&
+            mbedtls_ssl_get_session(&cli.ssl, &session) == 0;
+    }
+    /* Resumed, the client is done once it has the server's Finished */
+    for (i = 0; ok && i <= leafAllocs; i++) {
+        memset(&toClient, 0, sizeof(toClient));
+        memset(&toServer, 0, sizeof(toServer));
+        ok = mbedtls_ssl_session_reset(&cli.ssl) == 0 &&
+            mbedtls_ssl_session_reset(&srv.ssl) == 0 &&
+            mbedtls_ssl_set_session(&cli.ssl, &session) == 0 &&
+            mbedtls_ssl_handshake(&cli.ssl) == MBEDTLS_ERR_SSL_WANT_READ &&
+            mbedtls_ssl_handshake(&srv.ssl) == MBEDTLS_ERR_SSL_WANT_READ;
+        if (ok) {
+            allocs = 0;
+            failAt = (i == 0) ? 0 : last - leafAllocs + i;
+            ok = mbedtls_ssl_handshake(&cli.ssl) == 0;
+            failAt = 0;
+            ok = ok && SameList(mbedtls_ssl_get_peer_cert(&cli.ssl),
+                (i == 0) ? &cert : NULL);
+        }
+        if (i == 0) {
+            last = allocs;
+        }
+    }
+    (void)wolfSSL_SetAllocators(realMalloc, ff, rf);
+    mbedtls_x509_crt_free(&copy);
+    mbedtls_ssl_session_free(&session);
+    PeerFree(&cli);
+    PeerFree(&srv);
+    return ok;
+}
+#endif /* SESSION_CERTS */
+
 #ifdef HAVE_EXT_CACHE
 /* As in Mbed TLS, the session is a copy, so the handshake does not set up
  * one taken before it. Mbed TLS has none to take then. */
@@ -3537,6 +3661,8 @@ static const struct {
     { "peer certificate, server, after a session reset", PeerCertServer },
     { "peer certificate only once the handshake is over",
         PeerCertHandshakeOver },
+    { "peer certificate allocation failures, VERIFY_NONE",
+        PeerCertNoMemory },
     { "write and read", ReadWrite },
     { "data pending", CheckPending },
     { "zero-length write", WriteZero },
@@ -3578,6 +3704,10 @@ static const struct {
     { "session resumed, leaf too large for the session", ResumeLargeLeaf },
     { "session resumed by the server, client certificate", ResumeServerPeer },
     { "session resumed through a write and a read", ResumeServerPeerIo },
+#ifdef SESSION_CERTS
+    { "session resumed, allocation failures for the peer certificate",
+        ResumeNoMemory },
+#endif /* SESSION_CERTS */
 #ifdef HAVE_EXT_CACHE
     { "session saved, loaded and resumed", ResumeSaved },
     { "session from before the handshake not set up by it", SessionCopied },
