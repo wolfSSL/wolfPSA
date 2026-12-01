@@ -2425,6 +2425,7 @@ static int AlpnNoMemory(void)
     wolfSSL_Realloc_cb rf;
     int before = 0;
     int n = 0;
+    int tried = 0;
     int ok = PeerNew(&cli, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_VERIFY_NONE, 0,
             NULL) == 0 &&
         PeerNew(&srv, MBEDTLS_SSL_IS_SERVER, MBEDTLS_SSL_VERIFY_NONE, 0,
@@ -2437,11 +2438,11 @@ static int AlpnNoMemory(void)
         mbedtls_ssl_conf_alpn_protocols(&cli.conf, alpnHttp) == 0 &&
         AlpnSetup(&n) == 0 && n > before;
     for (failAt = before + 1; ok && failAt <= n; failAt++) {
-        ok = AlpnSetup(&n) == MBEDTLS_ERR_SSL_ALLOC_FAILED;
+        ok = AlpnSetup(&tried) == MBEDTLS_ERR_SSL_ALLOC_FAILED;
     }
     failAt = 0;
     (void)wolfSSL_SetAllocators(realMalloc, ff, rf);
-    ok = ok && AlpnSetup(&n) == 0 && AlpnHandshake("http/1.1");
+    ok = ok && AlpnSetup(&tried) == 0 && AlpnHandshake("http/1.1");
     PeerFree(&cli);
     PeerFree(&srv);
     return ok;
