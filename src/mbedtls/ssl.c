@@ -929,6 +929,9 @@ void mbedtls_ssl_conf_ciphersuites(mbedtls_ssl_config* conf,
 #define MBED_ALPN_LIST_MAX \
     (MBEDTLS_SSL_MAX_ALPN_LIST_LEN - HELLO_EXT_SZ - OPAQUE16_LEN)
 
+/* The 4.x function, not the 3.6 name with WOLFPSA_MBEDTLS_3 */
+#undef mbedtls_ssl_conf_alpn_protocols
+
 /* Keeps the caller's pointer, not a copy. NULL clears the list. */
 int mbedtls_ssl_conf_alpn_protocols(mbedtls_ssl_config* conf,
     const char* const* protos)
@@ -1538,20 +1541,18 @@ int mbedtls_ssl_handshake(mbedtls_ssl_context* ssl)
     if (ret != 0) {
         return ret;
     }
+    /* After a fatal alert, wolfSSL fails without sending the rest */
     if (MbedAlertPending(ssl->ssl)) {
         (void)SendBuffered(ssl->ssl);
-        ret = WOLFSSL_FATAL_ERROR;
     }
-    else {
-        ret = wolfSSL_negotiate(ssl->ssl);
-        if (ret == WOLFSSL_SUCCESS) {
-            MbedPeerCertResumed(ssl);
-            return 0;
-        }
+    ret = wolfSSL_negotiate(ssl->ssl);
+    if (ret == WOLFSSL_SUCCESS) {
+        MbedPeerCertResumed(ssl);
+        return 0;
     }
-    /* As in Mbed TLS, WANT_WRITE until the fatal alert is sent */
-    if (MbedAlertPending(ssl->ssl)) {
-        return (ssl->io_err != 0) ? ssl->io_err : MBEDTLS_ERR_SSL_WANT_WRITE;
+    /* As in Mbed TLS, the BIO's error until the fatal alert is sent */
+    if (MbedAlertPending(ssl->ssl) && ssl->io_err != 0) {
+        return ssl->io_err;
     }
     return MbedSslErr(ssl, ret);
 }

@@ -49,6 +49,14 @@ jobs:
               want-surface-test
           done
 
+      # As an application might, with its Mbed TLS 3.6 flags
+      - name: Build the library with WOLFPSA_MBEDTLS_3
+        if: matrix.options == ''
+        run: |
+          make -j"$(nproc)" MBEDTLS_COMPAT=1 BUILD_DIR=build-mbedtls3 \
+            WOLFSSL_CPPFLAGS="-DWOLFSSL_USER_SETTINGS -DWOLFPSA_MBEDTLS_3" \
+            psa-objects
+
   # make MBEDTLS_COMPAT=1 mbedtls-compat-suite-ref: the same ssl suite on Mbed
   # TLS's own libraries, where every case must pass. No wolfSSL.
   mbedtls-compat-suite-ref:

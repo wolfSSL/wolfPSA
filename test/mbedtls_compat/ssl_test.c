@@ -1965,6 +1965,77 @@ static int SendAlertVerifyFailed(void)
     return ok;
 }
 
+/* The handshake sends the rest of the application's fatal alert, then ends */
+static int SendAlertHandshake(void)
+{
+    size_t before = 0;
+    int ok = PeersVersion(MBEDTLS_SSL_VERSION_TLS1_3) &&
+        mbedtls_ssl_handshake(&cli.ssl) == MBEDTLS_ERR_SSL_WANT_READ;
+
+    if (ok) {
+        before = toServer.len;
+        cli.sendRoom = 3;
+        ok = mbedtls_ssl_send_alert_message(&cli.ssl,
+            MBEDTLS_SSL_ALERT_LEVEL_FATAL,
+            MBEDTLS_SSL_ALERT_MSG_HANDSHAKE_FAILURE) ==
+            MBEDTLS_ERR_SSL_WANT_WRITE;
+        cli.sendRoom = -1;
+    }
+    ok = ok && mbedtls_ssl_handshake(&cli.ssl) == MBEDTLS_ERR_SSL_CONN_EOF &&
+        toServer.len == before + 7 &&
+        mbedtls_ssl_handshake(&cli.ssl) == MBEDTLS_ERR_SSL_CONN_EOF;
+    PeerFree(&cli);
+    PeerFree(&srv);
+    return ok;
+}
+
+/* Takes none of the data, with no error */
+static int SendNothing(void* ctx, const unsigned char* buf, size_t len)
+{
+    (void)ctx;
+    (void)buf;
+    (void)len;
+    return 0;
+}
+
+/* p's handshake alert: WANT_WRITE only while the BIO returns it, then want */
+static int HandshakeAlertBlocked(Peer* p, Peer* peer, int sendErr, int want)
+{
+    size_t before = p->tx->len;
+    int ok;
+
+    p->sendRoom = 3;
+    ok = mbedtls_ssl_handshake(&p->ssl) == MBEDTLS_ERR_SSL_WANT_WRITE &&
+        p->tx->len == before + 3 &&
+        mbedtls_ssl_handshake(&p->ssl) == MBEDTLS_ERR_SSL_WANT_WRITE &&
+        mbedtls_ssl_handshake(&peer->ssl) == MBEDTLS_ERR_SSL_WANT_READ;
+    p->sendRoom = -1;
+    mbedtls_ssl_set_bio(&p->ssl, p, SendNothing, PipeRecv, NULL);
+    ok = ok && mbedtls_ssl_handshake(&p->ssl) == want;
+    mbedtls_ssl_set_bio(&p->ssl, p, PipeSend, PipeRecv, NULL);
+    p->sendErr = sendErr;
+    return ok &&
+        mbedtls_ssl_handshake(&p->ssl) == ((sendErr != 0) ? sendErr : want);
+}
+
+/* The client's alert after a failed verify, with its BIO blocked */
+static int VerifyAlertBlocked(void)
+{
+    int ok = PeerNew(&cli, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_VERIFY_REQUIRED,
+            1, "wrong.example.org") == 0 &&
+        PeerNew(&srv, MBEDTLS_SSL_IS_SERVER, MBEDTLS_SSL_VERIFY_NONE, 0,
+            NULL) == 0 &&
+        mbedtls_ssl_handshake(&cli.ssl) == MBEDTLS_ERR_SSL_WANT_READ &&
+        mbedtls_ssl_handshake(&srv.ssl) == MBEDTLS_ERR_SSL_WANT_READ &&
+        HandshakeAlertBlocked(&cli, &srv, 0,
+            MBEDTLS_ERR_X509_CERT_VERIFY_FAILED) &&
+        mbedtls_ssl_handshake(&srv.ssl) == MBEDTLS_ERR_SSL_FATAL_ALERT_MESSAGE;
+
+    PeerFree(&cli);
+    PeerFree(&srv);
+    return ok;
+}
+
 #ifdef MBEDTLS_SSL_MAX_FRAGMENT_LENGTH
 /* Each end's code, and the most data per record each then sends */
 static const struct {
@@ -2207,23 +2278,13 @@ static int AlpnAlert(int ret)
 static int AlpnAlertBlocked(mbedtls_ssl_protocol_version version,
     int sendErr)
 {
-    int want = (sendErr != 0) ? sendErr :
-        MBEDTLS_ERR_SSL_NO_APPLICATION_PROTOCOL;
     int ok = PeersVersion(version) && AlpnConf(&cli, alpnMqtt) &&
         AlpnConf(&srv, alpnH2) &&
-        mbedtls_ssl_handshake(&cli.ssl) == MBEDTLS_ERR_SSL_WANT_READ;
+        mbedtls_ssl_handshake(&cli.ssl) == MBEDTLS_ERR_SSL_WANT_READ &&
+        HandshakeAlertBlocked(&srv, &cli, sendErr,
+            MBEDTLS_ERR_SSL_NO_APPLICATION_PROTOCOL) &&
+        (sendErr != 0 || AlpnAlert(mbedtls_ssl_handshake(&cli.ssl)));
 
-    if (ok) {
-        srv.sendRoom = 3;
-        ok = mbedtls_ssl_handshake(&srv.ssl) == MBEDTLS_ERR_SSL_WANT_WRITE &&
-            toClient.len == 3 &&
-            mbedtls_ssl_handshake(&srv.ssl) == MBEDTLS_ERR_SSL_WANT_WRITE &&
-            mbedtls_ssl_handshake(&cli.ssl) == MBEDTLS_ERR_SSL_WANT_READ;
-        srv.sendRoom = -1;
-        srv.sendErr = sendErr;
-        ok = ok && mbedtls_ssl_handshake(&srv.ssl) == want &&
-            (sendErr != 0 || AlpnAlert(mbedtls_ssl_handshake(&cli.ssl)));
-    }
     PeerFree(&cli);
     PeerFree(&srv);
     return ok;
@@ -4056,6 +4117,8 @@ static const struct {
     { "alert before the handshake, and after WANT_WRITE", SendAlertPlain },
     { "alerts after the handshake", SendAlertPeer },
     { "alert after a failed verify", SendAlertVerifyFailed },
+    { "alert sent by the next handshake call", SendAlertHandshake },
+    { "failed verify, alert blocked", VerifyAlertBlocked },
     { "BIO errors", BioErrors },
     { "read after a timeout", ReadTimeout },
     { "BIO error kept only when it ends the connection", BioErrorKept },
