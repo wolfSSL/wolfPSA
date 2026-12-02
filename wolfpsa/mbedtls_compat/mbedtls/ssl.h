@@ -431,11 +431,7 @@ static inline int mbedtls_ssl_session_get_ticket_creation_time(
 {
     (void)session;
     (void)ticket_creation_time;
-#ifdef WOLFPSA_MBEDTLS_3
     return MBEDTLS_ERR_SSL_BAD_INPUT_DATA;
-#else
-    return PSA_ERROR_INVALID_ARGUMENT;
-#endif /* WOLFPSA_MBEDTLS_3 */
 }
 #endif /* MBEDTLS_HAVE_TIME */
 #endif /* MBEDTLS_SSL_SESSION_TICKETS && MBEDTLS_SSL_SRV_C */

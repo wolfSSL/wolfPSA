@@ -290,6 +290,12 @@ TLS:
   `mbedtls_ssl_get_session` after a ticket arrived resumes with it. Mbed TLS
   drops the ticket. Tickets in one record are returned once, and the session
   has the last.
+- After a TLS 1.3 ticket with no lifetime, which `mbedtls_ssl_read` does not
+  return, `mbedtls_ssl_get_session` returns a session that
+  `mbedtls_ssl_set_session` rejects with `MBEDTLS_ERR_SSL_BAD_INPUT_DATA`.
+  Mbed TLS returns `MBEDTLS_ERR_SSL_FEATURE_UNAVAILABLE` from
+  `mbedtls_ssl_get_session` until the next ticket. Neither keeps the ticket
+  before it.
 - `mbedtls_ssl_export_keying_material` takes shorter inputs, as wolfSSL's
   key derivation limits them: in TLS 1.2 a label of at most 64 bytes, or 62
   for the label and context together; in TLS 1.3 a label of at most 53

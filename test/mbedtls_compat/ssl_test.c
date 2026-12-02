@@ -3349,8 +3349,9 @@ static int Tls12TicketOnAfterSet(void)
 /* As in Mbed TLS 4.x, a read returns each ticket before the data after it,
  * and the session then contains the ticket. The read skips a ticket with no
  * lifetime, and with signal off, as by default in Mbed TLS 3.6, every ticket.
- * mbedtls3_test checks the 3.6 default. */
-static int Tls13Ticket(int signal, int lifetime)
+ * mbedtls3_test checks the 3.6 default. mbedtls_ssl_conf_session_tickets()
+ * is for TLS 1.2 only. */
+static int Tls13Ticket(int signal, int lifetime, int tickets)
 {
     static const unsigned char data[] = "data";
     unsigned char buf[sizeof(data)];
@@ -3363,6 +3364,10 @@ static int Tls13Ticket(int signal, int lifetime)
         wolfSSL_CTX_set_TicketHint(srv.conf.ctx, lifetime) == WOLFSSL_SUCCESS;
     if (ok && !signal) {
         cli.conf.signal_tickets = 0;
+    }
+    if (ok && !tickets) {
+        mbedtls_ssl_conf_session_tickets(&cli.conf,
+            MBEDTLS_SSL_SESSION_TICKETS_DISABLED);
     }
     ok = ok && Connected() &&
         mbedtls_ssl_write(&srv.ssl, data, sizeof(data)) == (int)sizeof(data);
@@ -3382,6 +3387,13 @@ static int Tls13Ticket(int signal, int lifetime)
                 MBEDTLS_X509_BADCERT_SKIP_VERIFY &&
             SameList(mbedtls_ssl_get_peer_cert(&cli.ssl), ResumedPeer(&cert));
     }
+    /* wolfSSL rejects a session whose ticket has no lifetime */
+    if (ok && lifetime == 0) {
+        ok = mbedtls_ssl_get_session(&cli.ssl, &session) == 0 &&
+            mbedtls_ssl_session_reset(&cli.ssl) == 0 &&
+            mbedtls_ssl_set_session(&cli.ssl, &session) ==
+                MBEDTLS_ERR_SSL_BAD_INPUT_DATA;
+    }
     mbedtls_ssl_session_free(&session);
     PeerFree(&cli);
     PeerFree(&srv);
@@ -3390,17 +3402,22 @@ static int Tls13Ticket(int signal, int lifetime)
 
 static int Tls13TicketSignaled(void)
 {
-    return Tls13Ticket(1, SESSION_TICKET_HINT_DEFAULT);
+    return Tls13Ticket(1, SESSION_TICKET_HINT_DEFAULT, 1);
 }
 
 static int Tls13TicketNotSignaled(void)
 {
-    return Tls13Ticket(0, SESSION_TICKET_HINT_DEFAULT);
+    return Tls13Ticket(0, SESSION_TICKET_HINT_DEFAULT, 1);
 }
 
 static int Tls13TicketNoLifetime(void)
 {
-    return Tls13Ticket(1, 0);
+    return Tls13Ticket(1, 0, 1);
+}
+
+static int Tls13TicketTls12Off(void)
+{
+    return Tls13Ticket(1, SESSION_TICKET_HINT_DEFAULT, 0);
 }
 
 #ifdef MBEDTLS_SSL_SRV_C
@@ -4414,6 +4431,8 @@ static const struct {
         Tls13TicketSignaled },
     { "TLS 1.3 ticket not signaled", Tls13TicketNotSignaled },
     { "TLS 1.3 ticket with no lifetime not signaled", Tls13TicketNoLifetime },
+    { "TLS 1.3 ticket resumed with TLS 1.2 tickets off",
+        Tls13TicketTls12Off },
 #ifdef MBEDTLS_SSL_SRV_C
     { "server ticket callbacks set, no ticket sent", ServerTicketsCb },
 #endif /* MBEDTLS_SSL_SRV_C */
