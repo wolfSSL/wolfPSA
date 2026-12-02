@@ -48,6 +48,19 @@
 #define MBEDTLS_ERR_PK_INVALID_ALG         -0x3A80
 #define MBEDTLS_ERR_PK_UNKNOWN_NAMED_CURVE -0x3A00
 #define MBEDTLS_ERR_PK_FEATURE_UNAVAILABLE -0x3980
+/* From TF-PSA-Crypto's compat-3-crypto.h, which its pk.h includes */
+#define MBEDTLS_ERR_ASN1_BUF_TOO_SMALL     PSA_ERROR_BUFFER_TOO_SMALL
+
+/* Mbed TLS's sizes, from bignum.h and ecp.h */
+#if !defined(MBEDTLS_MPI_MAX_SIZE)
+#define MBEDTLS_MPI_MAX_SIZE  1024
+#endif /* !MBEDTLS_MPI_MAX_SIZE */
+#if PSA_VENDOR_ECC_MAX_CURVE_BITS > 0
+#define MBEDTLS_ECP_MAX_BYTES PSA_BITS_TO_BYTES(PSA_VENDOR_ECC_MAX_CURVE_BITS)
+#else
+/* As Mbed TLS without EC, so arrays of this size still build */
+#define MBEDTLS_ECP_MAX_BYTES 1
+#endif /* PSA_VENDOR_ECC_MAX_CURVE_BITS > 0 */
 
 #if defined(PSA_WANT_ALG_DETERMINISTIC_ECDSA)
     #define MBEDTLS_PK_ALG_ECDSA(hash_alg) PSA_ALG_DETERMINISTIC_ECDSA(hash_alg)
@@ -82,6 +95,22 @@ int mbedtls_pk_parse_public_keyfile(mbedtls_pk_context* ctx,
     const char* path);
 #endif /* MBEDTLS_FS_IO */
 
+#if defined(MBEDTLS_PK_WRITE_C)
+/* DER at the end of buf: returns its length */
+int mbedtls_pk_write_key_der(const mbedtls_pk_context* ctx,
+    unsigned char* buf, size_t size);
+int mbedtls_pk_write_pubkey_der(const mbedtls_pk_context* ctx,
+    unsigned char* buf, size_t size);
+/* Mbed TLS declares these under MBEDTLS_PEM_WRITE_C. wolfPSA leaves that
+ * undefined, as it has no mbedtls_pem_write_buffer(), and uses Base64. */
+#if defined(MBEDTLS_BASE64_C)
+int mbedtls_pk_write_pubkey_pem(const mbedtls_pk_context* ctx,
+    unsigned char* buf, size_t size);
+int mbedtls_pk_write_key_pem(const mbedtls_pk_context* ctx,
+    unsigned char* buf, size_t size);
+#endif /* MBEDTLS_BASE64_C */
+#endif /* MBEDTLS_PK_WRITE_C */
+
 #if defined(WOLFPSA_MBEDTLS_3)
 #define MBEDTLS_ERR_PK_ALLOC_FAILED   PSA_ERROR_INSUFFICIENT_MEMORY
 #define MBEDTLS_ERR_PK_BAD_INPUT_DATA PSA_ERROR_INVALID_ARGUMENT
@@ -103,6 +132,10 @@ typedef struct mbedtls_pk_info_t mbedtls_pk_info_t;
 const mbedtls_pk_info_t* mbedtls_pk_info_from_type(mbedtls_pk_type_t pk_type);
 int mbedtls_pk_setup(mbedtls_pk_context* ctx, const mbedtls_pk_info_t* info);
 mbedtls_pk_type_t mbedtls_pk_get_type(const mbedtls_pk_context* ctx);
+#if defined(MBEDTLS_PK_WRITE_C)
+int mbedtls_pk_write_pubkey(unsigned char** p, unsigned char* start,
+    const mbedtls_pk_context* key);
+#endif /* MBEDTLS_PK_WRITE_C */
 
 /* The key is the context. As in 3.6, a const context's key can change. */
 static inline mbedtls_ecp_keypair* wolfPSA_MbedPkEc(

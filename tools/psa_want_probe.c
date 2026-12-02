@@ -285,6 +285,13 @@ __WPSA_EMIT__MBEDTLS_CTR_DRBG_C
 #if !defined(NO_CODING)
 __WPSA_EMIT__MBEDTLS_BASE64_C
 #endif /* !NO_CODING */
+/* pk writing encodes RSA or EC keys with wolfCrypt. Keep in sync with
+ * src/psa_tf_psa.c. */
+#if !defined(NO_ASN) && \
+    ((!defined(NO_RSA) && defined(WOLFSSL_KEY_TO_DER)) || \
+     (defined(HAVE_ECC) && defined(HAVE_ECC_KEY_EXPORT)))
+__WPSA_EMIT__MBEDTLS_PK_WRITE_C
+#endif /* !NO_ASN && (RSA or EC key export) */
 
 /* ----- Mbed TLS options, MBEDTLS_COMPAT=1 ----- */
 #if defined(WOLFPSA_MBEDTLS_COMPAT)

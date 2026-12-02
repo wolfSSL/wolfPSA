@@ -46,6 +46,20 @@ WOLFSSL_LOCAL int wolfPSA_MbedPkSetKey(mbedtls_pk_context* ctx,
     unsigned char* der, size_t derLen);
 #endif /* WOLFPSA_MBEDTLS_COMPAT && !NO_ASN */
 
+#if defined(MBEDTLS_PK_WRITE_C)
+/* What wolfPSA_MbedPkWriteDer() writes */
+enum {
+    PK_FORM_KEY = 0,    /* the private key, PKCS #1 or SEC1 */
+    PK_FORM_SPKI = 1,   /* SubjectPublicKeyInfo */
+    PK_FORM_PUBLIC = 2  /* its subjectPublicKey, without the unused bits */
+};
+
+/* Writes ctx's key as form, ending at end and starting no earlier than
+ * start. Returns its length. */
+WOLFSSL_LOCAL int wolfPSA_MbedPkWriteDer(const mbedtls_pk_context* ctx,
+    int form, unsigned char* start, unsigned char* end);
+#endif /* MBEDTLS_PK_WRITE_C */
+
 #if defined(MBEDTLS_FS_IO)
 /* Loads path with the errors of Mbed TLS's mbedtls_pk_load_file(). Free *buf
  * with wolfPSA_MbedFreeFile() whatever the result. */

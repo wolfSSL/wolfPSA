@@ -474,6 +474,393 @@ int mbedtls_pk_parse_public_key(mbedtls_pk_context* ctx,
     }
     return ret;
 }
+
+#if defined(MBEDTLS_PK_WRITE_C)
+#if !defined(NO_RSA) && defined(WOLFSSL_KEY_TO_DER)
+    #define PK_WRITE_RSA
+#endif /* !NO_RSA && WOLFSSL_KEY_TO_DER */
+#if defined(HAVE_ECC) && defined(HAVE_ECC_KEY_EXPORT)
+    #define PK_WRITE_ECC
+#endif /* HAVE_ECC && HAVE_ECC_KEY_EXPORT */
+#if defined(HAVE_CURVE25519) && defined(HAVE_CURVE25519_KEY_IMPORT) && \
+        defined(HAVE_CURVE25519_KEY_EXPORT)
+    #define PK_WRITE_X25519
+#endif /* HAVE_CURVE25519 && HAVE_CURVE25519_KEY_IMPORT &&
+        * HAVE_CURVE25519_KEY_EXPORT */
+#if defined(HAVE_CURVE448) && defined(HAVE_CURVE448_KEY_IMPORT) && \
+        defined(HAVE_CURVE448_KEY_EXPORT)
+    #define PK_WRITE_X448
+#endif /* HAVE_CURVE448 && HAVE_CURVE448_KEY_IMPORT &&
+        * HAVE_CURVE448_KEY_EXPORT */
+/* tools/psa_want_probe.c must set MBEDTLS_PK_WRITE_C only with RSA or EC */
+#if !defined(PK_WRITE_RSA) && !defined(PK_WRITE_ECC)
+    #error "MBEDTLS_PK_WRITE_C needs RSA or EC key export"
+#endif /* !PK_WRITE_RSA && !PK_WRITE_ECC */
+
+/* A PEM header and footer, as Mbed TLS writes them */
+#define PK_PEM_BEGIN(label) "-----BEGIN " label "-----\n"
+#define PK_PEM_END(label)   "-----END " label "-----\n"
+/* DER bytes in a line of 64 Base64 digits */
+#define PK_PEM_LINE_BYTES   48
+
+/* Encodes key as form, or with out NULL returns the length */
+typedef int (*PkEncodeFn)(void* key, int form, byte* out, word32 outSz);
+
+/* key as form, in a new buffer *der that PkFreeDer() frees */
+static int PkEncode(void* key, int form, PkEncodeFn encode, byte** der,
+    word32* derLen)
+{
+    int len = encode(key, form, NULL, 0);
+    int ret = len;
+
+    if (len > 0) {
+        *der = (byte*)XMALLOC((size_t)len, NULL, DYNAMIC_TYPE_PRIVATE_KEY);
+        *derLen = (word32)len;
+        ret = (*der == NULL) ? MEMORY_E : encode(key, form, *der, *derLen);
+    }
+    /* The encoding has the length the encoder asked for */
+    if (len > 0 && ret == len) {
+        ret = 0;
+    }
+    else if (ret >= 0) {
+        ret = WC_FAILURE;
+    }
+    return ret;
+}
+
+static void PkFreeDer(byte* der, word32 derLen)
+{
+    mbedtls_platform_zeroize(der, derLen);
+    XFREE(der, NULL, DYNAMIC_TYPE_PRIVATE_KEY);
+}
+
+#ifdef PK_WRITE_RSA
+static int PkRsaEncode(void* key, int form, byte* out, word32 outSz)
+{
+    RsaKey* rsa = (RsaKey*)key;
+
+    if (form == PK_FORM_KEY) {
+        return wc_RsaKeyToDer(rsa, out, outSz);
+    }
+    return wc_RsaKeyToPublicDer_ex(rsa, out, outSz, form == PK_FORM_SPKI);
+}
+
+static int PkRsaToDer(const mbedtls_pk_context* ctx, int form, byte** der,
+    word32* derLen)
+{
+    RsaKey* rsa;
+    word32 idx = 0;
+    int ret;
+
+    rsa = wc_NewRsaKey(NULL, INVALID_DEVID, NULL);
+    if (rsa == NULL) {
+        return MEMORY_E;
+    }
+    if (ctx->der != NULL) {
+        ret = wc_RsaPrivateKeyDecode(ctx->der, &idx, rsa,
+            (word32)ctx->der_len);
+    }
+    else {
+        ret = wc_RsaPublicKeyDecode(ctx->pub, &idx, rsa,
+            (word32)ctx->pub_len);
+    }
+    if (ret == 0) {
+        ret = PkEncode(rsa, form, PkRsaEncode, der, derLen);
+    }
+    wc_DeleteRsaKey(rsa, &rsa);
+    return ret;
+}
+#endif /* PK_WRITE_RSA */
+
+#ifdef PK_WRITE_ECC
+static int PkEccEncode(void* key, int form, byte* out, word32 outSz)
+{
+    ecc_key* ecc = (ecc_key*)key;
+
+    if (form != PK_FORM_KEY) {
+        return wc_EccPublicKeyToDer(ecc, out, outSz, form == PK_FORM_SPKI);
+    }
+    return (out == NULL) ? wc_EccKeyDerSize(ecc, 1) :
+        wc_EccKeyToDer(ecc, out, outSz);
+}
+
+static int PkEccToDer(const mbedtls_pk_context* ctx, int form, byte** der,
+    word32* derLen)
+{
+    ecc_key* ecc;
+    word32 idx = 0;
+    int ret;
+
+    ecc = wc_ecc_key_new_ex(NULL, wolfPSA_GetDefaultDevID());
+    if (ecc == NULL) {
+        return MEMORY_E;
+    }
+    if (ctx->der != NULL) {
+        ret = wc_EccPrivateKeyDecode(ctx->der, &idx, ecc,
+            (word32)ctx->der_len);
+        /* Mbed TLS derives a public key that the DER leaves out */
+        if (ret == 0 && ecc->type == ECC_PRIVATEKEY_ONLY) {
+            ret = wc_ecc_make_pub(ecc, NULL);
+        }
+    }
+    else {
+        ret = wc_EccPublicKeyDecode(ctx->pub, &idx, ecc,
+            (word32)ctx->pub_len);
+    }
+    if (ret == 0) {
+        ret = PkEncode(ecc, form, PkEccEncode, der, derLen);
+    }
+    wc_ecc_key_free(ecc);
+    return ret;
+}
+#endif /* PK_WRITE_ECC */
+
+#ifdef PK_WRITE_X25519
+static int PkX25519Encode(void* key, int form, byte* out, word32 outSz)
+{
+    return wc_Curve25519PublicKeyToDer((curve25519_key*)key, out, outSz,
+        form == PK_FORM_SPKI);
+}
+
+static int PkX25519ToDer(const mbedtls_pk_context* ctx, int form,
+    byte** der, word32* derLen)
+{
+    curve25519_key* x25519;
+    word32 idx = 0;
+    int ret;
+
+    x25519 = wc_curve25519_new(NULL, INVALID_DEVID, NULL);
+    if (x25519 == NULL) {
+        return MEMORY_E;
+    }
+    ret = wc_Curve25519PublicKeyDecode(ctx->pub, &idx, x25519,
+        (word32)ctx->pub_len);
+    if (ret == 0) {
+        ret = PkEncode(x25519, form, PkX25519Encode, der, derLen);
+    }
+    wc_curve25519_delete(x25519, &x25519);
+    return ret;
+}
+#endif /* PK_WRITE_X25519 */
+
+#ifdef PK_WRITE_X448
+static int PkX448Encode(void* key, int form, byte* out, word32 outSz)
+{
+    return wc_Curve448PublicKeyToDer((curve448_key*)key, out, outSz,
+        form == PK_FORM_SPKI);
+}
+
+static int PkX448ToDer(const mbedtls_pk_context* ctx, int form, byte** der,
+    word32* derLen)
+{
+    curve448_key* x448;
+    word32 idx = 0;
+    int ret;
+
+    x448 = wc_curve448_new(NULL, INVALID_DEVID, NULL);
+    if (x448 == NULL) {
+        return MEMORY_E;
+    }
+    ret = wc_Curve448PublicKeyDecode(ctx->pub, &idx, x448,
+        (word32)ctx->pub_len);
+    if (ret == 0) {
+        ret = PkEncode(x448, form, PkX448Encode, der, derLen);
+    }
+    wc_curve448_delete(x448, &x448);
+    return ret;
+}
+#endif /* PK_WRITE_X448 */
+
+typedef struct {
+    int type;
+    size_t bits; /* 0 for any */
+    int (*toDer)(const mbedtls_pk_context* ctx, int form, byte** der,
+        word32* derLen);
+    /* key_der without a private key, as TF-PSA-Crypto's psa_export_key() */
+    int noKeyErr;
+    const char* pemBegin;
+    const char* pemEnd;
+} PkWriter;
+
+/* As Mbed TLS, private keys are PKCS #1 for RSA and SEC1 for EC */
+static const PkWriter pkWriters[] = {
+#ifdef PK_WRITE_RSA
+    { PK_TYPE_RSA, 0, PkRsaToDer, MBEDTLS_ERR_PK_FEATURE_UNAVAILABLE,
+        PK_PEM_BEGIN("RSA PRIVATE KEY"), PK_PEM_END("RSA PRIVATE KEY") },
+    { PK_TYPE_RSA_PUBLIC, 0, PkRsaToDer, PSA_ERROR_INVALID_HANDLE, NULL,
+        NULL },
+#endif /* PK_WRITE_RSA */
+#ifdef PK_WRITE_ECC
+    { PK_TYPE_ECC, 0, PkEccToDer, MBEDTLS_ERR_PK_FEATURE_UNAVAILABLE,
+        PK_PEM_BEGIN("EC PRIVATE KEY"), PK_PEM_END("EC PRIVATE KEY") },
+    { PK_TYPE_ECC_PUBLIC, 0, PkEccToDer, PSA_ERROR_NOT_SUPPORTED, NULL,
+        NULL },
+#endif /* PK_WRITE_ECC */
+#ifdef PK_WRITE_X25519
+    { PK_TYPE_MONTGOMERY_PUBLIC, 255, PkX25519ToDer, PSA_ERROR_NOT_SUPPORTED,
+        NULL, NULL },
+#endif /* PK_WRITE_X25519 */
+#ifdef PK_WRITE_X448
+    { PK_TYPE_MONTGOMERY_PUBLIC, 448, PkX448ToDer, PSA_ERROR_NOT_SUPPORTED,
+        NULL, NULL },
+#endif /* PK_WRITE_X448 */
+};
+
+/* ctx's key as form, in a new buffer *der that PkFreeDer() frees */
+static int PkToDer(const mbedtls_pk_context* ctx, int form, byte** der,
+    word32* derLen, const PkWriter** writer)
+{
+    const PkWriter* w = NULL;
+    size_t i;
+
+    /* A context from mbedtls_pk_setup() has a type but no key yet */
+    for (i = 0; ctx != NULL && (ctx->der != NULL || ctx->pub != NULL) &&
+            i < XELEM_CNT(pkWriters); i++) {
+        if (pkWriters[i].type == ctx->type &&
+                (pkWriters[i].bits == 0 || pkWriters[i].bits == ctx->bits)) {
+            w = &pkWriters[i];
+        }
+    }
+    *writer = w;
+    if (w == NULL) {
+        return MBEDTLS_ERR_PK_FEATURE_UNAVAILABLE;
+    }
+    if (form == PK_FORM_KEY && ctx->der == NULL) {
+        return w->noKeyErr;
+    }
+    if (!wolfPSA_CryptoReady()) {
+        return PSA_ERROR_BAD_STATE;
+    }
+    return wolfPSA_MbedRet(w->toDer(ctx, form, der, derLen),
+        MBEDTLS_ERR_PK_FEATURE_UNAVAILABLE);
+}
+
+int wolfPSA_MbedPkWriteDer(const mbedtls_pk_context* ctx, int form,
+    unsigned char* start, unsigned char* end)
+{
+    const PkWriter* writer;
+    byte* der = NULL;
+    word32 derLen = 0;
+    int ret;
+
+    ret = PkToDer(ctx, form, &der, &derLen, &writer);
+    if (ret == 0 && (end < start || (size_t)(end - start) < derLen)) {
+        ret = MBEDTLS_ERR_ASN1_BUF_TOO_SMALL;
+    }
+    if (ret == 0) {
+        XMEMCPY(end - derLen, der, derLen);
+        ret = (int)derLen;
+    }
+    PkFreeDer(der, derLen);
+    return ret;
+}
+
+/* As TF-PSA-Crypto, an empty buffer is checked before the key */
+static int PkWriteDerEnd(const mbedtls_pk_context* ctx, int form,
+    unsigned char* buf, size_t size)
+{
+    if (size == 0) {
+        return MBEDTLS_ERR_ASN1_BUF_TOO_SMALL;
+    }
+    if (buf == NULL) {
+        return PSA_ERROR_INVALID_ARGUMENT;
+    }
+    return wolfPSA_MbedPkWriteDer(ctx, form, buf, buf + size);
+}
+
+int mbedtls_pk_write_key_der(const mbedtls_pk_context* ctx,
+    unsigned char* buf, size_t size)
+{
+    return PkWriteDerEnd(ctx, PK_FORM_KEY, buf, size);
+}
+
+int mbedtls_pk_write_pubkey_der(const mbedtls_pk_context* ctx,
+    unsigned char* buf, size_t size)
+{
+    return PkWriteDerEnd(ctx, PK_FORM_SPKI, buf, size);
+}
+
+#if defined(MBEDTLS_BASE64_C)
+/* der as PEM between begin and end, NUL terminated, rest of buf zeroed */
+static int PkDerToPem(const char* begin, const char* end, const byte* der,
+    word32 derLen, unsigned char* buf, size_t size)
+{
+    size_t beginLen = XSTRLEN(begin);
+    size_t endLen = XSTRLEN(end);
+    size_t lines = ((size_t)derLen + PK_PEM_LINE_BYTES - 1) /
+        PK_PEM_LINE_BYTES;
+    size_t digits = ((size_t)derLen + 2) / 3 * 4;
+    unsigned char* p = buf;
+    size_t olen;
+    word32 i;
+    word32 n;
+    int ret = 0;
+
+    if (size < beginLen + digits + lines + endLen + 1) {
+        return MBEDTLS_ERR_BASE64_BUFFER_TOO_SMALL;
+    }
+    if (buf == NULL) {
+        return PSA_ERROR_INVALID_ARGUMENT;
+    }
+    XMEMCPY(p, begin, beginLen);
+    p += beginLen;
+    for (i = 0; ret == 0 && i < derLen; i += n) {
+        n = (derLen - i < PK_PEM_LINE_BYTES) ? derLen - i :
+            PK_PEM_LINE_BYTES;
+        ret = mbedtls_base64_encode(p, size - (size_t)(p - buf), &olen,
+            der + i, n);
+        if (ret == 0) {
+            p += olen;
+            *p++ = '\n';
+        }
+    }
+    if (ret == 0) {
+        XMEMCPY(p, end, endLen);
+        p += endLen;
+        *p++ = '\0';
+        XMEMSET(p, 0, size - (size_t)(p - buf));
+    }
+    else {
+        mbedtls_platform_zeroize(buf, size);
+    }
+    return ret;
+}
+
+static int PkWritePem(const mbedtls_pk_context* ctx, int form,
+    unsigned char* buf, size_t size)
+{
+    const char* begin = PK_PEM_BEGIN("PUBLIC KEY");
+    const char* end = PK_PEM_END("PUBLIC KEY");
+    const PkWriter* writer;
+    byte* der = NULL;
+    word32 derLen = 0;
+    int ret;
+
+    ret = PkToDer(ctx, form, &der, &derLen, &writer);
+    if (ret == 0 && form == PK_FORM_KEY) {
+        begin = writer->pemBegin;
+        end = writer->pemEnd;
+    }
+    if (ret == 0) {
+        ret = PkDerToPem(begin, end, der, derLen, buf, size);
+    }
+    PkFreeDer(der, derLen);
+    return ret;
+}
+
+int mbedtls_pk_write_pubkey_pem(const mbedtls_pk_context* ctx,
+    unsigned char* buf, size_t size)
+{
+    return PkWritePem(ctx, PK_FORM_SPKI, buf, size);
+}
+
+int mbedtls_pk_write_key_pem(const mbedtls_pk_context* ctx,
+    unsigned char* buf, size_t size)
+{
+    return PkWritePem(ctx, PK_FORM_KEY, buf, size);
+}
+#endif /* MBEDTLS_BASE64_C */
+#endif /* MBEDTLS_PK_WRITE_C */
 #else
 /* Key parsing decodes ASN.1 */
 int mbedtls_pk_parse_key(mbedtls_pk_context* ctx, const unsigned char* key,

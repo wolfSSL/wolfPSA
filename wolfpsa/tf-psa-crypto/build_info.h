@@ -39,7 +39,8 @@
 #define MBEDTLS_PSA_CRYPTO_C
 #define MBEDTLS_PSA_CRYPTO_CLIENT
 /* MBEDTLS_ENTROPY_C and MBEDTLS_CTR_DRBG_C come from crypto_config.h */
-/* mbedtls/pk.h: private keys, PEM or DER */
+/* mbedtls/pk.h: private keys, PEM or DER. MBEDTLS_PK_WRITE_C comes from
+ * crypto_config.h. */
 #define MBEDTLS_PK_C
 #define MBEDTLS_PK_PARSE_C
 /* mbedtls/md.h, without the functions TF-PSA-Crypto declares as private */

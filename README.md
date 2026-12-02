@@ -23,9 +23,9 @@ PSA Crypto engine for PSA clients such as wolfSSL compiled with
 - wolfCrypt as the backend crypto provider.
 - The default make target creates a static library (`libwolfpsa.a`) built directly
   from wolfPSA sources plus the required wolfCrypt objects.
-- Parts of TF-PSA-Crypto, in every build: `mbedtls/pk.h` key parsing,
-  `mbedtls/base64.h`, `mbedtls/md.h` hashing, `mbedtls/threading.h` and
-  `mbedtls/platform.h`. See
+- Parts of TF-PSA-Crypto, in every build: `mbedtls/pk.h` key parsing and
+  writing, `mbedtls/base64.h`, `mbedtls/md.h` hashing, `mbedtls/threading.h`
+  and `mbedtls/platform.h`. See
   [currently supported](docs/mbedtls-compatibility.md#currently-supported).
 
 ## Mbed TLS compatibility

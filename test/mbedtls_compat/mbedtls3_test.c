@@ -655,9 +655,11 @@ static void AllocsHook(int fail)
     failAt = fail;
 }
 
-static void AllocsUnhook(void)
+/* Returns whether the failing allocation was reached */
+static int AllocsUnhook(void)
 {
     (void)wolfSSL_SetAllocators(origMalloc, origFree, origRealloc);
+    return failAt > 0 && allocs >= failAt;
 }
 
 static int EcpGenP256(mbedtls_pk_context* pk)
@@ -698,31 +700,33 @@ static int GenKeyNotReady(void)
     return ok;
 }
 
-/* Each allocation in turn fails, keeping the key before */
+/* Each allocation in turn fails, keeping the key before, until a key is
+ * generated with none failing */
 static int GenKeyFailEachAlloc(void)
 {
     mbedtls_pk_context pk;
     const unsigned char* der;
     size_t i;
     int fail;
+    int fired;
     int ret;
     int ok = 1;
 
     for (i = 0; ok && i < ARRAY_LEN(gens); i++) {
         ok = PkSetupEmpty(&pk, gens[i].type) && gens[i].gen(&pk) == 0;
-        der = pk.der;
-        for (fail = 1, ret = -1; ok && ret != 0 && fail < 200; fail++) {
+        for (fail = 1, fired = 1; ok && fired && fail < 200; fail++) {
+            der = pk.der;
             AllocsHook(fail);
             ret = gens[i].gen(&pk);
-            AllocsUnhook();
-            ok = ret == 0 ||
-                (ret == PSA_ERROR_INSUFFICIENT_MEMORY && pk.der == der);
+            fired = AllocsUnhook();
+            ok = (ret == 0 && pk.der != der) || (fired &&
+                ret == PSA_ERROR_INSUFFICIENT_MEMORY && pk.der == der);
             if (!ok) {
                 printf("type %d, allocation %d failed: returned %d\n",
                     (int)gens[i].type, fail, ret);
             }
         }
-        ok = ok && ret == 0 && pk.der != der;
+        ok = ok && !fired;
         mbedtls_pk_free(&pk);
     }
     return ok;
@@ -764,7 +768,7 @@ static int RsaGenKey(void)
     der = pk.der;
     AllocsHook(0);
     ret = mbedtls_rsa_gen_key(mbedtls_pk_rsa(pk), TestRng, NULL, 2050, 65537);
-    AllocsUnhook();
+    (void)AllocsUnhook();
     ok = ok && ret == MBEDTLS_ERR_RSA_KEY_GEN_FAILED && allocs == 0 &&
         pk.der == der && mbedtls_pk_get_bitlen(&pk) == 2048;
     mbedtls_pk_free(&pk);
@@ -969,6 +973,154 @@ static int OidEcGrps(void)
         &pkAlgs[0], EcGrpOf, EcGrpOid);
 }
 
+#if defined(MBEDTLS_PK_WRITE_C)
+typedef int (*WriteKey)(const mbedtls_pk_context* ctx, unsigned char* buf,
+    size_t size);
+
+static const WriteKey writers[] = {
+    mbedtls_pk_write_key_der,
+    mbedtls_pk_write_pubkey_der,
+#if defined(MBEDTLS_BASE64_C)
+    mbedtls_pk_write_key_pem,
+    mbedtls_pk_write_pubkey_pem
+#endif /* MBEDTLS_BASE64_C */
+};
+
+/* The public keys of two contexts, written to the end of each buffer */
+static int SamePubkey(const mbedtls_pk_context* a,
+    const mbedtls_pk_context* b)
+{
+    unsigned char bufA[512];
+    unsigned char bufB[512];
+    int lenA = mbedtls_pk_write_pubkey_der(a, bufA, sizeof(bufA));
+    int lenB = mbedtls_pk_write_pubkey_der(b, bufB, sizeof(bufB));
+
+    return lenA > 0 && lenA == lenB &&
+        memcmp(bufA + sizeof(bufA) - lenA, bufB + sizeof(bufB) - lenB,
+            (size_t)lenA) == 0;
+}
+
+/* Write a generated key and parse it back: PEM, or DER without Base64 */
+static int GenKeyWrite(void)
+{
+    static unsigned char der[2048];
+#if defined(MBEDTLS_BASE64_C)
+    static unsigned char pem[4096];
+#endif /* MBEDTLS_BASE64_C */
+    mbedtls_pk_context pk;
+    mbedtls_pk_context back;
+    size_t i;
+    int len;
+    int ok = 1;
+
+    for (i = 0; ok && i < ARRAY_LEN(gens); i++) {
+        mbedtls_pk_init(&back);
+        ok = PkSetupEmpty(&pk, gens[i].type) && gens[i].gen(&pk) == 0;
+        len = ok ? mbedtls_pk_write_key_der(&pk, der, sizeof(der)) : -1;
+        ok = len > 0 && (size_t)len == pk.der_len &&
+            memcmp(der + sizeof(der) - len, pk.der, pk.der_len) == 0 &&
+#if defined(MBEDTLS_BASE64_C)
+            mbedtls_pk_write_key_pem(&pk, pem, sizeof(pem)) == 0 &&
+            mbedtls_pk_parse_key(&back, pem, strlen((char*)pem) + 1, NULL,
+                0) == 0 &&
+#else
+            mbedtls_pk_parse_key(&back, der + sizeof(der) - len, (size_t)len,
+                NULL, 0) == 0 &&
+#endif /* MBEDTLS_BASE64_C */
+            mbedtls_pk_get_type(&back) == gens[i].type &&
+            mbedtls_pk_write_key_der(&back, der, sizeof(der)) == len &&
+            memcmp(der + sizeof(der) - len, pk.der, pk.der_len) == 0 &&
+            SamePubkey(&pk, &back);
+        mbedtls_pk_free(&back);
+        mbedtls_pk_free(&pk);
+    }
+    return ok;
+}
+
+/* Each allocation in turn fails, until the key is written with none failing */
+static int PkWriteFailEachAlloc(void)
+{
+    unsigned char buf[2048];
+    mbedtls_pk_context pk;
+    size_t i;
+    size_t j;
+    int fail;
+    int fired;
+    int ret;
+    int ok = 1;
+
+    for (i = 0; ok && i < ARRAY_LEN(gens); i++) {
+        ok = PkSetupEmpty(&pk, gens[i].type) && gens[i].gen(&pk) == 0;
+        for (j = 0; ok && j < ARRAY_LEN(writers); j++) {
+            for (fail = 1, fired = 1; ok && fired && fail < 200; fail++) {
+                AllocsHook(fail);
+                ret = writers[j](&pk, buf, sizeof(buf));
+                fired = AllocsUnhook();
+                ok = ret >= 0 ||
+                    (fired && ret == PSA_ERROR_INSUFFICIENT_MEMORY);
+                if (!ok) {
+                    printf("type %d, writer %u, allocation %d failed: "
+                        "returned %d\n", (int)gens[i].type, (unsigned)j,
+                        fail, ret);
+                }
+            }
+            ok = ok && !fired;
+        }
+        mbedtls_pk_free(&pk);
+    }
+    return ok;
+}
+
+/* mbedtls_pk_write_pubkey() writes the public key backward from *p, as in
+ * the SubjectPublicKeyInfo's BIT STRING: PKCS #1 for RSA, a point for EC */
+static int PkWritePubkey(void)
+{
+    static const struct {
+        const char* file;
+        int prv;
+        int len;
+    } keys[] = {
+        { "rsa_pkcs8_2048_public.der", 0, 270 },
+        { "server5.key.der", 1, 65 },
+        { "ec_256_pub.der", 0, 65 },
+        { "ec_x25519_pub.der", 0, 32 },
+        { "ec_x448_pub.der", 0, 56 }
+    };
+    unsigned char buf[512];
+    unsigned char spki[512];
+    mbedtls_pk_context pk;
+    unsigned char* p;
+    size_t i;
+    int spkiLen;
+    int len;
+    int ok;
+
+    mbedtls_pk_init(&pk);
+    p = buf + sizeof(buf);
+    ok = mbedtls_pk_write_pubkey(&p, buf, &pk) ==
+            MBEDTLS_ERR_PK_FEATURE_UNAVAILABLE && p == buf + sizeof(buf);
+    for (i = 0; ok && i < ARRAY_LEN(keys); i++) {
+        mbedtls_pk_init(&pk);
+        ok = (keys[i].prv ?
+            mbedtls_pk_parse_keyfile(&pk, keys[i].file, NULL) :
+            mbedtls_pk_parse_public_keyfile(&pk, keys[i].file)) == 0;
+        /* One byte short, then just enough */
+        p = buf + keys[i].len - 1;
+        ok = ok && mbedtls_pk_write_pubkey(&p, buf, &pk) ==
+                MBEDTLS_ERR_ASN1_BUF_TOO_SMALL &&
+            p == buf + keys[i].len - 1;
+        p = buf + keys[i].len;
+        len = ok ? mbedtls_pk_write_pubkey(&p, buf, &pk) : -1;
+        spkiLen = mbedtls_pk_write_pubkey_der(&pk, spki, sizeof(spki));
+        ok = len == keys[i].len && p == buf && spkiLen > len &&
+            spki[sizeof(spki) - len - 1] == 0 &&
+            memcmp(buf, spki + sizeof(spki) - len, (size_t)len) == 0;
+        mbedtls_pk_free(&pk);
+    }
+    return ok;
+}
+#endif /* MBEDTLS_PK_WRITE_C */
+
 static const struct {
     const char* name;
     int (*test)(void);
@@ -1008,7 +1160,12 @@ static const struct {
     { "oid_get_attr_short_name", OidShortNames },
     { "oid_get_numeric_string too small", OidNumericTooSmall },
     { "oid_get_pk_alg and oid_get_oid_by_pk_alg", OidPkAlgs },
-    { "oid_get_ec_grp and oid_get_oid_by_ec_grp", OidEcGrps }
+    { "oid_get_ec_grp and oid_get_oid_by_ec_grp", OidEcGrps },
+#if defined(MBEDTLS_PK_WRITE_C)
+    { "pk_write of generated keys", GenKeyWrite },
+    { "pk_write with each allocation failing", PkWriteFailEachAlloc },
+    { "pk_write_pubkey", PkWritePubkey }
+#endif /* MBEDTLS_PK_WRITE_C */
 };
 
 /* 1 for a failure */
