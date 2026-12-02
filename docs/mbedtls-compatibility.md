@@ -59,8 +59,9 @@ of the TF-PSA-Crypto parts that every build has. See
   `MBEDTLS_PEM_PARSE_C` needs `MBEDTLS_BASE64_C`, which `NO_CODING` turns
   off, and PEM keys in `mbedtls_pk_parse_key`, which `NO_CERTS` turns off.
 - The verify callbacks and `mbedtls_ssl_get_peer_cert` need
-  `WOLFSSL_ALWAYS_VERIFY_CB`, which wolfPSA's `user_settings.h` defines. A
-  build with its own `USER_SETTINGS_PATH` defines it too.
+  `WOLFSSL_ALWAYS_VERIFY_CB`, and a server's certificate and key
+  `WOLFSSL_CERT_SETUP_CB`, which wolfPSA's `user_settings.h` defines. A
+  build with its own `USER_SETTINGS_PATH` defines them too.
 
 ## Currently supported
 
@@ -253,14 +254,16 @@ TLS:
   it set: `mbedtls_ssl_setup` and the handshake then return
   `MBEDTLS_ERR_SSL_FEATURE_UNAVAILABLE`. wolfSSL makes its config for one
   endpoint and transport.
-- A server's config needs its `mbedtls_ssl_conf_own_cert` before
-  `mbedtls_ssl_setup`, which fails without it with
+- `mbedtls_ssl_setup` and `mbedtls_ssl_session_reset` load the certificates
+  and key of `mbedtls_ssl_conf_own_cert`, and return a failed load's error.
+  Mbed TLS reads them during the handshake. Empty ones that a client parses
+  after setup are loaded by its first handshake. As in Mbed TLS, the
+  application keeps them, and the data they point to, valid while the config
+  is in use. A server's setup fails without them with
   `MBEDTLS_ERR_SSL_BAD_CONFIG`: wolfSSL makes a server connection only with
   a certificate and key.
 - A second `mbedtls_ssl_conf_own_cert` replaces the first. Mbed TLS keeps
-  both and picks one for each handshake. After a failed one,
-  `mbedtls_ssl_setup` and the handshake return its error until one
-  succeeds, where Mbed TLS keeps the certificates set before.
+  both and picks one for each handshake.
 - A host name that wolfSSL does not take as a DNS name, such as `my_host`
   or `12345`, fails with `MBEDTLS_ERR_SSL_BAD_INPUT_DATA` from
   `mbedtls_ssl_set_hostname`, or from `mbedtls_ssl_setup` when set before

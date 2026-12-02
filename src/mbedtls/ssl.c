@@ -67,6 +67,10 @@
 #ifndef WOLFSSL_ALT_CERT_CHAINS
     #error "wolfPSA: MBEDTLS_COMPAT needs WOLFSSL_ALT_CERT_CHAINS"
 #endif /* !WOLFSSL_ALT_CERT_CHAINS */
+/* MbedCertSetupCb() lets a server load its certificate at setup */
+#if defined(MBEDTLS_SSL_SRV_C) && !defined(WOLFSSL_CERT_SETUP_CB)
+    #error "wolfPSA: MBEDTLS_SSL_SRV_C needs WOLFSSL_CERT_SETUP_CB"
+#endif /* MBEDTLS_SSL_SRV_C && !WOLFSSL_CERT_SETUP_CB */
 /* wolfSSL sends and receives records of up to MAX_RECORD_SIZE */
 #if MBEDTLS_SSL_IN_CONTENT_LEN != MAX_RECORD_SIZE || \
         MBEDTLS_SSL_OUT_CONTENT_LEN != MAX_RECORD_SIZE
@@ -198,7 +202,6 @@ enum {
     MBED_CONF_ERR_METHOD,
     MBED_CONF_ERR_AUTHMODE,
     MBED_CONF_ERR_CA,
-    MBED_CONF_ERR_OWN_CERT,
     MBED_CONF_ERR_KINDS
 };
 wc_static_assert(MBED_CONF_ERR_KINDS ==
@@ -646,6 +649,16 @@ static void MbedConfCAs(mbedtls_ssl_config* conf)
     conf->err[MBED_CONF_ERR_CA] = ret;
 }
 
+#ifdef MBEDTLS_SSL_SRV_C
+/* Lets wolfSSL_new() make a server without a certificate in the CTX */
+static int MbedCertSetupCb(WOLFSSL* ssl, void* arg)
+{
+    (void)ssl;
+    (void)arg;
+    return 1;
+}
+#endif /* MBEDTLS_SSL_SRV_C */
+
 #ifdef MBEDTLS_SSL_ALPN
 /* The config's names, with a length byte for each */
 static size_t MbedAlpnLen(const mbedtls_ssl_config* conf)
@@ -778,10 +791,6 @@ int mbedtls_ssl_config_defaults(mbedtls_ssl_config* conf,
     wolfSSL_CTX_free(conf->ctx);
     conf->changes++;
     XMEMSET(conf->err, 0, sizeof(conf->err));
-    /* wolfSSL_new() fails for a server without a certificate and key */
-    if (endpoint == MBEDTLS_SSL_IS_SERVER) {
-        conf->err[MBED_CONF_ERR_OWN_CERT] = MBEDTLS_ERR_SSL_BAD_CONFIG;
-    }
     conf->endpoint = endpoint;
     conf->transport = transport;
 #ifdef MBEDTLS_SSL_PROTO_TLS1_2
@@ -803,6 +812,11 @@ int mbedtls_ssl_config_defaults(mbedtls_ssl_config* conf,
         return MBEDTLS_ERR_SSL_ALLOC_FAILED;
     }
     MbedCtxTickets(conf->ctx, endpoint);
+#ifdef MBEDTLS_SSL_SRV_C
+    if (endpoint == MBEDTLS_SSL_IS_SERVER) {
+        wolfSSL_CTX_set_cert_cb(conf->ctx, MbedCertSetupCb, NULL);
+    }
+#endif /* MBEDTLS_SSL_SRV_C */
     mbedtls_ssl_conf_authmode(conf,
         (endpoint == MBEDTLS_SSL_IS_CLIENT) ? MBEDTLS_SSL_VERIFY_REQUIRED :
         MBEDTLS_SSL_VERIFY_NONE);
@@ -862,49 +876,19 @@ void mbedtls_ssl_conf_ca_chain(mbedtls_ssl_config* conf,
     }
 }
 
-/* Mbed TLS sends every certificate in own_cert. A second call replaces the
- * first, where Mbed TLS keeps both and picks one per handshake. wolfSSL
- * replaces each before checking it, so setup returns a failed load's error. */
+/* As in Mbed TLS, keeps the pointers. A second call replaces the first. */
 int mbedtls_ssl_conf_own_cert(mbedtls_ssl_config* conf,
     mbedtls_x509_crt* own_cert, mbedtls_pk_context* pk_key)
 {
-    const mbedtls_x509_crt* crt;
-    unsigned char* chain;
-    size_t len = 0;
-    int ret;
-
     WOLFSSL_ENTER("mbedtls_ssl_conf_own_cert");
 
-    if (conf == NULL || conf->ctx == NULL || own_cert == NULL ||
-            own_cert->raw.p == NULL || pk_key == NULL || pk_key->der == NULL) {
+    if (conf == NULL || (own_cert != NULL && pk_key == NULL)) {
         return MBEDTLS_ERR_SSL_BAD_INPUT_DATA;
     }
+    conf->own_cert = own_cert;
+    conf->own_key = pk_key;
     conf->changes++;
-
-    for (crt = own_cert; crt != NULL; crt = crt->next) {
-        len += crt->raw.len;
-    }
-    chain = (unsigned char*)XMALLOC(len, NULL, DYNAMIC_TYPE_TMP_BUFFER);
-    if (chain == NULL) {
-        return MBEDTLS_ERR_SSL_ALLOC_FAILED;
-    }
-    len = 0;
-    for (crt = own_cert; crt != NULL; crt = crt->next) {
-        XMEMCPY(chain + len, crt->raw.p, crt->raw.len);
-        len += crt->raw.len;
-    }
-
-    ret = MbedRet(wolfSSL_CTX_use_certificate_chain_buffer_format(conf->ctx,
-        chain, (long)len, WOLFSSL_FILETYPE_ASN1),
-        MBEDTLS_ERR_SSL_BAD_INPUT_DATA);
-    XFREE(chain, NULL, DYNAMIC_TYPE_TMP_BUFFER);
-    if (ret == 0) {
-        ret = MbedRet(wolfSSL_CTX_use_PrivateKey_buffer(conf->ctx,
-            pk_key->der, (long)pk_key->der_len, WOLFSSL_FILETYPE_ASN1),
-            MBEDTLS_ERR_SSL_BAD_INPUT_DATA);
-    }
-    conf->err[MBED_CONF_ERR_OWN_CERT] = ret;
-    return ret;
+    return 0;
 }
 
 /* Without MBEDTLS_DEBUG_C, Mbed TLS never calls f_dbg either */
@@ -1374,6 +1358,46 @@ static int MbedSetMaxFrag(WOLFSSL* ssl, const mbedtls_ssl_config* conf)
     return ret;
 }
 
+/* Loading resets a server's cipher suites: call before MbedSetVersion() */
+static int MbedSetOwnCert(WOLFSSL* ssl, const mbedtls_ssl_config* conf)
+{
+    const mbedtls_x509_crt* crt;
+    unsigned char* chain;
+    size_t len = 0;
+    int ret;
+
+    if (conf->own_cert == NULL || conf->own_cert->raw.p == NULL) {
+        return (conf->endpoint == MBEDTLS_SSL_IS_SERVER) ?
+            MBEDTLS_ERR_SSL_BAD_CONFIG : 0;
+    }
+    if (conf->own_key->der == NULL) {
+        return MBEDTLS_ERR_SSL_BAD_INPUT_DATA;
+    }
+
+    for (crt = conf->own_cert; crt != NULL; crt = crt->next) {
+        len += crt->raw.len;
+    }
+    chain = (unsigned char*)XMALLOC(len, NULL, DYNAMIC_TYPE_TMP_BUFFER);
+    if (chain == NULL) {
+        return MBEDTLS_ERR_SSL_ALLOC_FAILED;
+    }
+    len = 0;
+    for (crt = conf->own_cert; crt != NULL; crt = crt->next) {
+        XMEMCPY(chain + len, crt->raw.p, crt->raw.len);
+        len += crt->raw.len;
+    }
+
+    ret = MbedRet(wolfSSL_use_certificate_chain_buffer_format(ssl, chain,
+        (long)len, WOLFSSL_FILETYPE_ASN1), MBEDTLS_ERR_SSL_BAD_INPUT_DATA);
+    XFREE(chain, NULL, DYNAMIC_TYPE_TMP_BUFFER);
+    if (ret == 0) {
+        ret = MbedRet(wolfSSL_use_PrivateKey_buffer(ssl, conf->own_key->der,
+            (long)conf->own_key->der_len, WOLFSSL_FILETYPE_ASN1),
+            MBEDTLS_ERR_SSL_BAD_INPUT_DATA);
+    }
+    return ret;
+}
+
 /* A client asks for a TLS 1.2 ticket unless tickets are off */
 static int MbedSetTickets(WOLFSSL* ssl, const mbedtls_ssl_config* conf)
 {
@@ -1444,6 +1468,9 @@ static int MbedSslNew(mbedtls_ssl_context* ssl)
         /* The randoms and secrets wolfSSL exports keys from */
         wolfSSL_KeepArrays(ssl->ssl);
 #endif /* MBEDTLS_SSL_KEYING_MATERIAL_EXPORT */
+        ret = MbedSetOwnCert(ssl->ssl, ssl->conf);
+    }
+    if (ret == 0) {
         ret = MbedSetVersion(ssl->ssl, ssl->conf);
     }
     if (ret == 0) {
@@ -1596,6 +1623,16 @@ int mbedtls_ssl_set_hostname(mbedtls_ssl_context* ssl, const char* hostname)
     return ret;
 }
 
+/* A client's own certificate, empty when its WOLFSSL was made, parsed since */
+static int MbedOwnCertAdded(const mbedtls_ssl_context* ssl)
+{
+    const DerBuffer* der = ssl->ssl->buffers.certificate;
+
+    return ssl->conf->own_cert != NULL &&
+        ssl->conf->own_cert->raw.p != NULL &&
+        (der == NULL || der->buffer == NULL);
+}
+
 /* Mbed TLS reads the config during the handshake, so conf_* calls and a host
  * name set before it starts apply to it. As in Mbed TLS 4.x, a client that
  * verifies the server needs mbedtls_ssl_set_hostname() first. */
@@ -1607,7 +1644,7 @@ static int MbedSslStart(mbedtls_ssl_context* ssl)
         return MBEDTLS_ERR_SSL_BAD_INPUT_DATA;
     }
     if (!ssl->started && (ssl->conf_changes != ssl->conf->changes ||
-            ssl->hostname_changed)) {
+            ssl->hostname_changed || MbedOwnCertAdded(ssl))) {
         ret = MbedSslNew(ssl);
     }
     if (ret == 0 && ssl->conf->endpoint == MBEDTLS_SSL_IS_CLIENT &&

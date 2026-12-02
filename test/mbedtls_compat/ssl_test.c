@@ -3630,8 +3630,7 @@ static int OwnKeyTooSmall(void)
             NULL) == 0 &&
         mbedtls_ssl_config_defaults(&srv.conf, MBEDTLS_SSL_IS_SERVER,
             MBEDTLS_SSL_TRANSPORT_STREAM, MBEDTLS_SSL_PRESET_DEFAULT) == 0 &&
-        mbedtls_ssl_conf_own_cert(&srv.conf, &cert, &small) ==
-            MBEDTLS_ERR_SSL_BAD_INPUT_DATA &&
+        mbedtls_ssl_conf_own_cert(&srv.conf, &cert, &small) == 0 &&
         mbedtls_ssl_setup(&srv.ssl, &srv.conf) ==
             MBEDTLS_ERR_SSL_BAD_INPUT_DATA &&
         mbedtls_ssl_conf_own_cert(&srv.conf, &cert, &key) == 0 &&
@@ -3639,6 +3638,113 @@ static int OwnKeyTooSmall(void)
     PeerFree(&srv);
     mbedtls_pk_free(&small);
     return ok;
+}
+
+/* Reset loads the config's certificate, cleared by NULL as in Mbed TLS */
+static int OwnCertCleared(void)
+{
+    int s = 0;
+    int ok = PeerNew(&srv, MBEDTLS_SSL_IS_SERVER, MBEDTLS_SSL_VERIFY_NONE, 0,
+            NULL) == 0 &&
+        mbedtls_ssl_conf_own_cert(&srv.conf, NULL, NULL) == 0 &&
+        mbedtls_ssl_session_reset(&srv.ssl) == MBEDTLS_ERR_SSL_BAD_CONFIG &&
+        mbedtls_ssl_conf_own_cert(&srv.conf, &cert, &key) == 0 &&
+        mbedtls_ssl_session_reset(&srv.ssl) == 0 &&
+        PeerNew(&cli, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_VERIFY_REQUIRED, 1,
+            HOST_NAME) == 0 &&
+        Handshake(&s) == 0 && s == 0;
+
+    PeerFree(&cli);
+    PeerFree(&srv);
+    return ok;
+}
+
+/* Sets up srv, with its config made, and connects a client to it */
+static int ServerConnect(void)
+{
+    int s = 0;
+
+    return mbedtls_ssl_setup(&srv.ssl, &srv.conf) == 0 &&
+        PeerNew(&cli, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_VERIFY_REQUIRED, 1,
+            HOST_NAME) == 0 &&
+        Handshake(&s) == 0 && s == 0;
+}
+
+/* As in Mbed TLS, the certificate set before config_defaults is kept */
+static int OwnCertBeforeDefaults(void)
+{
+    int ok;
+
+    PeerInit(&srv, MBEDTLS_SSL_IS_SERVER);
+    ok = mbedtls_ssl_conf_own_cert(&srv.conf, &cert, &key) == 0 &&
+        mbedtls_ssl_config_defaults(&srv.conf, MBEDTLS_SSL_IS_SERVER,
+            MBEDTLS_SSL_TRANSPORT_STREAM, MBEDTLS_SSL_PRESET_DEFAULT) == 0 &&
+        ServerConnect();
+    PeerFree(&cli);
+    PeerFree(&srv);
+    return ok;
+}
+
+/* The certificate and key parsed after mbedtls_ssl_conf_own_cert are used */
+static int OwnCertParsedAfter(void)
+{
+    mbedtls_x509_crt own;
+    mbedtls_pk_context ownKey;
+    int ok;
+
+    mbedtls_x509_crt_init(&own);
+    mbedtls_pk_init(&ownKey);
+    PeerInit(&srv, MBEDTLS_SSL_IS_SERVER);
+    ok = mbedtls_ssl_config_defaults(&srv.conf, MBEDTLS_SSL_IS_SERVER,
+            MBEDTLS_SSL_TRANSPORT_STREAM, MBEDTLS_SSL_PRESET_DEFAULT) == 0 &&
+        mbedtls_ssl_conf_own_cert(&srv.conf, &own, &ownKey) == 0 &&
+        mbedtls_ssl_setup(&srv.ssl, &srv.conf) == MBEDTLS_ERR_SSL_BAD_CONFIG &&
+        mbedtls_x509_crt_parse_file(&own, CERT_FILE) == 0 &&
+        mbedtls_pk_parse_keyfile(&ownKey, KEY_FILE, NULL) == 0 &&
+        ServerConnect();
+    PeerFree(&cli);
+    PeerFree(&srv);
+    mbedtls_pk_free(&ownKey);
+    mbedtls_x509_crt_free(&own);
+    return ok;
+}
+
+/* A client's empty certificate and key, parsed after setup if parse is set */
+static int ClientOwnCert(int parse, int srvAuthmode)
+{
+    mbedtls_x509_crt own;
+    mbedtls_pk_context ownKey;
+    int s = 0;
+    int ok;
+
+    mbedtls_x509_crt_init(&own);
+    mbedtls_pk_init(&ownKey);
+    /* The reset makes the connection while they are empty */
+    ok = PeerNew(&cli, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_VERIFY_REQUIRED, 1,
+            HOST_NAME) == 0 &&
+        mbedtls_ssl_conf_own_cert(&cli.conf, &own, &ownKey) == 0 &&
+        mbedtls_ssl_session_reset(&cli.ssl) == 0 &&
+        (!parse || (mbedtls_x509_crt_parse_file(&own, CERT_FILE) == 0 &&
+            mbedtls_pk_parse_keyfile(&ownKey, KEY_FILE, NULL) == 0)) &&
+        PeerNew(&srv, MBEDTLS_SSL_IS_SERVER, srvAuthmode, 0, NULL) == 0 &&
+        Handshake(&s) == 0 && s == 0;
+    PeerFree(&cli);
+    PeerFree(&srv);
+    mbedtls_pk_free(&ownKey);
+    mbedtls_x509_crt_free(&own);
+    return ok;
+}
+
+/* As in Mbed TLS, a client's empty certificate and key are not an error */
+static int ClientOwnCertEmpty(void)
+{
+    return ClientOwnCert(0, MBEDTLS_SSL_VERIFY_NONE);
+}
+
+/* As in Mbed TLS, the handshake sends them once parsed */
+static int ClientOwnCertParsedAfter(void)
+{
+    return ClientOwnCert(1, MBEDTLS_SSL_VERIFY_REQUIRED);
 }
 
 #ifdef MBEDTLS_THREADING_C
@@ -4447,6 +4553,11 @@ static const struct {
     { "endpoint changed after config_defaults", EndpointChanged },
     { "transport changed after config_defaults", TransportChanged },
     { "own key too small", OwnKeyTooSmall },
+    { "own certificate cleared", OwnCertCleared },
+    { "own certificate set before config_defaults", OwnCertBeforeDefaults },
+    { "own certificate parsed after conf_own_cert", OwnCertParsedAfter },
+    { "client with an empty certificate and key", ClientOwnCertEmpty },
+    { "client certificate parsed after setup", ClientOwnCertParsedAfter },
     { "accept would block", AcceptWouldBlock },
     { "accept, IPv4 client address", AcceptIpv4 },
     { "accept, IPv6 client address", AcceptIpv6 },
