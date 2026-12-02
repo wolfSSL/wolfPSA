@@ -55,7 +55,7 @@ of the TF-PSA-Crypto parts that every build has. See
   for example with `WOLFCRYPT_ONLY`, `MBEDTLS_SSL_TLS_C` is not defined.
   `MBEDTLS_NET_C` needs TLS and wolfSSL's socket I/O (no `WOLFSSL_USER_IO`).
   `MBEDTLS_PEM_PARSE_C` needs `MBEDTLS_BASE64_C`, which `NO_CODING` turns
-  off.
+  off, and PEM keys in `mbedtls_pk_parse_key`, which `NO_CERTS` turns off.
 - The verify callbacks and `mbedtls_ssl_get_peer_cert` need
   `WOLFSSL_ALWAYS_VERIFY_CB`, which wolfPSA's `user_settings.h` defines. A
   build with its own `USER_SETTINGS_PATH` defines it too.

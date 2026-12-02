@@ -35,10 +35,11 @@
 #include <mbedtls/base64.h>
 #include <mbedtls/pem.h>
 
-/* As in Mbed TLS, PEM needs Base64. The generated config has both. */
-#if defined(MBEDTLS_PEM_PARSE_C) != defined(MBEDTLS_BASE64_C)
-    #error "MBEDTLS_PEM_PARSE_C must be defined exactly with MBEDTLS_BASE64_C"
-#endif /* defined(MBEDTLS_PEM_PARSE_C) != defined(MBEDTLS_BASE64_C) */
+/* As in Mbed TLS, PEM needs Base64. It also needs pk to parse PEM keys. */
+#if defined(MBEDTLS_PEM_PARSE_C) != (defined(MBEDTLS_BASE64_C) && \
+        defined(WOLFSSL_PEM_TO_DER) && !defined(NO_CERTS))
+    #error "MBEDTLS_PEM_PARSE_C must match Base64 and pk PEM key parsing"
+#endif /* MBEDTLS_PEM_PARSE_C != (Base64 && PEM keys) */
 
 #if defined(MBEDTLS_PEM_PARSE_C)
 

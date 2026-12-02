@@ -102,7 +102,8 @@ jobs:
           - name: no-rsa
             modifiers: "+NO_RSA +ECC_USER_CURVES -WOLFSSL_HAVE_MLDSA"
           - name: no-certs
-            modifiers: "+NO_CERTS +NO_RSA +ECC_USER_CURVES -WOLFSSL_HAVE_MLDSA"
+            modifiers: "+NO_CERTS +NO_RSA +ECC_USER_CURVES"
+            compat: 1
           - name: no-rng
             modifiers: "+WC_NO_RNG +WC_BLINDING_NO_RNG_ACKNOWLEDGE_WEAKNESS"
             target: psa-objects
@@ -124,6 +125,7 @@ jobs:
       - name: Build ${{ matrix.config.name }}
         env:
           BUILD_TARGET: ${{ matrix.config.target || 'want-surface-test' }}
+          MBEDTLS_COMPAT: ${{ matrix.config.compat }}
           # Fail on undefined symbols
           LDFLAGS: -Wl,-z,defs
         run: ./build-test/build-variant.sh "${{ matrix.config.name }}" ${{ matrix.config.modifiers }}

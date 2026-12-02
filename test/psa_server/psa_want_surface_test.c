@@ -24,6 +24,7 @@
  */
 
 #include <wolfpsa/psa/crypto.h>
+#include <wolfpsa/mbedtls/pk.h>
 
 #include <stdio.h>
 #include <string.h>
@@ -36,6 +37,13 @@
 #define NOT_CHECKED (-1)
 /* A family macro: the library may leave out the parameter set */
 #define FAMILY_WANT(defined) ((defined) ? NOT_CHECKED : 0)
+
+/* Without MBEDTLS_PEM_PARSE_C. PEM keys need wolfCrypt's certificate code. */
+#if defined(NO_CERTS)
+    #define PEM_KEY_RET MBEDTLS_ERR_PK_KEY_INVALID_FORMAT
+#else
+    #define PEM_KEY_RET NOT_CHECKED
+#endif /* NO_CERTS */
 
 struct want_case {
     const char* name;
@@ -287,6 +295,41 @@ static void check_case(const struct want_case* c)
     }
 }
 
+/* A P-256 private key, SEC1 without the public key, as DER and PEM */
+static const unsigned char ecKeyDer[] = {
+    0x30, 0x31, 0x02, 0x01, 0x01, 0x04, 0x20, 0x45, 0xb6, 0x69, 0x02, 0x73,
+    0x9c, 0x6c, 0x85, 0xa1, 0x38, 0x5b, 0x72, 0xe8, 0xe8, 0xc7, 0xac, 0xc4,
+    0x03, 0x8d, 0x53, 0x35, 0x04, 0xfa, 0x6c, 0x28, 0xdc, 0x34, 0x8d, 0xe1,
+    0xa8, 0x09, 0x8c, 0xa0, 0x0a, 0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d,
+    0x03, 0x01, 0x07
+};
+static const char ecKeyPem[] =
+    "-----BEGIN EC PRIVATE KEY-----\n"
+    "MDECAQEEIEW2aQJznGyFoThbcujox6zEA41TNQT6bCjcNI3hqAmMoAoGCCqGSM49\n"
+    "AwEH\n"
+    "-----END EC PRIVATE KEY-----\n";
+
+static void check_pk_parse(const char* name, const unsigned char* key,
+    size_t len, int expected)
+{
+    mbedtls_pk_context pk;
+    int ret;
+
+    if (expected == NOT_CHECKED) {
+        return;
+    }
+    mbedtls_pk_init(&pk);
+    ret = mbedtls_pk_parse_key(&pk, key, len, NULL, 0);
+    mbedtls_pk_free(&pk);
+    if (ret != expected) {
+        printf("FAIL %s: ret %d, expected %d\n", name, ret, expected);
+        failures++;
+    }
+    else {
+        printf("ok %s: ret %d\n", name, ret);
+    }
+}
+
 int main(void)
 {
     const psa_key_type_t ecc =
@@ -414,6 +457,12 @@ int main(void)
 
     for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
         check_case(&cases[i]);
+    }
+    if (IS_DEFINED(PSA_WANT_ECC_SECP_R1_256)) {
+        check_pk_parse("P-256 DER key", ecKeyDer, sizeof(ecKeyDer), 0);
+        check_pk_parse("P-256 PEM key", (const unsigned char*)ecKeyPem,
+            sizeof(ecKeyPem),
+            IS_DEFINED(MBEDTLS_PEM_PARSE_C) ? 0 : PEM_KEY_RET);
     }
 
     mbedtls_psa_crypto_free();
