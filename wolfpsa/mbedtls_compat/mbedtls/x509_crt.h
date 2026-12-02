@@ -145,8 +145,16 @@ typedef struct mbedtls_x509_crl mbedtls_x509_crl;
         "The CRL is signed with an unacceptable key (eg bad curve, RSA " \
         "too short).")
 
-/* Opaque, so no custom profiles. Not applied: wolfSSL's own limits hold. */
-typedef struct mbedtls_x509_crt_profile mbedtls_x509_crt_profile;
+/* The bit of an MBEDTLS_MD_*, MBEDTLS_PK_* or MBEDTLS_ECP_DP_* id */
+#define MBEDTLS_X509_ID_FLAG(id) (UINT32_C(1) << ((id) - 1))
+
+/* Not used: wolfSSL applies its own key and hash limits. Presets are 0. */
+typedef struct mbedtls_x509_crt_profile {
+    uint32_t allowed_mds;
+    uint32_t allowed_pks;
+    uint32_t allowed_curves;
+    uint32_t rsa_min_bitlen;
+} mbedtls_x509_crt_profile;
 
 #if defined(MBEDTLS_X509_CRT_PARSE_C)
 extern const mbedtls_x509_crt_profile mbedtls_x509_crt_profile_default;

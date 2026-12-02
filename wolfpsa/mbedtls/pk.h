@@ -23,6 +23,7 @@
 #define MBEDTLS_PK_H
 
 #include "tf-psa-crypto/build_info.h"
+#include "mbedtls/md.h"
 #include "psa/crypto.h"
 #if defined(WOLFPSA_MBEDTLS_3)
 #include "mbedtls/ecp.h"
@@ -155,6 +156,29 @@ static inline mbedtls_rsa_context* wolfPSA_MbedPkRsa(
 /* 3.6 takes the context by value: here pk must be an lvalue */
 #define mbedtls_pk_ec(pk)  wolfPSA_MbedPkEc(&(pk))
 #define mbedtls_pk_rsa(pk) wolfPSA_MbedPkRsa(&(pk))
+
+/* 3.6 takes an RNG; wolfCrypt parses keys without one */
+static inline int wolfPSA_MbedPkParseKey(mbedtls_pk_context* ctx,
+    const unsigned char* key, size_t keylen, const unsigned char* pwd,
+    size_t pwdlen, int (*f_rng)(void*, unsigned char*, size_t), void* p_rng)
+{
+    (void)f_rng;
+    (void)p_rng;
+    return mbedtls_pk_parse_key(ctx, key, keylen, pwd, pwdlen);
+}
+#define mbedtls_pk_parse_key wolfPSA_MbedPkParseKey
+
+#if defined(MBEDTLS_FS_IO)
+static inline int wolfPSA_MbedPkParseKeyfile(mbedtls_pk_context* ctx,
+    const char* path, const char* password,
+    int (*f_rng)(void*, unsigned char*, size_t), void* p_rng)
+{
+    (void)f_rng;
+    (void)p_rng;
+    return mbedtls_pk_parse_keyfile(ctx, path, password);
+}
+#define mbedtls_pk_parse_keyfile wolfPSA_MbedPkParseKeyfile
+#endif /* MBEDTLS_FS_IO */
 #endif /* WOLFPSA_MBEDTLS_3 */
 
 #ifdef __cplusplus

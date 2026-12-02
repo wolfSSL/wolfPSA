@@ -118,7 +118,8 @@ X.509:
   check_extended_key_usage, has_ext_type
 - `mbedtls_x509_*`: dn_gets, dn_get_next, serial_gets, time_is_past,
   time_is_future
-- `mbedtls_x509_crt_profile_default`, `_next` and `_suiteb`, as names only
+- `mbedtls_x509_crt_profile`, with its fields and `MBEDTLS_X509_ID_FLAG`,
+  and `mbedtls_x509_crt_profile_default`, `_next` and `_suiteb`
 - `mbedtls_oid_get_numeric_string`. `mbedtls/oid.h` has no `MBEDTLS_OID_*`
   values.
 
@@ -157,6 +158,8 @@ Mbed TLS 3.6, with `WOLFPSA_MBEDTLS_3`:
 - `mbedtls_pk_ec` and `mbedtls_pk_rsa`, with `mbedtls_pk_get_type`, and
   `mbedtls_pk_setup` and `mbedtls_pk_info_from_type` for `MBEDTLS_PK_RSA`
   and `MBEDTLS_PK_ECKEY`
+- `mbedtls_pk_parse_key` and `mbedtls_pk_parse_keyfile` with `f_rng` and
+  `p_rng`
 - `mbedtls_ecp_gen_key` and `mbedtls_rsa_gen_key` on a context from
   `mbedtls_pk_setup`, and `mbedtls_rsa_get_len`
 - `mbedtls_pk_write_pubkey`, with `MBEDTLS_PK_WRITE_C`
@@ -243,8 +246,6 @@ Other:
 
 Mbed TLS 3.6:
 
-- The `f_rng` and `p_rng` arguments of `mbedtls_pk_parse_key` and
-  `mbedtls_pk_parse_keyfile`
 - `mbedtls_ssl_conf_curves` and the other names that 4.x removed or made
   private
 
@@ -420,9 +421,8 @@ X.509:
   `MBEDTLS_HAVE_TIME_DATE`.
 - `mbedtls_x509_crt_parse_path` needs `<dirent.h>`. On Windows, or with
   `NO_WOLFSSL_DIR`, it returns `MBEDTLS_ERR_X509_FILE_IO_ERROR`.
-- The profiles are not applied: wolfSSL's own limits hold.
-  `mbedtls_x509_crt_profile` is opaque, so applications cannot define their
-  own.
+- The profiles are not applied: wolfSSL's own limits hold. The fields of
+  `mbedtls_x509_crt_profile_default`, `_next` and `_suiteb` are 0.
 - wolfSSL parses some certificates differently. For example, it rejects a
   pathlen above `WOLFSSL_MAX_PATH_LEN` and accepts spaces in PEM.
 - An empty authority key identifier is accepted, as in Mbed TLS releases
@@ -511,6 +511,10 @@ Mbed TLS 3.6:
   they work with the functions above, but have no fields such as `grp` or
   `N`, and an `mbedtls_ecp_keypair` or `mbedtls_rsa_context` cannot be
   declared on its own.
+- `mbedtls_pk_parse_key` and `mbedtls_pk_parse_keyfile` are macros for
+  inline functions that take 3.6's `f_rng` and `p_rng`, do not call
+  `f_rng`, and call the 4.x functions. Code that finds them by symbol name
+  gets the 4.x functions, and must call them without `f_rng` and `p_rng`.
 - `mbedtls_ecp_gen_key` and `mbedtls_rsa_gen_key` do not call `f_rng`: the
   keys come from wolfCrypt's RNG, as for `psa_generate_key`. In builds that
   need `psa_crypto_init`, with memory tracking, crypto callbacks or hardware

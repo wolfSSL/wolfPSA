@@ -849,6 +849,61 @@ static int PkParsedKeys(void)
     return ok;
 }
 
+/* The file in buf, with the NUL that Mbed TLS takes after PEM */
+static size_t ReadPem(const char* file, unsigned char* buf, size_t size)
+{
+    FILE* f;
+    size_t len = 0;
+
+    f = fopen(file, "rb");
+    if (f != NULL) {
+        len = fread(buf, 1, size - 1, f);
+        (void)fclose(f);
+        buf[len++] = '\0';
+    }
+    return len;
+}
+
+/* 3.6's forms, with an RNG. The calls fail to compile with 4.x's. */
+static int PkParseKeyRng(void)
+{
+    static const struct {
+        const char* file;
+        mbedtls_pk_type_t type;
+    } keys[] = {
+        { "server2.key", MBEDTLS_PK_RSA },
+        { "server5.key", MBEDTLS_PK_ECKEY }
+    };
+    unsigned char pem[4096];
+    mbedtls_pk_context byBuf;
+    mbedtls_pk_context byFile;
+    size_t len;
+    size_t i;
+    int ok = 1;
+
+    for (i = 0; ok && i < ARRAY_LEN(keys); i++) {
+        mbedtls_pk_init(&byBuf);
+        mbedtls_pk_init(&byFile);
+        len = ReadPem(keys[i].file, pem, sizeof(pem));
+        ok = mbedtls_pk_parse_key(&byBuf, pem, len, NULL, 0, TestRng,
+                NULL) == 0 &&
+            mbedtls_pk_parse_keyfile(&byFile, keys[i].file, NULL, TestRng,
+                NULL) == 0 &&
+            mbedtls_pk_get_type(&byBuf) == keys[i].type &&
+            mbedtls_pk_get_type(&byFile) == keys[i].type &&
+            PkCanSign(&byBuf) && PkCanSign(&byFile);
+        mbedtls_pk_free(&byBuf);
+        mbedtls_pk_free(&byFile);
+    }
+    mbedtls_pk_init(&byBuf);
+    ok = ok && mbedtls_pk_parse_key(&byBuf, pem, 0, NULL, 0, TestRng,
+            NULL) == MBEDTLS_ERR_PK_KEY_INVALID_FORMAT &&
+        mbedtls_pk_parse_keyfile(&byBuf, "missing.key", NULL, TestRng,
+            NULL) == MBEDTLS_ERR_PK_FILE_IO_ERROR;
+    mbedtls_pk_free(&byBuf);
+    return ok;
+}
+
 /* As for a self-signed certificate */
 static int EcpGenKey(void)
 {
@@ -1443,6 +1498,7 @@ static const struct {
     { "pk_info_from_type", PkInfo },
     { "pk_setup", PkSetup },
     { "pk_ec and pk_rsa of parsed keys", PkParsedKeys },
+    { "pk_parse_key and pk_parse_keyfile with an RNG", PkParseKeyRng },
     { "ecp_gen_key", EcpGenKey },
     { "ecp_gen_key again and errors", EcpGenKeyAgain },
     { "ecp_gen_key and rsa_gen_key with each allocation failing",

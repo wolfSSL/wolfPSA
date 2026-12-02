@@ -2683,6 +2683,30 @@ static int AuthmodeAfterSetup(void)
     return ok;
 }
 
+/* An application's profile, by value. Profiles are not applied. */
+static int OwnCertProfile(void)
+{
+    mbedtls_x509_crt_profile profile = mbedtls_x509_crt_profile_default;
+    int s = 0;
+    int ok = PeerNew(&cli, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_VERIFY_REQUIRED,
+            1, HOST_NAME) == 0 &&
+        PeerNew(&srv, MBEDTLS_SSL_IS_SERVER, MBEDTLS_SSL_VERIFY_NONE, 0,
+            NULL) == 0;
+
+    /* Allows none of the test certificates in Mbed TLS */
+    profile.allowed_mds = MBEDTLS_X509_ID_FLAG(MBEDTLS_MD_SHA224);
+    profile.allowed_pks = 0;
+    profile.allowed_curves = 0;
+    profile.rsa_min_bitlen = UINT32_MAX;
+    if (ok) {
+        mbedtls_ssl_conf_cert_profile(&cli.conf, &profile);
+        ok = Handshake(&s) == 0 && s == 0;
+    }
+    PeerFree(&cli);
+    PeerFree(&srv);
+    return ok;
+}
+
 /* Ranges other than TLS 1.2, TLS 1.3 or both */
 static const mbedtls_ssl_protocol_version badRanges[][2] = {
     { MBEDTLS_SSL_VERSION_TLS1_3, MBEDTLS_SSL_VERSION_TLS1_2 },
@@ -4536,6 +4560,7 @@ static const struct {
     { "server certificate replaced after setup", ServerCertReplaced },
     { "cipher suites set after setup", SuitesAfterSetup },
     { "authmode set after setup", AuthmodeAfterSetup },
+    { "own cert profile, not applied", OwnCertProfile },
     { "bad version range at setup", VersionsAtSetup },
     { "bad version range set after setup", VersionsAfterSetup },
     { "version ranges", VersionRanges },
