@@ -148,6 +148,14 @@ LDFLAGS += $(SANITIZE_FLAGS)
 # The unit tests link the instrumented shared library, so the runtime .gcda
 # files land next to the PIC objects in build/obj.pic.
 COV_DIR := build/coverage
+COV_COMPAT_DIR := $(BUILD_DIR)/cov-compat
+# Removed before and after the coverage run, for a later plain build
+COV_BUILD := $(OBJDIR) $(OBJDIR_PIC) $(COV_COMPAT_DIR) $(LIBNAME) \
+	$(SHLIBNAME)
+# One line per failed test step
+COV_FAILED := $(BUILD_DIR)/.cov-failed
+# For --gcov-ignore-errors and --merge-mode-functions
+GCOVR_MIN := 6
 OPEN_CMD := $(shell command -v open >/dev/null 2>&1 && echo open || echo xdg-open)
 ifeq ($(COV),1)
 CFLAGS += --coverage
@@ -319,7 +327,7 @@ unit-run: all
 	@$(MAKE) -C test $(UNIT_TESTS)
 	@$(MAKE) run-tests
 
-## MBEDTLS_PATH=dir: Mbed TLS tree for unit and programs, or a clone
+## MBEDTLS_PATH=dir: Mbed TLS tree for unit, programs and cov, or a clone
 ## WRAP=cmd: compat test programs run under cmd, like valgrind
 ## mbedtls-compat-test: unit, programs and suite
 ## mbedtls-compat-unit: our own tests of the Mbed TLS API
@@ -328,6 +336,7 @@ unit-run: all
 ## mbedtls-compat-suite-ref: the modified ssl tests, on Mbed TLS itself
 ## mbedtls-compat-suite-patch: save the clone's edits to mbedtls.patch
 MBEDTLS_COMPAT_MAKE = $(MAKE) -C test/mbedtls_compat WOLFPSA_PATH=$(CURDIR) \
+	WOLFPSA_LIB=$(abspath $(LIBNAME)) \
 	WOLFSSL_PATH=$(abspath $(WOLFSSL_PATH)) \
 	$(if $(MBEDTLS_PATH),MBEDTLS_PATH=$(abspath $(MBEDTLS_PATH))) \
 	BUILD_DIR=$(abspath $(BUILD_DIR))/mbedtls_compat \
@@ -350,49 +359,65 @@ $(MBEDTLS_COMPAT_TARGETS):
 	@echo "Run make MBEDTLS_COMPAT=1 $@"; exit 1
 endif
 
-## cov: unit test coverage report, in build/coverage
+## MBEDTLS_COMPAT=0: cov without the Mbed TLS compat unit tests
+## cov: unit and compat unit test coverage, in build/coverage
 # Build everything with gcov instrumentation, run the unit tests, and emit an
 # HTML coverage report for src/*.c (the bundled wolfCrypt sources are
 # excluded by the -f filter). The instrumented objects are dropped once the
 # report exists: a later non-coverage build would otherwise reuse them and
 # fail to link (undefined __gcov_init). The report itself is kept. A test
 # failure is recorded and re-raised at the end rather than aborting the
-# recipe, so the drop always happens.
+# recipe, so the drop always happens. The Mbed TLS compat unit tests run
+# too, on a library of their own in build/cov-compat, with the Mbed TLS
+# clone of the mbedtls-compat-* targets. Some tests build the library in
+# other configurations, where a function can start at another line, so
+# gcovr reports those separately.
 cov:
-	@command -v gcovr >/dev/null 2>&1 || { \
-	    echo "gcovr not found: install it before running 'make cov'"; \
+	@v=$$(gcovr --version 2>/dev/null | \
+	    sed -n 's/^gcovr \([0-9]*\)\..*/\1/p'); \
+	if [ "$${v:-0}" -lt $(GCOVR_MIN) ]; then \
+	    echo "make cov needs gcovr $(GCOVR_MIN).0 or later"; \
 	    exit 1; \
-	}
-	@$(MAKE) clean
+	fi
+	@rm -rf $(COV_BUILD) $(COV_DIR) $(COV_FAILED)
 	@$(MAKE) -C test clean
 	@$(MAKE) all COV=1
 	@$(MAKE) -C test $(UNIT_TESTS) COV=1
-	@rm -f $(BUILD_DIR)/.cov-tests-failed
-	@$(MAKE) run-tests || touch $(BUILD_DIR)/.cov-tests-failed
+	@$(MAKE) run-tests || echo "unit tests" >> $(COV_FAILED)
+ifneq ($(MBEDTLS_COMPAT),0)
+	@$(MAKE) mbedtls-compat-unit MBEDTLS_COMPAT=1 \
+	    BUILD_DIR=$(COV_COMPAT_DIR) LIBNAME=$(COV_COMPAT_DIR)/$(LIBNAME) \
+	    MBEDTLS_CLONE=$(abspath $(BUILD_DIR))/mbedtls_compat/mbedtls \
+	    COV=1 || echo "Mbed TLS compat unit tests" >> $(COV_FAILED)
+endif
 	@mkdir -p $(COV_DIR)
 	@echo "[COV] gcovr html"
-	@gcovr -r . -f '^src/.*\.c$$' \
+	@gcovr -r . -f '^src/.*\.c$$' test $(BUILD_DIR) \
 	    --gcov-ignore-errors=no_working_dir_found \
+	    --merge-mode-functions=separate \
 	    --html-medium-threshold 60 \
 	    --html-high-threshold 80 \
-	    --html-details -o $(COV_DIR)/index.html
+	    --html-details -o $(COV_DIR)/index.html \
+	    --print-summary > $(COV_DIR)/summary.txt
+	@cat $(COV_DIR)/summary.txt
 	@echo "[COV] report: $(COV_DIR)/index.html"
 	@echo "[COV] dropping instrumented objects"
-	@rm -rf $(OBJDIR) $(OBJDIR_PIC) $(LIBNAME) $(SHLIBNAME)
+	@rm -rf $(COV_BUILD)
 	@$(MAKE) -C test clean
 	@if [ -n "$$DISPLAY" ] || [ -n "$$WAYLAND_DISPLAY" ] || \
 	    [ "$$(uname -s)" = "Darwin" ]; then \
 	    $(OPEN_CMD) $(COV_DIR)/index.html || true; \
 	fi
-	@if [ -f $(BUILD_DIR)/.cov-tests-failed ]; then \
-	    rm -f $(BUILD_DIR)/.cov-tests-failed; \
-	    echo "[COV] unit tests FAILED (report above is still valid)"; \
+	@if [ -f $(COV_FAILED) ]; then \
+	    sed 's/.*/[COV] & FAILED (report above is still valid)/' \
+	        $(COV_FAILED); \
+	    rm -f $(COV_FAILED); \
 	    exit 1; \
 	fi
 
 ## covclean: remove gcov files and the coverage report
 covclean:
-	find $(wildcard $(OBJDIR) $(OBJDIR_PIC)) test \
+	find $(wildcard $(OBJDIR) $(OBJDIR_PIC) $(COV_COMPAT_DIR)) test \
 	    \( -name '*.gcda' -o -name '*.gcno' \) -delete
 	rm -rf $(COV_DIR)
 

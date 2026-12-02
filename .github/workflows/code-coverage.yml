@@ -1,0 +1,63 @@
+name: Code Coverage
+
+# Information only, not a PR gate.
+on:
+  workflow_dispatch:
+  schedule:
+    # Run at 6:00 UTC every day
+    - cron: '0 6 * * *'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  # make cov: the unit tests and the Mbed TLS compat unit tests, as an HTML
+  # report of the lines of src/*.c they cover
+  coverage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Check out wolfPSA
+        uses: actions/checkout@v4
+
+      - name: Install gcovr
+        run: pipx install 'gcovr==8.6'
+
+      # The Mbed TLS compat tests need wolfSSL master
+      - name: Clone sibling wolfSSL
+        run: |
+          git clone --depth 1 --branch master \
+            https://github.com/wolfSSL/wolfssl ../wolfssl
+
+      - name: Build wolfPSA
+        run: make -j"$(nproc)"
+
+      - name: Build sibling wolfSSL for wolfPSA tests
+        run: make -C test rebuild-wolfssl-psa
+
+      - name: Build, run the tests and report coverage
+        run: make -j"$(nproc)" cov
+
+      - name: Coverage summary
+        if: ${{ !cancelled() }}
+        run: |
+          {
+            echo '### Coverage'
+            echo '```'
+            cat build/coverage/summary.txt 2>/dev/null ||
+              echo 'No summary: make cov failed before gcovr ran'
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload coverage report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-report
+          path: build/coverage/
+          retention-days: 30
