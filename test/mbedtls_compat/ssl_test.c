@@ -50,6 +50,7 @@
 #endif /* MBEDTLS_SSL_CACHE_C */
 #include <wolfssl/wolfcrypt/settings.h>
 #include <wolfssl/ssl.h>
+#include <wolfssl/internal.h>
 #include <wolfssl/wolfcrypt/memory.h>
 #include <wolfssl/wolfcrypt/rsa.h>
 
@@ -60,6 +61,8 @@
 #define KEY_FILE  "server5.key"
 /* server5.crt with server authentication as its only extended key usage */
 #define EKU_SRV_FILE "server5.eku-srv.crt"
+/* And with client authentication as its only one */
+#define EKU_CLI_FILE "server5.eku-cli.crt"
 /* localhost, two intermediate CAs, then test-ca.crt */
 #define CHAIN_FILE "server10_int3_int-ca2.crt"
 #define LEAF_FILE  "server10.crt"
@@ -340,6 +343,25 @@ static int HandshakeOf(Peer* client, Peer* server, int* srvRet)
 static int Handshake(int* srvRet)
 {
     return HandshakeOf(&cli, &srv, srvRet);
+}
+
+/* A handshake run by a client write and a server read of its data */
+static int HandshakeIo(void)
+{
+    unsigned char buf[16];
+    int c = MBEDTLS_ERR_SSL_WANT_READ;
+    int s = MBEDTLS_ERR_SSL_WANT_READ;
+    int i;
+
+    for (i = 0; i < MAX_STEPS && (Waiting(c) || Waiting(s)); i++) {
+        if (Waiting(c)) {
+            c = mbedtls_ssl_write(&cli.ssl, (const unsigned char*)"hello", 5);
+        }
+        if (Waiting(s)) {
+            s = mbedtls_ssl_read(&srv.ssl, buf, sizeof(buf));
+        }
+    }
+    return c == 5 && s == 5 && memcmp(buf, "hello", 5) == 0;
 }
 
 /* Connects a client with VERIFY_REQUIRED and HOST_NAME */
@@ -1012,6 +1034,24 @@ static int AllocsCb(void* ctx, mbedtls_x509_crt* crt, int depth,
     return 0;
 }
 
+/* The layer's wolfSSL verify callback, and the allocations before and after
+ * its last call for the peer's certificate */
+static VerifyCallback layerVerifyCb;
+static int peerFirst;
+static int peerLast;
+
+static int PeerAllocsCb(int preverify, WOLFSSL_X509_STORE_CTX* store)
+{
+    const int first = allocs;
+    const int ret = layerVerifyCb(preverify, store);
+
+    if (store->error_depth == 0) {
+        peerFirst = first;
+        peerLast = allocs;
+    }
+    return ret;
+}
+
 /* Fails each of the last allocations before the CA's verify callback. The
  * handshake fails, or passes after the callback for the CA. */
 static int VerifyNoMemory(void)
@@ -1245,6 +1285,169 @@ static int NoCaCacheDuringVerify(void)
     }
     PeerFree(&cli);
     PeerFree(&srv);
+    return ok;
+}
+
+/* The server's chain with each authmode, none after a failed handshake */
+static int PeerCertClient(void)
+{
+    static const struct {
+        int authmode;
+        const Certs* certs;
+        int want;
+        const mbedtls_x509_crt* peer;
+    } modes[] = {
+        { MBEDTLS_SSL_VERIFY_NONE, &untrustedCerts, 0, &chain },
+        { MBEDTLS_SSL_VERIFY_OPTIONAL, &untrustedCerts, 0, &chain },
+        { MBEDTLS_SSL_VERIFY_REQUIRED, &chainCerts, 0, &chain },
+        { MBEDTLS_SSL_VERIFY_REQUIRED, &untrustedCerts,
+            MBEDTLS_ERR_X509_CERT_VERIFY_FAILED, NULL }
+    };
+    size_t i;
+    int s;
+    int ok = 1;
+
+    for (i = 0; ok && i < sizeof(modes) / sizeof(modes[0]); i++) {
+        ok = PeerNewCerts(&cli, MBEDTLS_SSL_IS_CLIENT, modes[i].authmode,
+                modes[i].certs, 1, HOST_NAME) == 0 &&
+            PeerNewCerts(&srv, MBEDTLS_SSL_IS_SERVER, MBEDTLS_SSL_VERIFY_NONE,
+                modes[i].certs, 0, NULL) == 0 &&
+            Handshake(&s) == modes[i].want &&
+            SameList(mbedtls_ssl_get_peer_cert(&cli.ssl), modes[i].peer) &&
+            mbedtls_ssl_get_peer_cert(&srv.ssl) == NULL;
+        PeerFree(&cli);
+        PeerFree(&srv);
+    }
+    return ok;
+}
+
+/* As in Mbed TLS, VERIFY_NONE does not check key usage */
+static int VerifyNoneUsage(void)
+{
+    mbedtls_x509_crt ekuCli;
+    const Certs certs = { &ca, &ekuCli, &key };
+    int s = 0;
+    int ok;
+
+    mbedtls_x509_crt_init(&ekuCli);
+    ok = mbedtls_x509_crt_parse_file(&ekuCli, EKU_CLI_FILE) == 0 &&
+        PeerNewCerts(&cli, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_VERIFY_NONE,
+            &certs, 0, NULL) == 0 &&
+        PeerNewCerts(&srv, MBEDTLS_SSL_IS_SERVER, MBEDTLS_SSL_VERIFY_NONE,
+            &certs, 0, NULL) == 0 &&
+        Handshake(&s) == 0 && s == 0 &&
+        mbedtls_ssl_get_verify_result(&cli.ssl) ==
+            MBEDTLS_X509_BADCERT_SKIP_VERIFY &&
+        SameList(mbedtls_ssl_get_peer_cert(&cli.ssl), &ekuCli);
+    PeerFree(&cli);
+    PeerFree(&srv);
+    mbedtls_x509_crt_free(&ekuCli);
+    return ok;
+}
+
+/* The client's certificate, if the server asks, dropped by a reset */
+static int PeerCertServer(void)
+{
+    static const struct {
+        int authmode;
+        int sendCert;
+        const mbedtls_x509_crt* peer;
+    } modes[] = {
+        { MBEDTLS_SSL_VERIFY_REQUIRED, 1, &cert },
+        { MBEDTLS_SSL_VERIFY_OPTIONAL, 0, NULL },
+        { MBEDTLS_SSL_VERIFY_OPTIONAL, 1, &cert },
+        { MBEDTLS_SSL_VERIFY_NONE, 1, NULL }
+    };
+    size_t i;
+    int s;
+    int ok = PeerNew(&srv, MBEDTLS_SSL_IS_SERVER, MBEDTLS_SSL_VERIFY_NONE, 0,
+        NULL) == 0;
+
+    for (i = 0; ok && i < sizeof(modes) / sizeof(modes[0]); i++) {
+        memset(srv.tx, 0, sizeof(*srv.tx));
+        mbedtls_ssl_conf_authmode(&srv.conf, modes[i].authmode);
+        ok = PeerNew(&cli, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_VERIFY_REQUIRED,
+                1, HOST_NAME) == 0 &&
+            (!modes[i].sendCert ||
+                mbedtls_ssl_conf_own_cert(&cli.conf, &cert, &key) == 0) &&
+            mbedtls_ssl_session_reset(&srv.ssl) == 0 &&
+            Handshake(&s) == 0 && s == 0 &&
+            SameList(mbedtls_ssl_get_peer_cert(&srv.ssl), modes[i].peer) &&
+            SameList(mbedtls_ssl_get_peer_cert(&cli.ssl), &cert);
+        PeerFree(&cli);
+    }
+    PeerFree(&srv);
+    return ok;
+}
+
+/* None until the handshake is over, as when the client waits for Finished */
+static int PeerCertHandshakeOver(void)
+{
+    int s = 0;
+    int ok = mbedtls_ssl_get_peer_cert(NULL) == NULL;
+
+    PeerInit(&cli, MBEDTLS_SSL_IS_CLIENT);
+    ok = ok && mbedtls_ssl_get_peer_cert(&cli.ssl) == NULL;
+    PeerFree(&cli);
+    ok = ok && PeerNewCerts(&cli, MBEDTLS_SSL_IS_CLIENT,
+            MBEDTLS_SSL_VERIFY_REQUIRED, &chainCerts, 1, HOST_NAME) == 0 &&
+        PeerNewCerts(&srv, MBEDTLS_SSL_IS_SERVER, MBEDTLS_SSL_VERIFY_NONE,
+            &chainCerts, 0, NULL) == 0;
+    if (ok) {
+        mbedtls_ssl_conf_max_tls_version(&cli.conf, MBEDTLS_SSL_VERSION_TLS1_2);
+        ok = mbedtls_ssl_handshake(&cli.ssl) == MBEDTLS_ERR_SSL_WANT_READ &&
+            mbedtls_ssl_handshake(&srv.ssl) == MBEDTLS_ERR_SSL_WANT_READ &&
+            mbedtls_ssl_handshake(&cli.ssl) == MBEDTLS_ERR_SSL_WANT_READ &&
+            mbedtls_ssl_get_peer_cert(&cli.ssl) == NULL &&
+            Handshake(&s) == 0 && s == 0 &&
+            SameList(mbedtls_ssl_get_peer_cert(&cli.ssl), &chain);
+    }
+    PeerFree(&cli);
+    PeerFree(&srv);
+    return ok;
+}
+
+/* With VERIFY_NONE, the client keeps the server's chain. Each allocation
+ * failing then fails the handshake and leaves no peer certificate. */
+static int PeerCertNoMemory(void)
+{
+    wolfSSL_Free_cb ff;
+    wolfSSL_Realloc_cb rf;
+    int first = 0;
+    int last = 0;
+    int ret;
+    int s;
+    int i;
+    int ok = 1;
+
+    (void)wolfSSL_GetAllocators(&realMalloc, &ff, &rf);
+    (void)wolfSSL_SetAllocators(FailMalloc, ff, rf);
+    for (i = 0; ok && i <= last - first; i++) {
+        ok = PeerNewCerts(&cli, MBEDTLS_SSL_IS_CLIENT,
+                MBEDTLS_SSL_VERIFY_NONE, &untrustedCerts, 0, NULL) == 0 &&
+            PeerNewCerts(&srv, MBEDTLS_SSL_IS_SERVER,
+                MBEDTLS_SSL_VERIFY_NONE, &untrustedCerts, 0, NULL) == 0;
+        if (ok) {
+            layerVerifyCb = cli.ssl.ssl->verifyCallback;
+            wolfSSL_set_verify(cli.ssl.ssl, WOLFSSL_VERIFY_NONE,
+                PeerAllocsCb);
+            allocs = 0;
+            failAt = (i == 0) ? 0 : first + i;
+            ret = Handshake(&s);
+            failAt = 0;
+            ok = (i == 0) ? (ret == 0 && peerLast > peerFirst &&
+                    SameList(mbedtls_ssl_get_peer_cert(&cli.ssl), &chain)) :
+                (ret == MBEDTLS_ERR_X509_ALLOC_FAILED &&
+                    mbedtls_ssl_get_peer_cert(&cli.ssl) == NULL);
+        }
+        if (i == 0) {
+            first = peerFirst;
+            last = peerLast;
+        }
+        PeerFree(&cli);
+        PeerFree(&srv);
+    }
+    (void)wolfSSL_SetAllocators(realMalloc, ff, rf);
     return ok;
 }
 
@@ -2263,14 +2466,25 @@ static int SessionReload(mbedtls_ssl_session* session)
 }
 #endif /* HAVE_EXT_CACHE */
 
+/* As in Mbed TLS, a resumed session's leaf alone, kept with SESSION_CERTS */
+static const mbedtls_x509_crt* ResumedPeer(const mbedtls_x509_crt* crt)
+{
+#ifdef SESSION_CERTS
+    return crt;
+#else
+    (void)crt;
+    return NULL;
+#endif /* SESSION_CERTS */
+}
+
 /* A TLS 1.2 handshake, then one with its session, set before conf_* calls as
  * curl does. The client verifies with authmode and the CAs of certs, then
  * trusts only root, which changes the result of a full handshake. A resumed
  * session keeps the first result, calls no verify callback and is exported
  * into the same session. With saved, the session is saved and loaded first.
- * want and flags are the client's. */
+ * want, flags and peer are the client's. */
 static int Resume(int authmode, const Certs* certs, int srvAuthmode,
-    int saved, int want, uint32_t flags)
+    int saved, int want, uint32_t flags, const mbedtls_x509_crt* peer)
 {
 #ifdef MBEDTLS_SSL_CACHE_C
     mbedtls_ssl_cache_context cache;
@@ -2315,7 +2529,8 @@ static int Resume(int authmode, const Certs* certs, int srvAuthmode,
         ok = Handshake(&s) == want &&
             (want != 0 || (s == 0 && v.calls == 0 &&
                 mbedtls_ssl_get_session(&cli.ssl, &session) == 0)) &&
-            mbedtls_ssl_get_verify_result(&cli.ssl) == flags;
+            mbedtls_ssl_get_verify_result(&cli.ssl) == flags &&
+            SameList(mbedtls_ssl_get_peer_cert(&cli.ssl), peer);
     }
     mbedtls_ssl_session_free(&session);
     PeerFree(&cli);
@@ -2329,13 +2544,14 @@ static int Resume(int authmode, const Certs* certs, int srvAuthmode,
 static int ResumeRequired(void)
 {
     return Resume(MBEDTLS_SSL_VERIFY_REQUIRED, &defaultCerts,
-        MBEDTLS_SSL_VERIFY_NONE, 0, 0, 0);
+        MBEDTLS_SSL_VERIFY_NONE, 0, 0, 0, ResumedPeer(&cert));
 }
 
 static int ResumeOptional(void)
 {
     return Resume(MBEDTLS_SSL_VERIFY_OPTIONAL, &untrustedCerts,
-        MBEDTLS_SSL_VERIFY_NONE, 0, 0, MBEDTLS_X509_BADCERT_NOT_TRUSTED);
+        MBEDTLS_SSL_VERIFY_NONE, 0, 0, MBEDTLS_X509_BADCERT_NOT_TRUSTED,
+        ResumedPeer(&leaf));
 }
 
 /* The session has no client certificate, so a full handshake */
@@ -2343,15 +2559,188 @@ static int ResumeServerRequired(void)
 {
     return Resume(MBEDTLS_SSL_VERIFY_REQUIRED, &defaultCerts,
         MBEDTLS_SSL_VERIFY_REQUIRED, 0, MBEDTLS_ERR_X509_CERT_VERIFY_FAILED,
-        MBEDTLS_X509_BADCERT_NOT_TRUSTED);
+        MBEDTLS_X509_BADCERT_NOT_TRUSTED, NULL);
 }
 
 /* The saved session contains the first handshake's verify result */
 static int ResumeSaved(void)
 {
     return Resume(MBEDTLS_SSL_VERIFY_OPTIONAL, &untrustedCerts,
-        MBEDTLS_SSL_VERIFY_NONE, 1, 0, MBEDTLS_X509_BADCERT_NOT_TRUSTED);
+        MBEDTLS_SSL_VERIFY_NONE, 1, 0, MBEDTLS_X509_BADCERT_NOT_TRUSTED,
+        ResumedPeer(&leaf));
 }
+
+/* Writes a DER header with a two-byte length */
+static unsigned char* DerHeader(unsigned char* p, unsigned char tag,
+    size_t len)
+{
+    p[0] = tag;
+    p[1] = ASN_LONG_LENGTH | 2;
+    p[2] = (unsigned char)(len >> 8);
+    p[3] = (unsigned char)len;
+    return p + 4;
+}
+
+/* Adds cert to crt, its signature padded to len bytes, which breaks it */
+static int PaddedCert(mbedtls_x509_crt* crt, size_t len)
+{
+    /* The TBS, then the signature algorithm, which has a short length */
+    const size_t signedLen = cert.tbs.len + 2 + cert.tbs.p[cert.tbs.len + 1];
+    unsigned char* der = (unsigned char*)calloc(1, len);
+    int ret = MBEDTLS_ERR_X509_ALLOC_FAILED;
+
+    if (der != NULL) {
+        memcpy(DerHeader(der, ASN_SEQUENCE | ASN_CONSTRUCTED, len - 4),
+            cert.tbs.p, signedLen);
+        /* Zeros after it: no unused bits, then the signature */
+        (void)DerHeader(der + 4 + signedLen, ASN_BIT_STRING,
+            len - 8 - signedLen);
+        ret = mbedtls_x509_crt_parse_der(crt, der, len);
+        free(der);
+    }
+    return ret;
+}
+
+/* wolfSSL leaves a leaf of MAX_X509_SIZE bytes out of the session, and the
+ * issuer after it does not take its place. The client does not verify. */
+static int ResumeLargeLeaf(void)
+{
+    static const struct {
+        size_t len;
+        int kept;
+    } sizes[] = {
+        { MAX_X509_SIZE - 1, 1 },
+        { MAX_X509_SIZE, 0 }
+    };
+    mbedtls_x509_crt big;
+    mbedtls_x509_crt bigChain;
+    const Certs certs = { &ca, &bigChain, &key };
+    size_t i;
+    int ok = 1;
+
+    for (i = 0; ok && i < sizeof(sizes) / sizeof(sizes[0]); i++) {
+        mbedtls_x509_crt_init(&big);
+        mbedtls_x509_crt_init(&bigChain);
+        ok = PaddedCert(&big, sizes[i].len) == 0 &&
+            PaddedCert(&bigChain, sizes[i].len) == 0 &&
+            mbedtls_x509_crt_parse_der(&bigChain, ca.raw.p, ca.raw.len) == 0 &&
+            Resume(MBEDTLS_SSL_VERIFY_NONE, &certs, MBEDTLS_SSL_VERIFY_NONE, 0,
+                0, MBEDTLS_X509_BADCERT_SKIP_VERIFY,
+                sizes[i].kept ? ResumedPeer(&big) : NULL);
+        mbedtls_x509_crt_free(&big);
+        mbedtls_x509_crt_free(&bigChain);
+    }
+    return ok;
+}
+
+/* The server resumes, as MISSING shows, with the client's certificate. With
+ * io, a client write and a server read run the resumed handshake. */
+static int ResumeServerPeerOf(int io)
+{
+    mbedtls_ssl_session session;
+    int s = 0;
+    int ok;
+
+    mbedtls_ssl_session_init(&session);
+    ok = PeerNew(&cli, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_VERIFY_REQUIRED, 1,
+            HOST_NAME) == 0 &&
+        mbedtls_ssl_conf_own_cert(&cli.conf, &cert, &key) == 0 &&
+        PeerNew(&srv, MBEDTLS_SSL_IS_SERVER, MBEDTLS_SSL_VERIFY_REQUIRED, 0,
+            NULL) == 0;
+    if (ok) {
+        mbedtls_ssl_conf_max_tls_version(&cli.conf, MBEDTLS_SSL_VERSION_TLS1_2);
+        ok = Handshake(&s) == 0 && s == 0 &&
+            mbedtls_ssl_get_session(&cli.ssl, &session) == 0;
+    }
+    if (ok) {
+        memset(&toClient, 0, sizeof(toClient));
+        memset(&toServer, 0, sizeof(toServer));
+        ok = mbedtls_ssl_session_reset(&cli.ssl) == 0 &&
+            mbedtls_ssl_session_reset(&srv.ssl) == 0 &&
+            mbedtls_ssl_set_session(&cli.ssl, &session) == 0 &&
+            (io ? HandshakeIo() : (Handshake(&s) == 0 && s == 0)) &&
+            mbedtls_ssl_get_verify_result(&srv.ssl) ==
+                MBEDTLS_X509_BADCERT_MISSING &&
+            SameList(mbedtls_ssl_get_peer_cert(&srv.ssl), ResumedPeer(&cert)) &&
+            SameList(mbedtls_ssl_get_peer_cert(&cli.ssl), ResumedPeer(&cert));
+    }
+    mbedtls_ssl_session_free(&session);
+    PeerFree(&cli);
+    PeerFree(&srv);
+    return ok;
+}
+
+static int ResumeServerPeer(void)
+{
+    return ResumeServerPeerOf(0);
+}
+
+static int ResumeServerPeerIo(void)
+{
+    return ResumeServerPeerOf(1);
+}
+
+#ifdef SESSION_CERTS
+/* Keeping the server's certificate is the last thing a resumed client does.
+ * wolfSSL has finished then, so each allocation failing leaves no
+ * certificate and the handshake passes. */
+static int ResumeNoMemory(void)
+{
+    mbedtls_ssl_session session;
+    mbedtls_x509_crt copy;
+    wolfSSL_Free_cb ff;
+    wolfSSL_Realloc_cb rf;
+    int leafAllocs;
+    int last = 0;
+    int s = 0;
+    int i;
+    int ok;
+
+    mbedtls_ssl_session_init(&session);
+    mbedtls_x509_crt_init(&copy);
+    (void)wolfSSL_GetAllocators(&realMalloc, &ff, &rf);
+    (void)wolfSSL_SetAllocators(FailMalloc, ff, rf);
+    allocs = 0;
+    ok = mbedtls_x509_crt_parse_der(&copy, cert.raw.p, cert.raw.len) == 0;
+    leafAllocs = allocs;
+    ok = ok && PeerNew(&cli, MBEDTLS_SSL_IS_CLIENT,
+            MBEDTLS_SSL_VERIFY_REQUIRED, 1, HOST_NAME) == 0 &&
+        PeerNew(&srv, MBEDTLS_SSL_IS_SERVER, MBEDTLS_SSL_VERIFY_NONE, 0,
+            NULL) == 0;
+    if (ok) {
+        mbedtls_ssl_conf_max_tls_version(&cli.conf, MBEDTLS_SSL_VERSION_TLS1_2);
+        ok = Handshake(&s) == 0 && s == 0 &&
+            mbedtls_ssl_get_session(&cli.ssl, &session) == 0;
+    }
+    /* Resumed, the client is done once it has the server's Finished */
+    for (i = 0; ok && i <= leafAllocs; i++) {
+        memset(&toClient, 0, sizeof(toClient));
+        memset(&toServer, 0, sizeof(toServer));
+        ok = mbedtls_ssl_session_reset(&cli.ssl) == 0 &&
+            mbedtls_ssl_session_reset(&srv.ssl) == 0 &&
+            mbedtls_ssl_set_session(&cli.ssl, &session) == 0 &&
+            mbedtls_ssl_handshake(&cli.ssl) == MBEDTLS_ERR_SSL_WANT_READ &&
+            mbedtls_ssl_handshake(&srv.ssl) == MBEDTLS_ERR_SSL_WANT_READ;
+        if (ok) {
+            allocs = 0;
+            failAt = (i == 0) ? 0 : last - leafAllocs + i;
+            ok = mbedtls_ssl_handshake(&cli.ssl) == 0;
+            failAt = 0;
+            ok = ok && SameList(mbedtls_ssl_get_peer_cert(&cli.ssl),
+                (i == 0) ? &cert : NULL);
+        }
+        if (i == 0) {
+            last = allocs;
+        }
+    }
+    (void)wolfSSL_SetAllocators(realMalloc, ff, rf);
+    mbedtls_x509_crt_free(&copy);
+    mbedtls_ssl_session_free(&session);
+    PeerFree(&cli);
+    PeerFree(&srv);
+    return ok;
+}
+#endif /* SESSION_CERTS */
 
 #ifdef HAVE_EXT_CACHE
 /* As in Mbed TLS, the session is a copy, so the handshake does not set up
@@ -3246,6 +3635,7 @@ static const struct {
 #endif /* TEST_RSA_4096 */
     { "client certificate for servers only", ClientCertUsage },
     { "VERIFY_NONE", VerifyNone },
+    { "VERIFY_NONE, server certificate for clients only", VerifyNoneUsage },
     { "CA list set before config_defaults", CaChainBeforeDefaults },
     { "verify callback, top down", VerifyTopDown },
     { "verify callback clears NOT_TRUSTED", VerifyClear },
@@ -3267,6 +3657,12 @@ static const struct {
     { "accepted chain CA not kept, rejected", NoCaCacheRejected },
     { "accepted chain CA not used during the verify callback",
         NoCaCacheDuringVerify },
+    { "peer certificate, client, each authmode", PeerCertClient },
+    { "peer certificate, server, after a session reset", PeerCertServer },
+    { "peer certificate only once the handshake is over",
+        PeerCertHandshakeOver },
+    { "peer certificate allocation failures, VERIFY_NONE",
+        PeerCertNoMemory },
     { "write and read", ReadWrite },
     { "data pending", CheckPending },
     { "zero-length write", WriteZero },
@@ -3305,6 +3701,13 @@ static const struct {
     { "session resumed, OPTIONAL", ResumeOptional },
     { "session without a client certificate, server REQUIRED",
         ResumeServerRequired },
+    { "session resumed, leaf too large for the session", ResumeLargeLeaf },
+    { "session resumed by the server, client certificate", ResumeServerPeer },
+    { "session resumed through a write and a read", ResumeServerPeerIo },
+#ifdef SESSION_CERTS
+    { "session resumed, allocation failures for the peer certificate",
+        ResumeNoMemory },
+#endif /* SESSION_CERTS */
 #ifdef HAVE_EXT_CACHE
     { "session saved, loaded and resumed", ResumeSaved },
     { "session from before the handshake not set up by it", SessionCopied },
