@@ -52,10 +52,7 @@ of the TF-PSA-Crypto parts that every build has. See
   each connection, each `mbedtls_ssl_session` and each of the 33 entries of
   wolfSSL's static session cache has one. Even with it, a resumed session
   keeps no peer certificate of `MAX_X509_SIZE` bytes or more, 9 KB with
-  ML-DSA. A TLS 1.3 server resumes from a ticket, with
-  `HAVE_SESSION_TICKET`, and then has the client's certificate only when
-  wolfSSL also has `OPENSSL_ALL` and `KEEP_PEER_CERT`, which put it in the
-  ticket.
+  ML-DSA.
 - TLS needs the X.509 API and wolfSSL's TLS with `HAVE_SNI`: without them,
   for example with `WOLFCRYPT_ONLY`, `MBEDTLS_SSL_TLS_C` is not defined.
   `MBEDTLS_NET_C` needs TLS and wolfSSL's socket I/O (no `WOLFSSL_USER_IO`).

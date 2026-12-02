@@ -3377,7 +3377,10 @@ static int Tls13Ticket(int signal, int lifetime)
         mbedtls_ssl_read(&cli.ssl, buf, sizeof(buf)) ==
             MBEDTLS_ERR_SSL_WANT_READ;
     if (ok && signaled) {
-        ok = SessionReload(&session) && Reconnect(&session) == 1;
+        ok = SessionReload(&session) && Reconnect(&session) == 1 &&
+            mbedtls_ssl_get_verify_result(&cli.ssl) ==
+                MBEDTLS_X509_BADCERT_SKIP_VERIFY &&
+            SameList(mbedtls_ssl_get_peer_cert(&cli.ssl), ResumedPeer(&cert));
     }
     mbedtls_ssl_session_free(&session);
     PeerFree(&cli);
