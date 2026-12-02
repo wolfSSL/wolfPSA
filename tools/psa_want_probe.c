@@ -348,3 +348,12 @@ __WPSA_EMIT__MBEDTLS_SSL_SESSION_TICKETS
 __WPSA_EMIT__MBEDTLS_HAVE_TIME
 __WPSA_EMIT__MBEDTLS_TIMING_C
 #endif /* WOLFPSA_MBEDTLS_COMPAT && a monotonic clock */
+/* mbedtls/sha256.h needs the SHA-256 state in software, on no device */
+#if defined(WOLFPSA_MBEDTLS_COMPAT) && !defined(NO_SHA256) && \
+    !defined(WOLFSSL_NO_HASH_RAW) && !defined(WOLFSSL_KCAPI_HASH) && \
+    !defined(WOLF_CRYPTO_CB_ONLY_SHA256) && !defined(WOLF_CRYPTO_CB_FIND)
+__WPSA_EMIT__MBEDTLS_SHA256_C
+#if defined(WOLFSSL_SHA224)
+__WPSA_EMIT__MBEDTLS_SHA224_C
+#endif /* WOLFSSL_SHA224 */
+#endif /* WOLFPSA_MBEDTLS_COMPAT && SHA-256 state in software */

@@ -150,6 +150,9 @@ Mbed TLS 3.6, with `WOLFPSA_MBEDTLS_3`:
 - `mbedtls_ctr_drbg_*`: init, free, seed, random, reseed,
   set_prediction_resistance, on wolfCrypt's RNG
 - `mbedtls_entropy_*`: init, free, add_source, func
+- `mbedtls_sha256_*`: init, free, clone, starts, update, finish, and
+  `mbedtls_sha256`, for SHA-256 (`MBEDTLS_SHA256_C`) and SHA-224
+  (`MBEDTLS_SHA224_C`)
 - `mbedtls_pk_ec` and `mbedtls_pk_rsa`, with `mbedtls_pk_get_type`, and
   `mbedtls_pk_setup` and `mbedtls_pk_info_from_type` for `MBEDTLS_PK_RSA`
   and `MBEDTLS_PK_ECKEY`
@@ -489,6 +492,15 @@ Mbed TLS 3.6:
   Mbed TLS also keeps what they gave for earlier outputs. The hash is
   SHA-512, or SHA-256 without it, through wolfCrypt's hash wrapper, so
   `mbedtls_entropy_*` are not built with `NO_HASH_WRAPPER` or without both.
+- `mbedtls_sha256_*` run wolfCrypt's software SHA-256, without the default
+  devId, and keep its state in the context as Mbed TLS does, so a context
+  can be copied and need not be freed. They are not built when wolfCrypt
+  can keep the state elsewhere: with `WOLFSSL_NO_HASH_RAW`,
+  `WOLFSSL_KCAPI_HASH`, `WOLF_CRYPTO_CB_ONLY_SHA256` or
+  `WOLF_CRYPTO_CB_FIND`, whose find callback can choose a device for any
+  devId. Other ports of
+  wolfCrypt's SHA-256 to hardware, in a build with its own
+  `USER_SETTINGS_PATH`, are not supported.
 - `mbedtls_pk_ec` and `mbedtls_pk_rsa` are macros that take the context's
   address, so the argument must be a variable or field such as `pk` or
   `*ctx`, not a function's return value. The keys they return are opaque:

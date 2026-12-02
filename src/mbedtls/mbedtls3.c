@@ -26,6 +26,8 @@
 #ifndef WOLFPSA_MBEDTLS_3
     #define WOLFPSA_MBEDTLS_3
 #endif /* !WOLFPSA_MBEDTLS_3 */
+/* Plain names for the fields Mbed TLS makes private */
+#define MBEDTLS_ALLOW_PRIVATE_ACCESS
 
 #ifdef HAVE_CONFIG_H
     #include <config.h>
@@ -41,12 +43,14 @@
 #include <wolfssl/wolfcrypt/logging.h>
 #include <wolfssl/wolfcrypt/random.h>
 #include <wolfssl/wolfcrypt/rsa.h>
+#include <wolfssl/wolfcrypt/sha256.h>
 #include <wolfpsa/psa_engine.h>
 #include <mbedtls/ctr_drbg.h>
 #include <mbedtls/error.h>
 #include <mbedtls/oid.h>
 #include <mbedtls/pk.h>
 #include <mbedtls/platform_util.h>
+#include <mbedtls/sha256.h>
 #include <mbedtls/ssl.h>
 #include "psa_tf_psa_internal.h"
 #include "mbedtls_compat_internal.h"
@@ -485,6 +489,193 @@ int mbedtls_ctr_drbg_random(void* p_rng, unsigned char* output,
     return ret;
 }
 #endif /* MBEDTLS_CTR_DRBG_C */
+
+#ifdef MBEDTLS_SHA256_C
+/* By is224 */
+static const struct {
+    int (*initFn)(wc_Sha256* sha, void* heap, int devId);
+    int (*finalFn)(wc_Sha256* sha, byte* hash);
+    void (*freeFn)(wc_Sha256* sha);
+} mbedSha256[] = {
+    { wc_InitSha256_ex, wc_Sha256Final, wc_Sha256Free },
+#ifdef MBEDTLS_SHA224_C
+    { wc_InitSha224_ex, wc_Sha224Final, wc_Sha224Free }
+#endif /* MBEDTLS_SHA224_C */
+};
+
+static int MbedSha256Valid(int is224)
+{
+    return is224 >= 0 && (size_t)is224 < XELEM_CNT(mbedSha256);
+}
+
+/* As in Mbed TLS, a context has is224 only with SHA-224 */
+static int MbedSha256Is224(const mbedtls_sha256_context* ctx)
+{
+#ifdef MBEDTLS_SHA224_C
+    return ctx->is224;
+#else
+    (void)ctx;
+    return 0;
+#endif /* MBEDTLS_SHA224_C */
+}
+
+/* No callback device: the state is in ctx, cannot live on a device */
+static int MbedSha256Init(int is224, wc_Sha256* sha)
+{
+    return wolfPSA_MbedRet(mbedSha256[is224].initFn(sha, NULL, INVALID_DEVID),
+        MBEDTLS_ERR_SHA256_BAD_INPUT_DATA);
+}
+
+static void MbedSha256Free(int is224, wc_Sha256* sha)
+{
+    mbedSha256[is224].freeFn(sha);
+    wc_ForceZero(sha, sizeof(*sha));
+}
+
+/* sha with the state in ctx */
+static int MbedSha256Load(const mbedtls_sha256_context* ctx, wc_Sha256* sha)
+{
+    int ret;
+
+    if (ctx == NULL || !MbedSha256Valid(MbedSha256Is224(ctx))) {
+        return MBEDTLS_ERR_SHA256_BAD_INPUT_DATA;
+    }
+    ret = MbedSha256Init(MbedSha256Is224(ctx), sha);
+    if (ret == 0) {
+        XMEMCPY(sha->digest, ctx->state, sizeof(ctx->state));
+        sha->buffLen = ctx->total[0] % WC_SHA256_BLOCK_SIZE;
+        XMEMCPY(sha->buffer, ctx->buffer, sha->buffLen);
+        sha->loLen = ctx->total[0];
+        sha->hiLen = ctx->total[1];
+    }
+    return ret;
+}
+
+static void MbedSha256Save(mbedtls_sha256_context* ctx, const wc_Sha256* sha)
+{
+    XMEMCPY(ctx->state, sha->digest, sizeof(ctx->state));
+    XMEMCPY(ctx->buffer, sha->buffer, sha->buffLen);
+    ctx->total[0] = sha->loLen;
+    ctx->total[1] = sha->hiLen;
+}
+
+void mbedtls_sha256_init(mbedtls_sha256_context* ctx)
+{
+    if (ctx != NULL) {
+        XMEMSET(ctx, 0, sizeof(*ctx));
+    }
+}
+
+void mbedtls_sha256_free(mbedtls_sha256_context* ctx)
+{
+    if (ctx != NULL) {
+        wc_ForceZero(ctx, sizeof(*ctx));
+    }
+}
+
+void mbedtls_sha256_clone(mbedtls_sha256_context* dst,
+    const mbedtls_sha256_context* src)
+{
+    if (dst != NULL && src != NULL) {
+        *dst = *src;
+    }
+}
+
+int mbedtls_sha256_starts(mbedtls_sha256_context* ctx, int is224)
+{
+    wc_Sha256 sha;
+    int ret;
+
+    WOLFSSL_ENTER("mbedtls_sha256_starts");
+
+    if (ctx == NULL || !MbedSha256Valid(is224)) {
+        return MBEDTLS_ERR_SHA256_BAD_INPUT_DATA;
+    }
+    ret = MbedSha256Init(is224, &sha);
+    if (ret == 0) {
+        XMEMSET(ctx, 0, sizeof(*ctx));
+#ifdef MBEDTLS_SHA224_C
+        ctx->is224 = is224;
+#endif /* MBEDTLS_SHA224_C */
+        MbedSha256Save(ctx, &sha);
+        MbedSha256Free(is224, &sha);
+    }
+    return ret;
+}
+
+int mbedtls_sha256_update(mbedtls_sha256_context* ctx,
+    const unsigned char* input, size_t ilen)
+{
+    wc_Sha256 sha;
+    word32 len;
+    int ret;
+
+    WOLFSSL_ENTER("mbedtls_sha256_update");
+
+    if (ctx == NULL || (input == NULL && ilen > 0)) {
+        return MBEDTLS_ERR_SHA256_BAD_INPUT_DATA;
+    }
+    if (ilen == 0) {
+        return 0;
+    }
+    ret = MbedSha256Load(ctx, &sha);
+    if (ret == 0) {
+        /* wolfCrypt takes at most UINT32_MAX bytes a call */
+        while (ret == 0 && ilen > 0) {
+            len = (ilen > UINT32_MAX) ? UINT32_MAX : (word32)ilen;
+            ret = wolfPSA_MbedRet(wc_Sha256Update(&sha, input, len),
+                MBEDTLS_ERR_SHA256_BAD_INPUT_DATA);
+            input += len;
+            ilen -= len;
+        }
+        if (ret == 0) {
+            MbedSha256Save(ctx, &sha);
+        }
+        MbedSha256Free(MbedSha256Is224(ctx), &sha);
+    }
+    return ret;
+}
+
+int mbedtls_sha256_finish(mbedtls_sha256_context* ctx, unsigned char* output)
+{
+    wc_Sha256 sha;
+    int ret;
+
+    WOLFSSL_ENTER("mbedtls_sha256_finish");
+
+    if (output == NULL) {
+        return MBEDTLS_ERR_SHA256_BAD_INPUT_DATA;
+    }
+    ret = MbedSha256Load(ctx, &sha);
+    if (ret == 0) {
+        ret = wolfPSA_MbedRet(
+            mbedSha256[MbedSha256Is224(ctx)].finalFn(&sha, output),
+            MBEDTLS_ERR_SHA256_BAD_INPUT_DATA);
+        MbedSha256Free(MbedSha256Is224(ctx), &sha);
+    }
+    /* As in Mbed TLS, finish ends the hash and clears the context */
+    mbedtls_sha256_free(ctx);
+    return ret;
+}
+
+int mbedtls_sha256(const unsigned char* input, size_t ilen,
+    unsigned char* output, int is224)
+{
+    mbedtls_sha256_context ctx;
+    int ret;
+
+    mbedtls_sha256_init(&ctx);
+    ret = mbedtls_sha256_starts(&ctx, is224);
+    if (ret == 0) {
+        ret = mbedtls_sha256_update(&ctx, input, ilen);
+    }
+    if (ret == 0) {
+        ret = mbedtls_sha256_finish(&ctx, output);
+    }
+    mbedtls_sha256_free(&ctx);
+    return ret;
+}
+#endif /* MBEDTLS_SHA256_C */
 
 struct mbedtls_pk_info_t {
     mbedtls_pk_type_t type;

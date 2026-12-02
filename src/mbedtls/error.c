@@ -46,6 +46,7 @@
 #include <mbedtls/pem.h>
 #include <mbedtls/pk.h>
 #include <mbedtls/rsa.h>
+#include <mbedtls/sha256.h>
 #include <mbedtls/ssl.h>
 #include <mbedtls/threading.h>
 #include <mbedtls/x509.h>
@@ -127,6 +128,7 @@ static const struct {
         "Unavailable feature, e.g. RSA disabled for RSA key"),
     MBED_ERR(RSA, KEY_GEN_FAILED,
         "Something failed during generation of a key"),
+    MBED_ERR(SHA256, BAD_INPUT_DATA, "SHA-256 input data was malformed"),
     MBED_ERR(SSL, CERTIFICATE_VERIFICATION_WITHOUT_HOSTNAME,
         "Attempt to verify a certificate without an expected hostname. "
         "This is usually insecure"),
