@@ -7,8 +7,9 @@ $(error Run make MBEDTLS_COMPAT=1 mbedtls-compat-test in the wolfPSA root)
 endif
 
 CFLAGS ?= -O2
-# Sources from other repositories build without -Werror
-WARNFLAGS ?= -Wall
+# Sources from other repositories build without -Werror. A mismatch with
+# Mbed TLS's pointer types fails, as it does by default from GCC 14.
+WARNFLAGS ?= -Wall -Werror=incompatible-pointer-types
 
 # Tests use the layer in libwolfpsa.a. WOLFPSA_LDFLAGS has what its build
 # needs at link, such as -fsanitize=address with ASAN=1, and SANITIZE_FLAGS
