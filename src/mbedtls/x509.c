@@ -1771,10 +1771,6 @@ int mbedtls_x509_crt_verify_info(char* buf, size_t size, const char* prefix,
 }
 #endif /* !MBEDTLS_X509_REMOVE_INFO */
 
-const mbedtls_x509_crt_profile mbedtls_x509_crt_profile_default = { 0 };
-const mbedtls_x509_crt_profile mbedtls_x509_crt_profile_next = { 0 };
-const mbedtls_x509_crt_profile mbedtls_x509_crt_profile_suiteb = { 0 };
-
 #endif /* MBEDTLS_X509_CRT_PARSE_C */
 
 #endif /* WOLFSSL_PSA_ENGINE && WOLFPSA_MBEDTLS_COMPAT */

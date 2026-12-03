@@ -148,7 +148,8 @@ typedef struct mbedtls_x509_crl mbedtls_x509_crl;
 /* The bit of an MBEDTLS_MD_*, MBEDTLS_PK_* or MBEDTLS_ECP_DP_* id */
 #define MBEDTLS_X509_ID_FLAG(id) (UINT32_C(1) << ((id) - 1))
 
-/* Not used: wolfSSL applies its own key and hash limits. Presets are 0. */
+/* Only RSA in allowed_pks, and rsa_min_bitlen, are applied. wolfSSL's own
+ * limits hold too. */
 typedef struct mbedtls_x509_crt_profile {
     uint32_t allowed_mds;
     uint32_t allowed_pks;

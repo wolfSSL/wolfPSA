@@ -57,4 +57,7 @@ WOLFSSL_LOCAL const char* MbedAttrShortName(
 /* Text of the high (high != 0) or low-level part of errnum, or NULL */
 WOLFSSL_LOCAL const char* MbedErrStr(int errnum, int high);
 
+/* MBEDTLS_PK_RSA, a 3.6 name, for the profile's allowed_pks */
+#define MBED_PK_ID_RSA 1
+
 #endif /* MBEDTLS_COMPAT_INTERNAL_H */

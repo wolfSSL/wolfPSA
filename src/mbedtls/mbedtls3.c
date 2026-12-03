@@ -1092,6 +1092,51 @@ int mbedtls_oid_get_oid_by_ec_grp(mbedtls_ecp_group_id grp_id,
 
     return MBED_ID_TO_OID(ecpGroups, (int)grp_id, oid, olen);
 }
+
+wc_static_assert(MBED_PK_ID_RSA == MBEDTLS_PK_RSA);
+
+/* Mbed TLS's predefined profiles, for 4.x too: the pk and curve ids are 3.6
+ * names */
+#ifdef HAVE_ECC
+    #define MBED_CURVE_FLAG(id) MBEDTLS_X509_ID_FLAG(id)
+#else
+    #define MBED_CURVE_FLAG(id) 0
+#endif /* HAVE_ECC */
+#define MBED_PROFILE_MDS (MBEDTLS_X509_ID_FLAG(MBEDTLS_MD_SHA256) | \
+    MBEDTLS_X509_ID_FLAG(MBEDTLS_MD_SHA384) | \
+    MBEDTLS_X509_ID_FLAG(MBEDTLS_MD_SHA512))
+#define MBED_PROFILE_CURVES (MBED_CURVE_FLAG(MBEDTLS_ECP_DP_SECP256R1) | \
+    MBED_CURVE_FLAG(MBEDTLS_ECP_DP_SECP384R1) | \
+    MBED_CURVE_FLAG(MBEDTLS_ECP_DP_SECP521R1) | \
+    MBED_CURVE_FLAG(MBEDTLS_ECP_DP_BP256R1) | \
+    MBED_CURVE_FLAG(MBEDTLS_ECP_DP_BP384R1) | \
+    MBED_CURVE_FLAG(MBEDTLS_ECP_DP_BP512R1))
+
+const mbedtls_x509_crt_profile mbedtls_x509_crt_profile_default = {
+    MBED_PROFILE_MDS | MBEDTLS_X509_ID_FLAG(MBEDTLS_MD_SHA3_256) |
+        MBEDTLS_X509_ID_FLAG(MBEDTLS_MD_SHA3_384) |
+        MBEDTLS_X509_ID_FLAG(MBEDTLS_MD_SHA3_512),
+    0xFFFFFFF,
+    MBED_PROFILE_CURVES,
+    2048
+};
+
+const mbedtls_x509_crt_profile mbedtls_x509_crt_profile_next = {
+    MBED_PROFILE_MDS,
+    0xFFFFFFF,
+    MBED_PROFILE_CURVES | MBED_CURVE_FLAG(MBEDTLS_ECP_DP_SECP256K1),
+    2048
+};
+
+const mbedtls_x509_crt_profile mbedtls_x509_crt_profile_suiteb = {
+    MBEDTLS_X509_ID_FLAG(MBEDTLS_MD_SHA256) |
+        MBEDTLS_X509_ID_FLAG(MBEDTLS_MD_SHA384),
+    MBEDTLS_X509_ID_FLAG(MBEDTLS_PK_ECDSA) |
+        MBEDTLS_X509_ID_FLAG(MBEDTLS_PK_ECKEY),
+    MBED_CURVE_FLAG(MBEDTLS_ECP_DP_SECP256R1) |
+        MBED_CURVE_FLAG(MBEDTLS_ECP_DP_SECP384R1),
+    0
+};
 #endif /* MBEDTLS_X509_CRT_PARSE_C */
 
 #endif /* WOLFSSL_PSA_ENGINE && WOLFPSA_MBEDTLS_COMPAT */

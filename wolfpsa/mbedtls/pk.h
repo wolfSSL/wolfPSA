@@ -27,6 +27,7 @@
 #include "psa/crypto.h"
 #if defined(WOLFPSA_MBEDTLS_3)
 #include "mbedtls/ecp.h"
+#include "mbedtls/platform_util.h"
 #include "mbedtls/rsa.h"
 #endif /* WOLFPSA_MBEDTLS_3 */
 
@@ -160,7 +161,7 @@ static inline mbedtls_rsa_context* wolfPSA_MbedPkRsa(
 /* 3.6 takes an RNG; wolfCrypt parses keys without one */
 static inline int wolfPSA_MbedPkParseKey(mbedtls_pk_context* ctx,
     const unsigned char* key, size_t keylen, const unsigned char* pwd,
-    size_t pwdlen, int (*f_rng)(void*, unsigned char*, size_t), void* p_rng)
+    size_t pwdlen, mbedtls_f_rng_t* f_rng, void* p_rng)
 {
     (void)f_rng;
     (void)p_rng;
@@ -170,8 +171,8 @@ static inline int wolfPSA_MbedPkParseKey(mbedtls_pk_context* ctx,
 
 #if defined(MBEDTLS_FS_IO)
 static inline int wolfPSA_MbedPkParseKeyfile(mbedtls_pk_context* ctx,
-    const char* path, const char* password,
-    int (*f_rng)(void*, unsigned char*, size_t), void* p_rng)
+    const char* path, const char* password, mbedtls_f_rng_t* f_rng,
+    void* p_rng)
 {
     (void)f_rng;
     (void)p_rng;

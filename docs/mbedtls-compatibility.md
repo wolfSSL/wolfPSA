@@ -145,7 +145,7 @@ Mbed TLS 3.6, with `WOLFPSA_MBEDTLS_3`:
   `MBEDTLS_SSL_MAJOR_VERSION_3`, `MBEDTLS_SSL_MINOR_VERSION_3` and
   `MBEDTLS_SSL_MINOR_VERSION_4`. As in 3.6, `MBEDTLS_DEPRECATED_WARNING`
   warns on them and `MBEDTLS_DEPRECATED_REMOVED` removes them.
-- `mbedtls_ssl_conf_rng`
+- `mbedtls_ssl_conf_rng`, and the RNG callback type `mbedtls_f_rng_t`
 - `mbedtls_ssl_conf_tls13_enable_signal_new_session_tickets`. As in 3.6, a
   TLS 1.3 client returns no ticket from `mbedtls_ssl_read` until it is
   turned on.
@@ -336,9 +336,9 @@ TLS:
   handshake with `MBEDTLS_ERR_SSL_NO_APPLICATION_PROTOCOL`, or
   `MBEDTLS_ERR_SSL_INTERNAL_ERROR` when the client offered none. Mbed TLS
   returns other codes.
-- `mbedtls_ssl_conf_dbg`, `mbedtls_debug_set_threshold` and
-  `mbedtls_ssl_conf_cert_profile` are accepted and ignored.
-  `MBEDTLS_DEBUG_C` is not defined, and the debug callback is never called.
+- `mbedtls_ssl_conf_dbg` and `mbedtls_debug_set_threshold` are accepted and
+  ignored. `MBEDTLS_DEBUG_C` is not defined, and the debug callback is never
+  called.
 - In TLS 1.3, `mbedtls_ssl_get_record_expansion` counts no padding, as
   wolfSSL adds none: 22 bytes with a 16-byte tag. Mbed TLS pads to
   `MBEDTLS_SSL_CID_TLS1_3_PADDING_GRANULARITY` bytes, 16 by default, and
@@ -421,8 +421,14 @@ X.509:
   `MBEDTLS_HAVE_TIME_DATE`.
 - `mbedtls_x509_crt_parse_path` needs `<dirent.h>`. On Windows, or with
   `NO_WOLFSSL_DIR`, it returns `MBEDTLS_ERR_X509_FILE_IO_ERROR`.
-- The profiles are not applied: wolfSSL's own limits hold. The fields of
-  `mbedtls_x509_crt_profile_default`, `_next` and `_suiteb` are 0.
+- Of the profile (`mbedtls_ssl_conf_cert_profile`, by default
+  `mbedtls_x509_crt_profile_default`), only RSA keys are checked, against
+  `rsa_min_bitlen` and RSA in `allowed_pks`. As in Mbed TLS, a certificate
+  signed with such a key, and the peer's certificate with one, get
+  `MBEDTLS_X509_BADCERT_BAD_KEY` for a shorter key and
+  `MBEDTLS_X509_BADCERT_BAD_PK` when RSA is not allowed. RSASSA-PSS counts as
+  RSA. The hashes, curves and other key types are not checked, and wolfSSL's
+  own limits hold too.
 - wolfSSL parses some certificates differently. For example, it rejects a
   pathlen above `WOLFSSL_MAX_PATH_LEN` and accepts spaces in PEM.
 - An empty authority key identifier is accepted, as in Mbed TLS releases
