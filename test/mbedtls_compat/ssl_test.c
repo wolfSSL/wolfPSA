@@ -54,6 +54,10 @@
 #include <wolfssl/wolfcrypt/memory.h>
 #include <wolfssl/wolfcrypt/rsa.h>
 
+/* Not in Mbed TLS's public headers: applications declare them */
+int mbedtls_ssl_ciphersuite_uses_psk(const mbedtls_ssl_ciphersuite_t* info);
+int mbedtls_ssl_flush_output(mbedtls_ssl_context* ssl);
+
 #define CA_FILE   "test-ca2.crt"
 /* A CA_FILE that is not valid until 2029, then CA_FILE */
 #define FUTURE_CA_FILE "test-ca2_cat-future-present.crt"
@@ -103,6 +107,8 @@
 /* TLS_AES_128_GCM_SHA256, which wolfSSL does not pick by default */
 #define SUITE_ID 0x1301
 #define SUITE_NAME "TLS1-3-AES-128-GCM-SHA256"
+/* TLS_ECDHE_PSK_WITH_AES_128_CBC_SHA256, not offered */
+#define PSK_SUITE_ID 0xC037
 /* The most data in one TLS record */
 #define RECORD_SZ MBEDTLS_SSL_OUT_CONTENT_LEN
 /* Threads that look up the cipher suites at once */
@@ -310,6 +316,12 @@ static int Waiting(int ret)
 {
     return ret == MBEDTLS_ERR_SSL_WANT_READ ||
         ret == MBEDTLS_ERR_SSL_WANT_WRITE || ret == MBEDTLS_ERR_SSL_TIMEOUT;
+}
+
+/* The handshake state, a private field that applications read */
+static int StateIs(const Peer* p, int state)
+{
+    return p->ssl.MBEDTLS_PRIVATE(state) == state;
 }
 
 /* A handshake step, after data reaches p's socket, if it has one */
@@ -1688,6 +1700,102 @@ static int SendRetry(void)
         memcmp(buf, "hello", 5) == 0 &&
         mbedtls_ssl_read(&srv.ssl, buf, sizeof(buf)) ==
             MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY;
+    PeerFree(&cli);
+    PeerFree(&srv);
+    return ok;
+}
+
+/* As in Mbed TLS, a record flushed after WANT_WRITE is sent, and the next
+ * write is new data */
+static int FlushOutput(void)
+{
+    unsigned char buf[16];
+    int ok = mbedtls_ssl_flush_output(NULL) == MBEDTLS_ERR_SSL_BAD_INPUT_DATA;
+
+    mbedtls_ssl_init(&cli.ssl);
+    ok = ok && mbedtls_ssl_flush_output(&cli.ssl) ==
+        MBEDTLS_ERR_SSL_BAD_INPUT_DATA;
+    mbedtls_ssl_free(&cli.ssl);
+    ok = ok && Connect(MBEDTLS_SSL_VERIFY_NONE) == 0 &&
+        mbedtls_ssl_flush_output(&cli.ssl) == 0;
+    cli.sendErr = MBEDTLS_ERR_SSL_WANT_WRITE;
+    ok = ok && mbedtls_ssl_write(&cli.ssl, (const unsigned char*)"hello",
+            5) == MBEDTLS_ERR_SSL_WANT_WRITE &&
+        mbedtls_ssl_flush_output(&cli.ssl) == MBEDTLS_ERR_SSL_WANT_WRITE &&
+        toServer.len == 0;
+    cli.sendErr = 0;
+    ok = ok && mbedtls_ssl_flush_output(&cli.ssl) == 0 &&
+        mbedtls_ssl_flush_output(&cli.ssl) == 0 &&
+        mbedtls_ssl_read(&srv.ssl, buf, sizeof(buf)) == 5 &&
+        memcmp(buf, "hello", 5) == 0 &&
+        mbedtls_ssl_write(&cli.ssl, (const unsigned char*)"world", 5) == 5 &&
+        mbedtls_ssl_read(&srv.ssl, buf, sizeof(buf)) == 5 &&
+        memcmp(buf, "world", 5) == 0 &&
+        mbedtls_ssl_read(&srv.ssl, buf, sizeof(buf)) ==
+            MBEDTLS_ERR_SSL_WANT_READ;
+    PeerFree(&cli);
+    PeerFree(&srv);
+    return ok;
+}
+
+/* A message flushed during the handshake is sent once */
+static int FlushHandshake(void)
+{
+    int s = 0;
+    int ok = PeerNew(&cli, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_VERIFY_REQUIRED,
+            1, HOST_NAME) == 0 &&
+        PeerNew(&srv, MBEDTLS_SSL_IS_SERVER, MBEDTLS_SSL_VERIFY_NONE, 0,
+            NULL) == 0;
+
+    cli.sendErr = MBEDTLS_ERR_SSL_WANT_WRITE;
+    ok = ok && mbedtls_ssl_handshake(&cli.ssl) == MBEDTLS_ERR_SSL_WANT_WRITE &&
+        toServer.len == 0;
+    cli.sendErr = 0;
+    ok = ok && mbedtls_ssl_flush_output(&cli.ssl) == 0 && toServer.len > 0 &&
+        Handshake(&s) == 0 && s == 0;
+    PeerFree(&cli);
+    PeerFree(&srv);
+    return ok;
+}
+
+/* An alert flushed before the handshake does not start it */
+static int FlushAlert(void)
+{
+    int ok = PeerNew(&cli, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_VERIFY_NONE, 0,
+            NULL) == 0;
+
+    cli.sendErr = MBEDTLS_ERR_SSL_WANT_WRITE;
+    ok = ok && mbedtls_ssl_send_alert_message(&cli.ssl,
+            MBEDTLS_SSL_ALERT_LEVEL_FATAL,
+            MBEDTLS_SSL_ALERT_MSG_HANDSHAKE_FAILURE) ==
+        MBEDTLS_ERR_SSL_WANT_WRITE;
+    cli.sendErr = 0;
+    ok = ok && mbedtls_ssl_flush_output(&cli.ssl) == 0 &&
+        toServer.len > 0 && toServer.buf[0] == MBEDTLS_SSL_MSG_ALERT &&
+        StateIs(&cli, MBEDTLS_SSL_HELLO_REQUEST);
+    PeerFree(&cli);
+    return ok;
+}
+
+/* As in Mbed TLS, an alert after a write's WANT_WRITE sends the write's
+ * record, not the alert, and the next write is new data */
+static int SendAlertAfterWrite(void)
+{
+    unsigned char buf[16];
+    int ok = Connect(MBEDTLS_SSL_VERIFY_NONE) == 0;
+
+    cli.sendErr = MBEDTLS_ERR_SSL_WANT_WRITE;
+    ok = ok && mbedtls_ssl_write(&cli.ssl, (const unsigned char*)"hello",
+        5) == MBEDTLS_ERR_SSL_WANT_WRITE;
+    cli.sendErr = 0;
+    ok = ok && mbedtls_ssl_send_alert_message(&cli.ssl,
+            MBEDTLS_SSL_ALERT_LEVEL_WARNING,
+            MBEDTLS_SSL_ALERT_MSG_CLOSE_NOTIFY) == 0 &&
+        mbedtls_ssl_write(&cli.ssl, (const unsigned char*)"world", 5) == 5 &&
+        mbedtls_ssl_read(&srv.ssl, buf, sizeof(buf)) == 5 &&
+        memcmp(buf, "hello", 5) == 0 &&
+        mbedtls_ssl_read(&srv.ssl, buf, sizeof(buf)) == 5 &&
+        memcmp(buf, "world", 5) == 0;
     PeerFree(&cli);
     PeerFree(&srv);
     return ok;
@@ -4252,8 +4360,28 @@ static int SuiteInfo(void)
     return ok;
 }
 
+/* No listed suite uses a PSK. ECDHE-PSK does, though it is not listed. */
+static int SuitesPsk(void)
+{
+    const int* ids = mbedtls_ssl_list_ciphersuites();
+    mbedtls_ssl_ciphersuite_t psk;
+    size_t i;
+    int ok = !mbedtls_ssl_ciphersuite_uses_psk(NULL);
+
+    for (i = 0; ok && ids[i] != 0; i++) {
+        ok = !mbedtls_ssl_ciphersuite_uses_psk(
+            mbedtls_ssl_ciphersuite_from_id(ids[i]));
+    }
+    memset(&psk, 0, sizeof(psk));
+    psk.MBEDTLS_PRIVATE(id) = PSK_SUITE_ID;
+    return ok && mbedtls_ssl_ciphersuite_uses_psk(&psk);
+}
+
+/* The state that applications read in place of is_handshake_over, kept
+ * through reads and writes, and reset by session_reset */
 static int HandshakeOver(void)
 {
+    unsigned char buf[16];
     int s = 0;
     int ok = !mbedtls_ssl_is_handshake_over(NULL) &&
         PeerNew(&cli, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_VERIFY_REQUIRED, 1,
@@ -4262,9 +4390,21 @@ static int HandshakeOver(void)
             NULL) == 0 &&
         !mbedtls_ssl_is_handshake_over(&cli.ssl) &&
         !mbedtls_ssl_is_handshake_over(&srv.ssl) &&
+        StateIs(&cli, MBEDTLS_SSL_HELLO_REQUEST) &&
+        StateIs(&srv, MBEDTLS_SSL_HELLO_REQUEST) &&
+        mbedtls_ssl_handshake(&cli.ssl) == MBEDTLS_ERR_SSL_WANT_READ &&
+        StateIs(&cli, MBEDTLS_SSL_CLIENT_HELLO) &&
         Handshake(&s) == 0 && s == 0 &&
         mbedtls_ssl_is_handshake_over(&cli.ssl) &&
-        mbedtls_ssl_is_handshake_over(&srv.ssl);
+        mbedtls_ssl_is_handshake_over(&srv.ssl) &&
+        StateIs(&cli, MBEDTLS_SSL_HANDSHAKE_OVER) &&
+        StateIs(&srv, MBEDTLS_SSL_HANDSHAKE_OVER) &&
+        mbedtls_ssl_write(&cli.ssl, (const unsigned char*)"hello", 5) == 5 &&
+        mbedtls_ssl_read(&srv.ssl, buf, sizeof(buf)) == 5 &&
+        StateIs(&cli, MBEDTLS_SSL_HANDSHAKE_OVER) &&
+        StateIs(&srv, MBEDTLS_SSL_HANDSHAKE_OVER) &&
+        mbedtls_ssl_session_reset(&cli.ssl) == 0 &&
+        StateIs(&cli, MBEDTLS_SSL_HELLO_REQUEST);
 
     PeerFree(&cli);
     PeerFree(&srv);
@@ -4498,6 +4638,10 @@ static const struct {
     { "read after a timeout", ReadTimeout },
     { "BIO error kept only when it ends the connection", BioErrorKept },
     { "write and close_notify sent once after a retry", SendRetry },
+    { "flush after a write's WANT_WRITE", FlushOutput },
+    { "flush during the handshake", FlushHandshake },
+    { "flush of an alert before the handshake", FlushAlert },
+    { "alert after a write's WANT_WRITE", SendAlertAfterWrite },
     { "length over INT_MAX", LargeLength },
     { "record expansion", RecordExpansion },
 #ifdef MBEDTLS_SSL_MAX_FRAGMENT_LENGTH
@@ -4617,7 +4761,8 @@ static const struct {
     { "read timeout over TCP", ReadTimeoutTcp },
     { "cipher suite ID from its name", SuiteIdFromName },
     { "cipher suite info", SuiteInfo },
-    { "handshake over", HandshakeOver },
+    { "cipher suites that use a PSK", SuitesPsk },
+    { "handshake over and state", HandshakeOver },
     { "debug threshold and callback ignored", DebugIgnored },
 #ifdef MBEDTLS_TIMING_C
     { "timer callbacks", TimerCb },
