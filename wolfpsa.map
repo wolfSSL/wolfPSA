@@ -153,6 +153,7 @@ WOLFPSA_1.0 {
         mbedtls_oid_*;
         mbedtls_pem_*;
         mbedtls_rsa_*;
+        mbedtls_sha256*;
         mbedtls_ssl_*;
         mbedtls_strerror*;
         mbedtls_timing_*;

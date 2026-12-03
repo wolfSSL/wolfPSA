@@ -35,6 +35,7 @@
 #include <mbedtls/oid.h>
 #include <mbedtls/pk.h>
 #include <mbedtls/rsa.h>
+#include <mbedtls/sha256.h>
 #include <mbedtls/ssl.h>
 #include <mbedtls/version.h>
 #include <mbedtls/x509_crt.h>
@@ -131,7 +132,9 @@ static int Strerror(void)
         { MBEDTLS_ERR_ENTROPY_MAX_SOURCES,
             "ENTROPY - No more sources can be added" },
         { MBEDTLS_ERR_ENTROPY_NO_SOURCES_DEFINED,
-            "ENTROPY - No sources have been added to poll" }
+            "ENTROPY - No sources have been added to poll" },
+        { MBEDTLS_ERR_SHA256_BAD_INPUT_DATA,
+            "SHA256 - SHA-256 input data was malformed" }
     };
     char buf[128];
     size_t i;
@@ -521,6 +524,230 @@ static int SignalTickets(void)
     return ok;
 }
 #endif /* MBEDTLS_SSL_SESSION_TICKETS && MBEDTLS_SSL_CLI_C && TLS1_3 */
+
+#ifdef MBEDTLS_SHA256_C
+#ifdef MBEDTLS_SHA224_C
+    #define TEST_SHA256_TYPES 2
+#else
+    #define TEST_SHA256_TYPES 1
+#endif /* MBEDTLS_SHA224_C */
+#define TEST_SHA256_LEN(is224) ((is224) ? 28U : 32U)
+
+/* The FIPS 180-2 examples and the empty message */
+static const struct {
+    const char* msg;
+    size_t repeat; /* updates with msg */
+    const char* md[2]; /* by is224, in hex */
+} sha256Kats[] = {
+    { "", 1, {
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "d14a028c2a3a2bc9476102bb288234c415a2b01f828ea62ac5b3e42f" } },
+    { "abc", 1, {
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+        "23097d223405d8228642a477bda255b32aadbce4bda0b3f7e36c9da7" } },
+    { "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq", 1, {
+        "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1",
+        "75388b16512776cc5dba5da1fd890150b0c6455cb4f58b1952522525" } },
+    { "aaaaaaaaaa", 100000, {
+        "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0",
+        "20794655980c91d8bbb4c1ea97618a4bf03f42581948b2ee4ee7ad67" } }
+};
+
+static int Sha256Is(const unsigned char* md, int is224, const char* hex)
+{
+    char buf[2 * 32 + 1];
+    size_t i;
+
+    for (i = 0; i < TEST_SHA256_LEN(is224); i++) {
+        snprintf(buf + 2 * i, 3, "%02x", md[i]);
+    }
+    return strcmp(buf, hex) == 0;
+}
+
+/* One context for all, so each starts after a finish */
+static int Sha256Kat(void)
+{
+    mbedtls_sha256_context ctx;
+    unsigned char md[32];
+    const unsigned char* msg;
+    size_t len;
+    size_t i;
+    size_t n;
+    int is224;
+    int ok = 1;
+
+    mbedtls_sha256_init(&ctx);
+    for (i = 0; ok && i < ARRAY_LEN(sha256Kats); i++) {
+        msg = (const unsigned char*)sha256Kats[i].msg;
+        len = strlen(sha256Kats[i].msg);
+        for (is224 = 0; ok && is224 < TEST_SHA256_TYPES; is224++) {
+            ok = mbedtls_sha256_starts(&ctx, is224) == 0;
+            for (n = 0; ok && n < sha256Kats[i].repeat; n++) {
+                ok = mbedtls_sha256_update(&ctx, msg, len) == 0;
+            }
+            ok = ok && mbedtls_sha256_finish(&ctx, md) == 0 &&
+                Sha256Is(md, is224, sha256Kats[i].md[is224]);
+            if (ok && sha256Kats[i].repeat == 1) {
+                ok = mbedtls_sha256(msg, len, md, is224) == 0 &&
+                    Sha256Is(md, is224, sha256Kats[i].md[is224]);
+            }
+        }
+    }
+    mbedtls_sha256_free(&ctx);
+    return ok;
+}
+
+/* Three updates, split at each i and j, as one */
+static int Sha256Split(void)
+{
+    mbedtls_sha256_context ctx;
+    unsigned char msg[3 * 64 + 1];
+    unsigned char want[32];
+    unsigned char md[32];
+    size_t i;
+    size_t j;
+    int is224;
+    int ok = 1;
+
+    for (i = 0; i < sizeof(msg); i++) {
+        msg[i] = (unsigned char)i;
+    }
+    for (is224 = 0; ok && is224 < TEST_SHA256_TYPES; is224++) {
+        ok = mbedtls_sha256(msg, sizeof(msg), want, is224) == 0;
+        for (i = 0; ok && i <= sizeof(msg); i++) {
+            for (j = i; ok && j <= sizeof(msg); j++) {
+                mbedtls_sha256_init(&ctx);
+                ok = mbedtls_sha256_starts(&ctx, is224) == 0 &&
+                    mbedtls_sha256_update(&ctx, msg, i) == 0 &&
+                    mbedtls_sha256_update(&ctx, msg + i, j - i) == 0 &&
+                    mbedtls_sha256_update(&ctx, msg + j,
+                        sizeof(msg) - j) == 0 &&
+                    mbedtls_sha256_finish(&ctx, md) == 0 &&
+                    memcmp(md, want, TEST_SHA256_LEN(is224)) == 0;
+                mbedtls_sha256_free(&ctx);
+            }
+        }
+    }
+    return ok;
+}
+
+/* A clone and a struct copy each go on alone */
+static int Sha256Copy(void)
+{
+    mbedtls_sha256_context ctx[3];
+    unsigned char msg[100];
+    unsigned char want[32];
+    unsigned char md[32];
+    const size_t shared = 70;
+    size_t i;
+    int ok;
+
+    for (i = 0; i < sizeof(msg); i++) {
+        msg[i] = (unsigned char)i;
+    }
+    for (i = 0; i < ARRAY_LEN(ctx); i++) {
+        mbedtls_sha256_init(&ctx[i]);
+    }
+    ok = mbedtls_sha256_starts(&ctx[0], 0) == 0 &&
+        mbedtls_sha256_update(&ctx[0], msg, shared) == 0;
+    mbedtls_sha256_clone(&ctx[1], &ctx[0]);
+    ctx[2] = ctx[0];
+    for (i = 0; ok && i < ARRAY_LEN(ctx); i++) {
+        ok = mbedtls_sha256_update(&ctx[i], msg + shared, 10 * (i + 1)) == 0 &&
+            mbedtls_sha256_finish(&ctx[i], md) == 0 &&
+            mbedtls_sha256(msg, shared + 10 * (i + 1), want, 0) == 0 &&
+            memcmp(md, want, sizeof(md)) == 0;
+    }
+    for (i = 0; i < ARRAY_LEN(ctx); i++) {
+        mbedtls_sha256_free(&ctx[i]);
+    }
+    return ok;
+}
+
+static int Sha256Errors(void)
+{
+    const int bad = MBEDTLS_ERR_SHA256_BAD_INPUT_DATA;
+    mbedtls_sha256_context ctx;
+    unsigned char md[32];
+    int ok;
+
+    mbedtls_sha256_init(&ctx);
+    ok = mbedtls_sha256_starts(NULL, 0) == bad &&
+        mbedtls_sha256_starts(&ctx, -1) == bad &&
+        mbedtls_sha256_starts(&ctx, TEST_SHA256_TYPES) == bad &&
+        mbedtls_sha256(md, 0, md, TEST_SHA256_TYPES) == bad &&
+        mbedtls_sha256_starts(&ctx, 0) == 0 &&
+        mbedtls_sha256_update(NULL, md, 1) == bad &&
+        mbedtls_sha256_update(&ctx, NULL, 1) == bad &&
+        mbedtls_sha256_update(&ctx, NULL, 0) == 0 &&
+        mbedtls_sha256_finish(NULL, md) == bad &&
+        mbedtls_sha256_finish(&ctx, NULL) == bad &&
+        mbedtls_sha256_finish(&ctx, md) == 0 &&
+        Sha256Is(md, 0, sha256Kats[0].md[0]);
+#ifdef MBEDTLS_SHA224_C
+    /* is224 not from mbedtls_sha256_init or mbedtls_sha256_starts */
+    memset(&ctx, 0xFF, sizeof(ctx));
+    ok = ok && mbedtls_sha256_update(&ctx, md, 1) == bad &&
+        mbedtls_sha256_finish(&ctx, md) == bad;
+#endif /* MBEDTLS_SHA224_C */
+    mbedtls_sha256_free(&ctx);
+    return ok;
+}
+
+/* As in Mbed TLS, with the input it kept */
+static int Sha256FinishClears(void)
+{
+    mbedtls_sha256_context ctx;
+    mbedtls_sha256_context zero;
+    unsigned char md[32];
+
+    memset(&zero, 0, sizeof(zero));
+    mbedtls_sha256_init(&ctx);
+    return mbedtls_sha256_starts(&ctx, 0) == 0 &&
+        mbedtls_sha256_update(&ctx, (const unsigned char*)"abc", 3) == 0 &&
+        mbedtls_sha256_finish(&ctx, md) == 0 &&
+        memcmp(&ctx, &zero, sizeof(ctx)) == 0;
+}
+
+/* Counted from 2^32 - 64 bytes; the digest is from another SHA-256 */
+static int Sha256LengthWrap(void)
+{
+    mbedtls_sha256_context ctx;
+    unsigned char msg[128];
+    unsigned char md[32];
+    size_t i;
+    int ok;
+
+    for (i = 0; i < sizeof(msg); i++) {
+        msg[i] = (unsigned char)i;
+    }
+    mbedtls_sha256_init(&ctx);
+    ok = mbedtls_sha256_starts(&ctx, 0) == 0;
+    ctx.MBEDTLS_PRIVATE(total)[0] = UINT32_MAX - 63;
+    ok = ok && mbedtls_sha256_update(&ctx, msg, 100) == 0 &&
+        ctx.MBEDTLS_PRIVATE(total)[0] == 36 &&
+        ctx.MBEDTLS_PRIVATE(total)[1] == 1 &&
+        mbedtls_sha256_update(&ctx, msg + 100, 28) == 0 &&
+        ctx.MBEDTLS_PRIVATE(total)[0] == 64 &&
+        ctx.MBEDTLS_PRIVATE(total)[1] == 1 &&
+        mbedtls_sha256_finish(&ctx, md) == 0 &&
+        Sha256Is(md, 0,
+            "de14b7df3ac124c6730a089553862e82cc25b3dded14581c3fb01c2d62860dcb");
+    mbedtls_sha256_free(&ctx);
+    return ok;
+}
+
+/* Applications may reserve the size of Mbed TLS 3.6's */
+static int Sha256ContextSize(void)
+{
+    size_t want = 64 + 2 * 4 + 8 * 4;
+
+#ifdef MBEDTLS_SHA224_C
+    want += sizeof(int);
+#endif /* MBEDTLS_SHA224_C */
+    return sizeof(mbedtls_sha256_context) == want;
+}
+#endif /* MBEDTLS_SHA256_C */
 
 /* The types that set up a context, as their keys' type */
 static int PkInfo(void)
@@ -1178,7 +1405,7 @@ static const struct {
 #ifndef MBEDTLS_DEPRECATED_REMOVED
     { "version ranges by major and minor", VersionsMajorMinor },
 #endif /* !MBEDTLS_DEPRECATED_REMOVED */
-    { "strerror of the ctr_drbg and entropy codes", Strerror },
+    { "strerror of the ctr_drbg, entropy and sha256 codes", Strerror },
 #ifdef MBEDTLS_ENTROPY_C
     { "entropy output", EntropyOutput },
     { "entropy source", EntropySource },
@@ -1204,6 +1431,15 @@ static const struct {
     defined(MBEDTLS_SSL_PROTO_TLS1_3)
     { "TLS 1.3 tickets signaled only once turned on", SignalTickets },
 #endif /* MBEDTLS_SSL_SESSION_TICKETS && MBEDTLS_SSL_CLI_C && TLS1_3 */
+#ifdef MBEDTLS_SHA256_C
+    { "sha256 known answers", Sha256Kat },
+    { "sha256 updates split at each length", Sha256Split },
+    { "sha256_clone and struct copy", Sha256Copy },
+    { "sha256 errors", Sha256Errors },
+    { "sha256_finish clears the context", Sha256FinishClears },
+    { "sha256 input length past 2^32 bytes", Sha256LengthWrap },
+    { "sha256 context the size of Mbed TLS 3.6's", Sha256ContextSize },
+#endif /* MBEDTLS_SHA256_C */
     { "pk_info_from_type", PkInfo },
     { "pk_setup", PkSetup },
     { "pk_ec and pk_rsa of parsed keys", PkParsedKeys },

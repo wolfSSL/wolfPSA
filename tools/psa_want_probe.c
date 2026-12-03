@@ -348,3 +348,39 @@ __WPSA_EMIT__MBEDTLS_SSL_SESSION_TICKETS
 __WPSA_EMIT__MBEDTLS_HAVE_TIME
 __WPSA_EMIT__MBEDTLS_TIMING_C
 #endif /* WOLFPSA_MBEDTLS_COMPAT && a monotonic clock */
+/* mbedtls/sha256.h needs the SHA-256 state in software, on no device. The
+ * ports are those of WOLFSSL_HAVE_SHA256_HASH_BLOCK in wolfCrypt's sha256.h. */
+#if defined(WOLFPSA_MBEDTLS_COMPAT) && !defined(NO_SHA256) && \
+    !defined(WOLFSSL_NO_HASH_RAW) && \
+    !defined(WOLF_CRYPTO_CB_ONLY_SHA256) && !defined(WOLF_CRYPTO_CB_FIND) && \
+    !defined(WOLFSSL_TI_HASH) && \
+    !defined(WOLFSSL_CRYPTOCELL) && \
+    !defined(WOLFSSL_MAX3266X) && \
+    !defined(WOLFSSL_MAX3266X_OLD) && \
+    !defined(FREESCALE_LTC_SHA) && \
+    !defined(WOLFSSL_PIC32MZ_HASH) && \
+    !defined(STM32_HASH_SHA2) && \
+    !(defined(WOLFSSL_IMX6_CAAM) && !defined(NO_IMX6_CAAM_HASH) && \
+      !defined(WOLFSSL_QNX_CAAM)) && \
+    !(defined(WOLFSSL_SE050) && defined(WOLFSSL_SE050_HASH)) && \
+    !defined(WOLFSSL_AFALG_HASH) && \
+    !defined(WOLFSSL_DEVCRYPTO_HASH) && \
+    !(defined(WOLFSSL_ESP32_CRYPT) && \
+      !defined(NO_WOLFSSL_ESP32_CRYPT_HASH)) && \
+    !((defined(WOLFSSL_RENESAS_TSIP_TLS) || \
+       defined(WOLFSSL_RENESAS_TSIP_CRYPTONLY)) && \
+      !defined(NO_WOLFSSL_RENESAS_TSIP_CRYPT_HASH)) && \
+    !((defined(WOLFSSL_RENESAS_SCEPROTECT) || \
+       defined(WOLFSSL_RENESAS_RSIP)) && \
+      !defined(NO_WOLFSSL_RENESAS_FSPSM_HASH)) && \
+    !defined(WOLFSSL_RENESAS_RX64_HASH) && \
+    !defined(PSOC6_HASH_SHA2) && \
+    !defined(WOLFSSL_IMXRT_DCP) && \
+    !defined(WOLFSSL_NXP_HASHCRYPT_SHA) && \
+    !defined(WOLFSSL_SILABS_SE_ACCEL) && \
+    !defined(WOLFSSL_KCAPI_HASH)
+__WPSA_EMIT__MBEDTLS_SHA256_C
+#if defined(WOLFSSL_SHA224)
+__WPSA_EMIT__MBEDTLS_SHA224_C
+#endif /* WOLFSSL_SHA224 */
+#endif /* WOLFPSA_MBEDTLS_COMPAT && SHA-256 state in software */
