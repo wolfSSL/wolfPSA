@@ -59,8 +59,8 @@ of the TF-PSA-Crypto parts that every build has. See
   `MBEDTLS_PEM_PARSE_C` needs `MBEDTLS_BASE64_C`, which `NO_CODING` turns
   off, and PEM keys in `mbedtls_pk_parse_key`, which `NO_CERTS` turns off.
 - The verify callbacks and `mbedtls_ssl_get_peer_cert` need
-  `WOLFSSL_ALWAYS_VERIFY_CB`, and a server's certificate and key
-  `WOLFSSL_CERT_SETUP_CB`, which wolfPSA's `user_settings.h` defines. A
+  `WOLFSSL_ALWAYS_VERIFY_CB`, and a server build (`MBEDTLS_SSL_SRV_C`) needs
+  `WOLFSSL_CERT_SETUP_CB`. wolfPSA's `user_settings.h` defines both. A
   build with its own `USER_SETTINGS_PATH` defines them too.
 
 ## Currently supported
@@ -256,12 +256,12 @@ TLS:
   endpoint and transport.
 - `mbedtls_ssl_setup` and `mbedtls_ssl_session_reset` load the certificates
   and key of `mbedtls_ssl_conf_own_cert`, and return a failed load's error.
-  Mbed TLS reads them during the handshake. Empty ones that a client parses
-  after setup are loaded by its first handshake. As in Mbed TLS, the
-  application keeps them, and the data they point to, valid while the config
-  is in use. A server's setup fails without them with
-  `MBEDTLS_ERR_SSL_BAD_CONFIG`: wolfSSL makes a server connection only with
-  a certificate and key.
+  Mbed TLS reads them during the handshake. A client whose certificate or
+  key is still empty at setup loads them at its first handshake. Each
+  connection copies and decodes them, where Mbed TLS uses the application's.
+  As in Mbed TLS, the application keeps them, and the data they point to,
+  valid while the config is in use. A server's setup fails without them with
+  `MBEDTLS_ERR_SSL_BAD_CONFIG`.
 - A second `mbedtls_ssl_conf_own_cert` replaces the first. Mbed TLS keeps
   both and picks one for each handshake.
 - A host name that wolfSSL does not take as a DNS name, such as `my_host`

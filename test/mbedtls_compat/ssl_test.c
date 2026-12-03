@@ -3601,7 +3601,7 @@ static int TransportChanged(void)
         mbedtls_ssl_handshake, NULL);
 }
 
-/* wolfSSL makes no server connection without a certificate and key */
+/* A server's setup fails without a certificate and key */
 static int ServerNoCert(void)
 {
     int ok;
@@ -3637,6 +3637,26 @@ static int OwnKeyTooSmall(void)
         mbedtls_ssl_setup(&srv.ssl, &srv.conf) == 0;
     PeerFree(&srv);
     mbedtls_pk_free(&small);
+    return ok;
+}
+
+/* A certificate needs a key. A server's setup and reset fail with an empty
+ * one. */
+static int OwnKeyEmpty(void)
+{
+    mbedtls_pk_context empty;
+    int ok;
+
+    mbedtls_pk_init(&empty);
+    ok = PeerNew(&srv, MBEDTLS_SSL_IS_SERVER, MBEDTLS_SSL_VERIFY_NONE, 0,
+            NULL) == 0 &&
+        mbedtls_ssl_conf_own_cert(&srv.conf, &cert, NULL) ==
+            MBEDTLS_ERR_SSL_BAD_INPUT_DATA &&
+        mbedtls_ssl_conf_own_cert(&srv.conf, &cert, &empty) == 0 &&
+        mbedtls_ssl_session_reset(&srv.ssl) == MBEDTLS_ERR_SSL_BAD_CONFIG &&
+        mbedtls_ssl_setup(&srv.ssl, &srv.conf) == MBEDTLS_ERR_SSL_BAD_CONFIG;
+    PeerFree(&srv);
+    mbedtls_pk_free(&empty);
     return ok;
 }
 
@@ -3709,8 +3729,22 @@ static int OwnCertParsedAfter(void)
     return ok;
 }
 
-/* A client's empty certificate and key, parsed after setup if parse is set */
-static int ClientOwnCert(int parse, int srvAuthmode)
+#define OWN_CERT 0x1
+#define OWN_KEY  0x2
+
+/* Parses the parts, OWN_CERT and OWN_KEY, of a certificate and key */
+static int OwnParse(mbedtls_x509_crt* own, mbedtls_pk_context* ownKey,
+    int parts)
+{
+    return (!(parts & OWN_CERT) ||
+            mbedtls_x509_crt_parse_file(own, CERT_FILE) == 0) &&
+        (!(parts & OWN_KEY) ||
+            mbedtls_pk_parse_keyfile(ownKey, KEY_FILE, NULL) == 0);
+}
+
+/* A client's certificate and key, with the parts parsed before and after the
+ * reset that makes its connection */
+static int ClientOwnCert(int before, int after, int srvAuthmode)
 {
     mbedtls_x509_crt own;
     mbedtls_pk_context ownKey;
@@ -3719,13 +3753,12 @@ static int ClientOwnCert(int parse, int srvAuthmode)
 
     mbedtls_x509_crt_init(&own);
     mbedtls_pk_init(&ownKey);
-    /* The reset makes the connection while they are empty */
     ok = PeerNew(&cli, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_VERIFY_REQUIRED, 1,
             HOST_NAME) == 0 &&
         mbedtls_ssl_conf_own_cert(&cli.conf, &own, &ownKey) == 0 &&
+        OwnParse(&own, &ownKey, before) &&
         mbedtls_ssl_session_reset(&cli.ssl) == 0 &&
-        (!parse || (mbedtls_x509_crt_parse_file(&own, CERT_FILE) == 0 &&
-            mbedtls_pk_parse_keyfile(&ownKey, KEY_FILE, NULL) == 0)) &&
+        OwnParse(&own, &ownKey, after) &&
         PeerNew(&srv, MBEDTLS_SSL_IS_SERVER, srvAuthmode, 0, NULL) == 0 &&
         Handshake(&s) == 0 && s == 0;
     PeerFree(&cli);
@@ -3738,13 +3771,18 @@ static int ClientOwnCert(int parse, int srvAuthmode)
 /* As in Mbed TLS, a client's empty certificate and key are not an error */
 static int ClientOwnCertEmpty(void)
 {
-    return ClientOwnCert(0, MBEDTLS_SSL_VERIFY_NONE);
+    return ClientOwnCert(0, 0, MBEDTLS_SSL_VERIFY_NONE);
 }
 
 /* As in Mbed TLS, the handshake sends them once parsed */
 static int ClientOwnCertParsedAfter(void)
 {
-    return ClientOwnCert(1, MBEDTLS_SSL_VERIFY_REQUIRED);
+    return ClientOwnCert(0, OWN_CERT | OWN_KEY, MBEDTLS_SSL_VERIFY_REQUIRED);
+}
+
+static int ClientOwnKeyParsedAfter(void)
+{
+    return ClientOwnCert(OWN_CERT, OWN_KEY, MBEDTLS_SSL_VERIFY_REQUIRED);
 }
 
 #ifdef MBEDTLS_THREADING_C
@@ -4553,11 +4591,13 @@ static const struct {
     { "endpoint changed after config_defaults", EndpointChanged },
     { "transport changed after config_defaults", TransportChanged },
     { "own key too small", OwnKeyTooSmall },
+    { "own key empty", OwnKeyEmpty },
     { "own certificate cleared", OwnCertCleared },
     { "own certificate set before config_defaults", OwnCertBeforeDefaults },
     { "own certificate parsed after conf_own_cert", OwnCertParsedAfter },
     { "client with an empty certificate and key", ClientOwnCertEmpty },
     { "client certificate parsed after setup", ClientOwnCertParsedAfter },
+    { "client key parsed after setup", ClientOwnKeyParsedAfter },
     { "accept would block", AcceptWouldBlock },
     { "accept, IPv4 client address", AcceptIpv4 },
     { "accept, IPv6 client address", AcceptIpv6 },

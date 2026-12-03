@@ -284,7 +284,7 @@ typedef struct mbedtls_ssl_config {
     struct wolfPSA_MbedCaId* ca_ids; /* per CA of ca_chain */
     size_t ca_count; /* of ca_ids */
     mbedtls_x509_crl* ca_crl; /* not supported, an error when set */
-    mbedtls_x509_crt* own_cert; /* the application's, loaded at setup */
+    mbedtls_x509_crt* own_cert; /* the application's, loaded per connection */
     mbedtls_pk_context* own_key;
     int (*f_vrfy)(void*, mbedtls_x509_crt*, int, uint32_t*);
     void* p_vrfy;

@@ -649,13 +649,19 @@ static void MbedConfCAs(mbedtls_ssl_config* conf)
     conf->err[MBED_CONF_ERR_CA] = ret;
 }
 
+static int MbedDerLoaded(const DerBuffer* der)
+{
+    return der != NULL && der->buffer != NULL;
+}
+
 #ifdef MBEDTLS_SSL_SRV_C
-/* Lets wolfSSL_new() make a server without a certificate in the CTX */
+/* Lets wolfSSL_new() make a server without a certificate in the CTX. The
+ * handshake still fails without one, as without the callback. */
 static int MbedCertSetupCb(WOLFSSL* ssl, void* arg)
 {
-    (void)ssl;
     (void)arg;
-    return 1;
+    return MbedDerLoaded(ssl->buffers.certificate) &&
+        MbedDerLoaded(ssl->buffers.key);
 }
 #endif /* MBEDTLS_SSL_SRV_C */
 
@@ -1358,6 +1364,13 @@ static int MbedSetMaxFrag(WOLFSSL* ssl, const mbedtls_ssl_config* conf)
     return ret;
 }
 
+/* Both parsed: a client may parse them after setup */
+static int MbedOwnCertParsed(const mbedtls_ssl_config* conf)
+{
+    return conf->own_cert != NULL && conf->own_cert->raw.p != NULL &&
+        conf->own_key->der != NULL;
+}
+
 /* Loading resets a server's cipher suites: call before MbedSetVersion() */
 static int MbedSetOwnCert(WOLFSSL* ssl, const mbedtls_ssl_config* conf)
 {
@@ -1366,12 +1379,9 @@ static int MbedSetOwnCert(WOLFSSL* ssl, const mbedtls_ssl_config* conf)
     size_t len = 0;
     int ret;
 
-    if (conf->own_cert == NULL || conf->own_cert->raw.p == NULL) {
+    if (!MbedOwnCertParsed(conf)) {
         return (conf->endpoint == MBEDTLS_SSL_IS_SERVER) ?
             MBEDTLS_ERR_SSL_BAD_CONFIG : 0;
-    }
-    if (conf->own_key->der == NULL) {
-        return MBEDTLS_ERR_SSL_BAD_INPUT_DATA;
     }
 
     for (crt = conf->own_cert; crt != NULL; crt = crt->next) {
@@ -1623,14 +1633,11 @@ int mbedtls_ssl_set_hostname(mbedtls_ssl_context* ssl, const char* hostname)
     return ret;
 }
 
-/* A client's own certificate, empty when its WOLFSSL was made, parsed since */
+/* A client's own certificate and key, parsed since its WOLFSSL was made */
 static int MbedOwnCertAdded(const mbedtls_ssl_context* ssl)
 {
-    const DerBuffer* der = ssl->ssl->buffers.certificate;
-
-    return ssl->conf->own_cert != NULL &&
-        ssl->conf->own_cert->raw.p != NULL &&
-        (der == NULL || der->buffer == NULL);
+    return MbedOwnCertParsed(ssl->conf) &&
+        !MbedDerLoaded(ssl->ssl->buffers.certificate);
 }
 
 /* Mbed TLS reads the config during the handshake, so conf_* calls and a host
