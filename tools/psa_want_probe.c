@@ -330,6 +330,9 @@ __WPSA_EMIT__MBEDTLS_SSL_MAX_FRAGMENT_LENGTH
 #if defined(HAVE_KEYING_MATERIAL)
 __WPSA_EMIT__MBEDTLS_SSL_KEYING_MATERIAL_EXPORT
 #endif /* HAVE_KEYING_MATERIAL */
+#if defined(HAVE_ALPN)
+__WPSA_EMIT__MBEDTLS_SSL_ALPN
+#endif /* HAVE_ALPN */
 #endif
 #endif
 /* A monotonic clock, on Windows and Unix-like systems */

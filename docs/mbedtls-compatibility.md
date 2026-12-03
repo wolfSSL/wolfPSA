@@ -88,8 +88,15 @@ TLS:
   `MBEDTLS_SSL_MAX_FRAGMENT_LENGTH`
 - `mbedtls_ssl_export_keying_material`, with
   `MBEDTLS_SSL_KEYING_MATERIAL_EXPORT`
-- The two macros above need wolfSSL's `HAVE_MAX_FRAGMENT` and
-  `HAVE_KEYING_MATERIAL`, which wolfPSA's `user_settings.h` defines.
+- ALPN: `mbedtls_ssl_conf_alpn_protocols` and
+  `mbedtls_ssl_get_alpn_protocol`, with `MBEDTLS_SSL_ALPN`, for the client
+  and the server. As in Mbed TLS, the list is kept by pointer, and a server
+  with no protocol the client offers fails with
+  `MBEDTLS_ERR_SSL_NO_APPLICATION_PROTOCOL` and a fatal alert, in TLS 1.2
+  and TLS 1.3. With `WOLFPSA_MBEDTLS_3`, the list is 3.6's `const char **`.
+- The three macros above need wolfSSL's `HAVE_MAX_FRAGMENT`,
+  `HAVE_KEYING_MATERIAL` and `HAVE_ALPN`, which wolfPSA's `user_settings.h`
+  defines.
 - Every `MBEDTLS_ERR_SSL_*` code, and `MBEDTLS_SSL_IN_CONTENT_LEN` and
   `MBEDTLS_SSL_OUT_CONTENT_LEN`, so clients compile. Most of the codes are
   not returned. A fatal alert from the peer returns
@@ -179,7 +186,6 @@ TLS:
 
 - Session tickets
 - CRLs through `mbedtls_ssl_conf_ca_chain`
-- ALPN (`mbedtls_ssl_conf_alpn_protocols`, `mbedtls_ssl_get_alpn_protocol`)
 - PSK and opaque keys
 - DTLS, with timers, cookies, connection ID, and context save and load.
   Until then, `mbedtls_ssl_config_defaults` returns
@@ -279,6 +285,24 @@ TLS:
 - In TLS 1.3, a client sends the max fragment length extension, and a
   server sends records of at most the length its client asks for. Mbed TLS
   uses the extension in TLS 1.2 only.
+- A server picks the first protocol of the client's list that it has. Mbed
+  TLS picks the first of the server's list that the client offers.
+- `mbedtls_ssl_conf_alpn_protocols` returns
+  `MBEDTLS_ERR_SSL_BAD_INPUT_DATA` for a name with a comma, a list of more
+  than 257 names, or a list of more than 65529 bytes with a length byte for
+  each name, which does not fit in the ClientHello's extensions. Mbed TLS
+  takes these. It takes NULL, which sets no list, where Mbed TLS reads
+  through the pointer. An empty list is the same as none: a client sends no
+  ALPN extension and a server ignores the client's. Mbed TLS sends an empty
+  extension, which servers reject, and a server with an empty list fails
+  each client that sends one.
+- `mbedtls_ssl_get_alpn_protocol` finds the protocol in the config's list
+  when called, so after a new list it returns that list's entry, or NULL.
+  Mbed TLS returns the entry of the list the handshake used.
+- A server that picks a protocol the client did not offer fails the client's
+  handshake with `MBEDTLS_ERR_SSL_NO_APPLICATION_PROTOCOL`, or
+  `MBEDTLS_ERR_SSL_INTERNAL_ERROR` when the client offered none. Mbed TLS
+  returns other codes.
 - `mbedtls_ssl_conf_dbg`, `mbedtls_debug_set_threshold` and
   `mbedtls_ssl_conf_cert_profile` are accepted and ignored.
   `MBEDTLS_DEBUG_C` is not defined, and the debug callback is never called.
@@ -469,6 +493,10 @@ Mbed TLS 3.6:
   and -0x002A.
 - `mbedtls_oid_get_ec_grp` and `mbedtls_oid_get_oid_by_ec_grp` know every
   curve of 3.6, where Mbed TLS knows only the curves in its build.
+- `mbedtls_ssl_conf_alpn_protocols` is a macro for an inline function that
+  takes 3.6's `const char **` and calls the 4.x function. Code that finds
+  `mbedtls_ssl_conf_alpn_protocols` by symbol name gets the 4.x function,
+  and must call it with the 4.x type, which takes `const char *const *`.
 
 ## Tests
 

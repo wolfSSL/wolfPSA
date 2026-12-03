@@ -47,6 +47,8 @@
 #define MBEDTLS_SSL_VERIFY_OPTIONAL       1
 #define MBEDTLS_SSL_VERIFY_REQUIRED       2
 #define MBEDTLS_SSL_MAX_HOST_NAME_LEN     255
+#define MBEDTLS_SSL_MAX_ALPN_NAME_LEN     255
+#define MBEDTLS_SSL_MAX_ALPN_LIST_LEN     65535
 #define MBEDTLS_SSL_MAX_FRAG_LEN_NONE     0
 #define MBEDTLS_SSL_MAX_FRAG_LEN_512      1
 #define MBEDTLS_SSL_MAX_FRAG_LEN_1024     2
@@ -266,6 +268,7 @@ typedef struct mbedtls_ssl_config {
     mbedtls_ssl_protocol_version max_tls_version;
     unsigned char mfl_code; /* MBEDTLS_SSL_MAX_FRAG_LEN_* */
     const int* ciphersuites; /* the application's, NULL for the default */
+    const char* const* alpn_list; /* the application's, NULL for none */
     mbedtls_x509_crt* ca_chain; /* the application's */
     struct wolfPSA_MbedCaId* ca_ids; /* per CA of ca_chain */
     size_t ca_count; /* of ca_ids */
@@ -347,6 +350,20 @@ void mbedtls_ssl_conf_rng(mbedtls_ssl_config* conf,
 int mbedtls_ssl_conf_max_frag_len(mbedtls_ssl_config* conf,
     unsigned char mfl_code);
 #endif /* MBEDTLS_SSL_MAX_FRAGMENT_LENGTH */
+#ifdef MBEDTLS_SSL_ALPN
+int mbedtls_ssl_conf_alpn_protocols(mbedtls_ssl_config* conf,
+    const char* const* protos);
+const char* mbedtls_ssl_get_alpn_protocol(const mbedtls_ssl_context* ssl);
+#ifdef WOLFPSA_MBEDTLS_3
+/* 3.6's list has no const on its pointers */
+static inline int wolfPSA_MbedConfAlpn(mbedtls_ssl_config* conf,
+    const char** protos)
+{
+    return mbedtls_ssl_conf_alpn_protocols(conf, protos);
+}
+#define mbedtls_ssl_conf_alpn_protocols wolfPSA_MbedConfAlpn
+#endif /* WOLFPSA_MBEDTLS_3 */
+#endif /* MBEDTLS_SSL_ALPN */
 void mbedtls_ssl_conf_ciphersuites(mbedtls_ssl_config* conf,
     const int* ciphersuites);
 void mbedtls_ssl_conf_cert_profile(mbedtls_ssl_config* conf,
