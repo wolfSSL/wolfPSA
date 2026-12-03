@@ -60,4 +60,11 @@ WOLFSSL_LOCAL const char* MbedErrStr(int errnum, int high);
 /* MBEDTLS_PK_RSA, a 3.6 name, for the profile's allowed_pks */
 #define MBED_PK_ID_RSA 1
 
+/* Not in the public headers, as in Mbed TLS: applications declare them */
+struct mbedtls_ssl_context;
+struct mbedtls_ssl_ciphersuite_t;
+int mbedtls_ssl_flush_output(struct mbedtls_ssl_context* ssl);
+int mbedtls_ssl_ciphersuite_uses_psk(
+    const struct mbedtls_ssl_ciphersuite_t* info);
+
 #endif /* MBEDTLS_COMPAT_INTERNAL_H */

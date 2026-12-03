@@ -304,7 +304,8 @@ typedef struct mbedtls_ssl_context {
     const mbedtls_ssl_config* conf;
     struct WOLFSSL* ssl;
     unsigned int conf_changes; /* conf->changes when ssl was made */
-    int started; /* the handshake started on ssl */
+    /* MBEDTLS_SSL_HELLO_REQUEST, then CLIENT_HELLO until HANDSHAKE_OVER */
+    int MBEDTLS_PRIVATE(state);
     char* hostname; /* applied again by mbedtls_ssl_session_reset() */
     int hostname_set; /* mbedtls_ssl_set_hostname() succeeded */
     int hostname_changed; /* ssl needs a new WOLFSSL for the host name */
