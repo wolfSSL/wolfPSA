@@ -496,11 +496,12 @@ Mbed TLS 3.6:
   devId, and keep its state in the context as Mbed TLS does, so a context
   can be copied and need not be freed. They are not built when wolfCrypt
   can keep the state elsewhere: with `WOLFSSL_NO_HASH_RAW`,
-  `WOLFSSL_KCAPI_HASH`, `WOLF_CRYPTO_CB_ONLY_SHA256` or
-  `WOLF_CRYPTO_CB_FIND`, whose find callback can choose a device for any
-  devId. Other ports of
-  wolfCrypt's SHA-256 to hardware, in a build with its own
-  `USER_SETTINGS_PATH`, are not supported.
+  `WOLF_CRYPTO_CB_ONLY_SHA256`, `WOLF_CRYPTO_CB_FIND`, whose find callback
+  can choose a device for any devId, or a port of wolfCrypt's SHA-256 to
+  hardware, such as `STM32_HASH_SHA2` or `WOLFSSL_ESP32_CRYPT` (the list is
+  in `tools/psa_want_probe.c`). Each starts, update and finish initializes
+  a wolfCrypt SHA-256, which with `WOLFSSL_SMALL_STACK_CACHE` allocates, so
+  they can return `PSA_ERROR_INSUFFICIENT_MEMORY`. Mbed TLS's do not.
 - `mbedtls_pk_ec` and `mbedtls_pk_rsa` are macros that take the context's
   address, so the argument must be a variable or field such as `pk` or
   `*ctx`, not a function's return value. The keys they return are opaque:
