@@ -185,6 +185,8 @@
 #define WOLFSSL_ALWAYS_VERIFY_CB
 /* Mbed TLS ends a chain at the first CA from the CA list */
 #define WOLFSSL_ALT_CERT_CHAINS
+/* A server connection made before it loads its certificate and key */
+#define WOLFSSL_CERT_SETUP_CB
 #endif /* WOLFPSA_MBEDTLS_COMPAT */
 
 #endif /* __ZEPHYR__ */
