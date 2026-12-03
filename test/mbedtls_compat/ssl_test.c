@@ -3222,16 +3222,19 @@ static int SessionCopied(void)
 #endif /* HAVE_EXT_CACHE */
 
 #ifdef MBEDTLS_SSL_PROTO_TLS1_3
-/* As in Mbed TLS, a TLS 1.3 session without a ticket is not saved. The
- * client has not read a ticket by the end of the handshake. */
+/* As in Mbed TLS, a TLS 1.3 session without a ticket is not saved. As in
+ * Mbed TLS without ticket callbacks, the server sends no ticket. */
 static int SaveTls13(void)
 {
     mbedtls_ssl_session session;
+    unsigned char buf[1];
     size_t olen = 0;
     int ok;
 
     mbedtls_ssl_session_init(&session);
     ok = PeersVersion(MBEDTLS_SSL_VERSION_TLS1_3) && Connected() &&
+        mbedtls_ssl_read(&cli.ssl, buf, sizeof(buf)) ==
+            MBEDTLS_ERR_SSL_WANT_READ &&
         mbedtls_ssl_get_session(&cli.ssl, &session) == 0 &&
         mbedtls_ssl_session_save(&session, NULL, 0, &olen) ==
             MBEDTLS_ERR_SSL_FEATURE_UNAVAILABLE;
@@ -3241,6 +3244,234 @@ static int SaveTls13(void)
     return ok;
 }
 #endif /* MBEDTLS_SSL_PROTO_TLS1_3 */
+
+#ifdef MBEDTLS_SSL_SESSION_TICKETS
+/* The server sends tickets, as a wolfSSL server does by default, and
+ * resumes only with them */
+static int ServerTickets(void)
+{
+    srv.conf.ctx->noTicketTls12 = 0;
+#ifdef WOLFSSL_TLS13
+    srv.conf.ctx->noTicketTls13 = 0;
+#endif /* WOLFSSL_TLS13 */
+    (void)wolfSSL_CTX_set_session_cache_mode(srv.conf.ctx,
+        WOLFSSL_SESS_CACHE_OFF);
+    return mbedtls_ssl_session_reset(&srv.ssl);
+}
+
+/* Resets both peers for a new handshake with session */
+static int Restart(const mbedtls_ssl_session* session)
+{
+    memset(&toClient, 0, sizeof(toClient));
+    memset(&toServer, 0, sizeof(toServer));
+    return mbedtls_ssl_session_reset(&cli.ssl) == 0 &&
+        mbedtls_ssl_session_reset(&srv.ssl) == 0 &&
+        mbedtls_ssl_set_session(&cli.ssl, session) == 0;
+}
+
+/* A new handshake with session: 1 when resumed, 0 when not, -1 on error */
+static int Reconnect(const mbedtls_ssl_session* session)
+{
+    if (!Restart(session) || !Connected()) {
+        return -1;
+    }
+    return wolfSSL_session_reused(cli.ssl.ssl);
+}
+
+#ifdef MBEDTLS_SSL_PROTO_TLS1_2
+/* Turns client tickets on or off, only when that changes them */
+static void ClientTickets(int from, int to)
+{
+    if (to != from) {
+        mbedtls_ssl_conf_session_tickets(&cli.conf, to ?
+            MBEDTLS_SSL_SESSION_TICKETS_ENABLED :
+            MBEDTLS_SSL_SESSION_TICKETS_DISABLED);
+    }
+}
+
+/* The client asks for a ticket and sends it only while tickets are on, for
+ * the first handshake and then for the one that resumes. Tickets may change
+ * after the session is set. */
+static int Tls12Ticket(int first, int set, int second)
+{
+    mbedtls_ssl_session session;
+    int ok;
+
+    mbedtls_ssl_session_init(&session);
+    ok = PeersVersion(MBEDTLS_SSL_VERSION_TLS1_2) && ServerTickets() == 0;
+    if (ok) {
+        ClientTickets(1, first);
+    }
+    ok = ok && Connected() &&
+        mbedtls_ssl_get_session(&cli.ssl, &session) == 0;
+    if (ok) {
+        ClientTickets(first, set);
+    }
+    ok = ok && Restart(&session);
+    if (ok) {
+        ClientTickets(set, second);
+    }
+    ok = ok && Connected() &&
+        wolfSSL_session_reused(cli.ssl.ssl) == (first && second);
+    mbedtls_ssl_session_free(&session);
+    PeerFree(&cli);
+    PeerFree(&srv);
+    return ok;
+}
+
+static int Tls12TicketDefault(void)
+{
+    return Tls12Ticket(1, 1, 1);
+}
+
+static int Tls12TicketOff(void)
+{
+    return Tls12Ticket(0, 0, 0);
+}
+
+static int Tls12TicketOffAfter(void)
+{
+    return Tls12Ticket(1, 0, 0);
+}
+
+static int Tls12TicketOnAfter(void)
+{
+    return Tls12Ticket(0, 1, 1);
+}
+
+static int Tls12TicketOnAfterSet(void)
+{
+    return Tls12Ticket(1, 0, 1);
+}
+#endif /* MBEDTLS_SSL_PROTO_TLS1_2 */
+
+#ifdef MBEDTLS_SSL_PROTO_TLS1_3
+/* As in Mbed TLS 4.x, a read returns each ticket before the data after it,
+ * and the session then contains the ticket. The read skips a ticket with no
+ * lifetime, and with signal off, as by default in Mbed TLS 3.6, every ticket.
+ * mbedtls3_test checks the 3.6 default. mbedtls_ssl_conf_session_tickets()
+ * is for TLS 1.2 only. */
+static int Tls13Ticket(int signal, int lifetime, int tickets)
+{
+    static const unsigned char data[] = "data";
+    unsigned char buf[sizeof(data)];
+    mbedtls_ssl_session session;
+    int signaled = signal && lifetime > 0;
+    int ok;
+
+    mbedtls_ssl_session_init(&session);
+    ok = PeersVersion(MBEDTLS_SSL_VERSION_TLS1_3) && ServerTickets() == 0 &&
+        wolfSSL_CTX_set_TicketHint(srv.conf.ctx, lifetime) == WOLFSSL_SUCCESS;
+    if (ok && !signal) {
+        cli.conf.signal_tickets = 0;
+    }
+    if (ok && !tickets) {
+        mbedtls_ssl_conf_session_tickets(&cli.conf,
+            MBEDTLS_SSL_SESSION_TICKETS_DISABLED);
+    }
+    ok = ok && Connected() &&
+        mbedtls_ssl_write(&srv.ssl, data, sizeof(data)) == (int)sizeof(data);
+    if (ok && signaled) {
+        ok = mbedtls_ssl_read(&cli.ssl, buf, sizeof(buf)) ==
+                MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET &&
+            mbedtls_ssl_get_session(&cli.ssl, &session) == 0;
+    }
+    ok = ok && mbedtls_ssl_read(&cli.ssl, buf, sizeof(buf)) ==
+            (int)sizeof(data) &&
+        memcmp(buf, data, sizeof(data)) == 0 &&
+        mbedtls_ssl_read(&cli.ssl, buf, sizeof(buf)) ==
+            MBEDTLS_ERR_SSL_WANT_READ;
+    if (ok && signaled) {
+        ok = SessionReload(&session) && Reconnect(&session) == 1 &&
+            mbedtls_ssl_get_verify_result(&cli.ssl) ==
+                MBEDTLS_X509_BADCERT_SKIP_VERIFY &&
+            SameList(mbedtls_ssl_get_peer_cert(&cli.ssl), ResumedPeer(&cert));
+    }
+    /* wolfSSL rejects a session whose ticket has no lifetime */
+    if (ok && lifetime == 0) {
+        ok = mbedtls_ssl_get_session(&cli.ssl, &session) == 0 &&
+            mbedtls_ssl_session_reset(&cli.ssl) == 0 &&
+            mbedtls_ssl_set_session(&cli.ssl, &session) ==
+                MBEDTLS_ERR_SSL_BAD_INPUT_DATA;
+    }
+    mbedtls_ssl_session_free(&session);
+    PeerFree(&cli);
+    PeerFree(&srv);
+    return ok;
+}
+
+static int Tls13TicketSignaled(void)
+{
+    return Tls13Ticket(1, SESSION_TICKET_HINT_DEFAULT, 1);
+}
+
+static int Tls13TicketNotSignaled(void)
+{
+    return Tls13Ticket(0, SESSION_TICKET_HINT_DEFAULT, 1);
+}
+
+static int Tls13TicketNoLifetime(void)
+{
+    return Tls13Ticket(1, 0, 1);
+}
+
+static int Tls13TicketTls12Off(void)
+{
+    return Tls13Ticket(1, SESSION_TICKET_HINT_DEFAULT, 0);
+}
+
+#ifdef MBEDTLS_SSL_SRV_C
+static int TicketWrite(void* p_ticket, const mbedtls_ssl_session* session,
+    unsigned char* start, const unsigned char* end, size_t* tlen,
+    uint32_t* lifetime)
+{
+    (void)p_ticket;
+    (void)session;
+    (void)start;
+    (void)end;
+    (void)tlen;
+    (void)lifetime;
+    return MBEDTLS_ERR_SSL_INTERNAL_ERROR;
+}
+
+static int TicketParse(void* p_ticket, mbedtls_ssl_session* session,
+    unsigned char* buf, size_t len)
+{
+    (void)p_ticket;
+    (void)session;
+    (void)buf;
+    (void)len;
+    return MBEDTLS_ERR_SSL_INTERNAL_ERROR;
+}
+
+/* A server's ticket setup builds, and the server sends no ticket yet */
+static int ServerTicketsCb(void)
+{
+    mbedtls_ssl_session session;
+    mbedtls_ms_time_t created;
+    unsigned char buf[1];
+    int ok;
+
+    mbedtls_ssl_session_init(&session);
+    ok = PeersVersion(MBEDTLS_SSL_VERSION_TLS1_3);
+    if (ok) {
+        mbedtls_ssl_conf_session_tickets_cb(&srv.conf, TicketWrite,
+            TicketParse, NULL);
+        mbedtls_ssl_conf_new_session_tickets(&srv.conf, 1);
+        ok = Connected() &&
+            mbedtls_ssl_read(&cli.ssl, buf, sizeof(buf)) ==
+                MBEDTLS_ERR_SSL_WANT_READ &&
+            mbedtls_ssl_session_get_ticket_creation_time(&session,
+                &created) != 0;
+    }
+    mbedtls_ssl_session_free(&session);
+    PeerFree(&cli);
+    PeerFree(&srv);
+    return ok;
+}
+#endif /* MBEDTLS_SSL_SRV_C */
+#endif /* MBEDTLS_SSL_PROTO_TLS1_3 */
+#endif /* MBEDTLS_SSL_SESSION_TICKETS */
 
 /* The same endpoint and transport again keep the config */
 static int EndpointSame(void)
@@ -4185,6 +4416,27 @@ static const struct {
 #ifdef MBEDTLS_SSL_PROTO_TLS1_3
     { "TLS 1.3 session without a ticket not saved", SaveTls13 },
 #endif /* MBEDTLS_SSL_PROTO_TLS1_3 */
+#if defined(MBEDTLS_SSL_SESSION_TICKETS) && defined(MBEDTLS_SSL_PROTO_TLS1_2)
+    { "TLS 1.2 ticket by default, resumed", Tls12TicketDefault },
+    { "TLS 1.2 tickets off, not resumed", Tls12TicketOff },
+    { "TLS 1.2 tickets off after a ticket, not resumed",
+        Tls12TicketOffAfter },
+    { "TLS 1.2 tickets on after a handshake without, not resumed",
+        Tls12TicketOnAfter },
+    { "TLS 1.2 tickets on after the session is set, resumed",
+        Tls12TicketOnAfterSet },
+#endif /* MBEDTLS_SSL_SESSION_TICKETS && MBEDTLS_SSL_PROTO_TLS1_2 */
+#if defined(MBEDTLS_SSL_SESSION_TICKETS) && defined(MBEDTLS_SSL_PROTO_TLS1_3)
+    { "TLS 1.3 ticket read before data, saved and resumed",
+        Tls13TicketSignaled },
+    { "TLS 1.3 ticket not signaled", Tls13TicketNotSignaled },
+    { "TLS 1.3 ticket with no lifetime not signaled", Tls13TicketNoLifetime },
+    { "TLS 1.3 ticket resumed with TLS 1.2 tickets off",
+        Tls13TicketTls12Off },
+#ifdef MBEDTLS_SSL_SRV_C
+    { "server ticket callbacks set, no ticket sent", ServerTicketsCb },
+#endif /* MBEDTLS_SSL_SRV_C */
+#endif /* MBEDTLS_SSL_SESSION_TICKETS && MBEDTLS_SSL_PROTO_TLS1_3 */
     { "same endpoint and transport set again", EndpointSame },
     { "session reset after a conf error", ResetConfError },
     { "handshake after a conf error", HandshakeConfError },

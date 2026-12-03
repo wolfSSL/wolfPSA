@@ -65,7 +65,12 @@ int mbedtls_test_move_handshake_to_state(mbedtls_ssl_context *ssl,
     return ret;
 }
 
-#if defined(MBEDTLS_SSL_SESSION_TICKETS)
+/* Server tickets, which wolfPSA does not send yet */
+#if defined(MBEDTLS_SSL_SESSION_TICKETS) && !defined(TEST_WOLFPSA)
+    #define PORT_SERVER_TICKETS
+#endif /* MBEDTLS_SSL_SESSION_TICKETS && !TEST_WOLFPSA */
+
+#if defined(PORT_SERVER_TICKETS)
 typedef struct {
     mbedtls_ssl_session *session; /* gets the server's session, then NULL */
     size_t ticketLen;
@@ -111,7 +116,7 @@ static int TicketWrite(void *p_ticket, const mbedtls_ssl_session *session,
     *lifetime = 86401;
     return 0;
 }
-#endif /* MBEDTLS_SSL_SESSION_TICKETS */
+#endif /* PORT_SERVER_TICKETS */
 
 #if defined(MBEDTLS_SSL_PROTO_TLS1_3) && defined(MBEDTLS_SSL_SESSION_TICKETS)
 static int ReadTicket(mbedtls_ssl_context *ssl)
@@ -139,9 +144,9 @@ static int PopulateSession(mbedtls_ssl_session *session,
     static uint8_t pskKey[] = "populate_session";
     data_t psk = { pskKey, sizeof(pskKey) - 1 };
 #endif /* MBEDTLS_SSL_HANDSHAKE_WITH_PSK_ENABLED */
-#if defined(MBEDTLS_SSL_SESSION_TICKETS)
+#if defined(PORT_SERVER_TICKETS)
     TicketParam param = { NULL, 0, 0 };
-#endif /* MBEDTLS_SSL_SESSION_TICKETS */
+#endif /* PORT_SERVER_TICKETS */
     mbedtls_test_handshake_test_options options;
     mbedtls_test_ssl_endpoint client;
     mbedtls_test_ssl_endpoint server;
@@ -179,7 +184,7 @@ static int PopulateSession(mbedtls_ssl_session *session,
                                               &options), 0);
 
     if (ticketLen > 0 || endpoint_type == MBEDTLS_SSL_IS_SERVER) {
-#if defined(MBEDTLS_SSL_SESSION_TICKETS)
+#if defined(PORT_SERVER_TICKETS)
         param.ticketLen = ticketLen;
         if (endpoint_type == MBEDTLS_SSL_IS_SERVER) {
             param.session = session;
@@ -188,18 +193,18 @@ static int PopulateSession(mbedtls_ssl_session *session,
                                             mbedtls_test_ticket_parse,
                                             &param);
 #else
-        TEST_FAIL("needs session tickets");
-#endif /* MBEDTLS_SSL_SESSION_TICKETS */
+        TEST_FAIL("needs server session tickets");
+#endif /* PORT_SERVER_TICKETS */
     }
 
     TEST_ASSERT(mbedtls_test_ssl_perform_connection(&options, &client,
                                                     &server));
 
     if (endpoint_type == MBEDTLS_SSL_IS_SERVER) {
-#if defined(MBEDTLS_SSL_SESSION_TICKETS)
+#if defined(PORT_SERVER_TICKETS)
         TEST_ASSERT(param.session == NULL);
         TEST_EQUAL(param.ret, 0);
-#endif /* MBEDTLS_SSL_SESSION_TICKETS */
+#endif /* PORT_SERVER_TICKETS */
     }
     else {
 #if defined(MBEDTLS_SSL_PROTO_TLS1_3) && defined(MBEDTLS_SSL_SESSION_TICKETS)

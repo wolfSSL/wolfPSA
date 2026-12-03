@@ -147,8 +147,13 @@
 #define HAVE_CMAC_KDF
 
 #ifdef WOLFPSA_MBEDTLS_COMPAT
-/* mbedtls_ssl_session_save() and _load() */
+/* mbedtls_ssl_session_save() and _load(), and the TLS 1.3 ticket signal */
 #define HAVE_EXT_CACHE
+/* Client session tickets. The server sends none, as in Mbed TLS without
+ * mbedtls_ssl_conf_session_tickets_cb(). */
+#define HAVE_SESSION_TICKET
+/* gettimeofday() for a ticket's age */
+#define HAVE_SYS_TIME_H
 /* Mbed TLS accepts NULL parameters after an ECDSA signature OID */
 #define WOLFSSL_ECC_SIGALG_PARAMS_NULL_ALLOWED
 /* Mbed TLS accepts serial number 0 */

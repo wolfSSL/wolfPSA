@@ -12,7 +12,7 @@
 # select.py fails when it differs from Mbed TLS's.
 #
 # Feature needed, for fail:
-#   ticket         session tickets
+#   ticket         server session tickets
 #   export-len     wolfSSL taking a TLS 1.2 export label and context over 62
 #                  bytes, as docs/mbedtls-compatibility.md says
 #   dtls           DTLS
