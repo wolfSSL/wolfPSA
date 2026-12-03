@@ -55,7 +55,7 @@ of the TF-PSA-Crypto parts that every build has. See
   for example with `WOLFCRYPT_ONLY`, `MBEDTLS_SSL_TLS_C` is not defined.
   `MBEDTLS_NET_C` needs TLS and wolfSSL's socket I/O (no `WOLFSSL_USER_IO`).
   `MBEDTLS_PEM_PARSE_C` needs `MBEDTLS_BASE64_C`, which `NO_CODING` turns
-  off.
+  off, and PEM keys in `mbedtls_pk_parse_key`, which `NO_CERTS` turns off.
 - The verify callbacks and `mbedtls_ssl_get_peer_cert` need
   `WOLFSSL_ALWAYS_VERIFY_CB`, which wolfPSA's `user_settings.h` defines. A
   build with its own `USER_SETTINGS_PATH` defines it too.
@@ -156,7 +156,8 @@ TF-PSA-Crypto, in every build:
   parse_public_keyfile, get_bitlen, can_do_psa. Private keys are RSA and EC,
   PEM or DER, traditional or PKCS #8. Public keys are RSA, EC, X25519 and
   X448, PEM or DER, SubjectPublicKeyInfo or, for RSA, PKCS #1. EC keys are
-  on the curves the PSA engine has.
+  on the curves the PSA engine has. PEM needs wolfCrypt's
+  `WOLFSSL_PEM_TO_DER` and certificate code: with `NO_CERTS`, keys are DER.
 - `mbedtls_pk_write_*`: key_der, pubkey_der, key_pem, pubkey_pem, with
   `MBEDTLS_PK_WRITE_C`. As in Mbed TLS, private keys are written as PKCS #1
   or SEC1, also when parsed from PKCS #8, and public keys as

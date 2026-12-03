@@ -298,10 +298,12 @@ __WPSA_EMIT__MBEDTLS_PK_WRITE_C
 __WPSA_EMIT__MBEDTLS_ERROR_C
 __WPSA_EMIT__MBEDTLS_VERSION_C
 #endif /* WOLFPSA_MBEDTLS_COMPAT */
-/* PEM needs MBEDTLS_BASE64_C */
-#if defined(WOLFPSA_MBEDTLS_COMPAT) && !defined(NO_CODING)
+/* PEM needs MBEDTLS_BASE64_C, and pk parses PEM keys with wolfCrypt's PEM and
+ * certificate code. Keep in sync with src/psa_tf_psa.c. */
+#if defined(WOLFPSA_MBEDTLS_COMPAT) && !defined(NO_CODING) && \
+    defined(WOLFSSL_PEM_TO_DER) && !defined(NO_CERTS)
 __WPSA_EMIT__MBEDTLS_PEM_PARSE_C
-#endif
+#endif /* WOLFPSA_MBEDTLS_COMPAT && Base64 && PEM keys */
 #if defined(WOLFPSA_MBEDTLS_COMPAT) && !defined(NO_ASN) && !defined(NO_CERTS)
 __WPSA_EMIT__MBEDTLS_X509_CRT_PARSE_C
 #if !defined(WOLFCRYPT_ONLY) && defined(HAVE_SNI)

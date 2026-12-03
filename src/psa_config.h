@@ -152,6 +152,11 @@
 #error "wolfPSA needs WC_ALLOW_ECC_ZERO_HASH (psa_sign_hash/psa_verify_hash must accept an all-zero digest)"
 #endif
 
+/* RSA key export and PKCS #1 v1.5 signatures use asn.c's certificate code */
+#if defined(WOLFSSL_PSA_ENGINE) && !defined(NO_RSA) && defined(NO_CERTS)
+#error "wolfPSA: RSA needs wolfCrypt's certificate code, which NO_CERTS removes"
+#endif /* WOLFSSL_PSA_ENGINE && !NO_RSA && NO_CERTS */
+
 /* Require init when using TRACK_MEMORY, or hardware crypto engines */
 #if defined(WOLFSSL_PSA_ENGINE) && \
     ((defined(WOLFSSL_TRACK_MEMORY) && defined(USE_WOLFSSL_MEMORY) && \

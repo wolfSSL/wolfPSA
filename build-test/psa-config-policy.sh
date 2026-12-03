@@ -1,7 +1,7 @@
 #!/bin/sh
 #
-# Preprocess src/psa_config.h against a wolfSSL tree and check which AES and
-# GHASH configurations it accepts and refuses.
+# Preprocess src/psa_config.h against a wolfSSL tree and check which AES,
+# GHASH and RSA configurations it accepts and refuses.
 #
 # Usage: build-test/psa-config-policy.sh [WOLFSSL_PATH]
 
@@ -132,5 +132,8 @@ for flag in GCM_SMALL GCM_WORD32 GCM_TABLE GCM_TABLE_4BIT AES_GCM_GMULT_NCT \
             WOLFSSL_RISCV_ASM; do
     check pass -DWOLFPSA_AES_FAST "-D${flag}"
 done
+
+check "RSA needs wolfCrypt's certificate code" -DNO_CERTS
+check pass -DNO_CERTS -DNO_RSA
 
 [ "${fails}" -eq 0 ]
