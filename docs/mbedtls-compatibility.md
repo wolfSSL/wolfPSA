@@ -579,6 +579,17 @@ runs these against `libwolfpsa.a`. Each is also a target of its own;
 - `mbedtls-compat-suite`: Mbed TLS's TLS unit tests, the cases that test
   the public API (below).
 
+`mbedtls-compat-freertos`, not part of `mbedtls-compat-test`, builds
+FreeRTOS's coreMQTT Basic TLS demo and its Mbed TLS transport unchanged,
+with `WOLFPSA_MBEDTLS_3`, on the FreeRTOS POSIX port. The platform files
+are in `test/mbedtls_compat/freertos`. The demo runs against mosquitto on
+localhost with TLS 1.2 and 1.3, then with a server certificate from another
+CA, which it must reject. It needs mosquitto and openssl, and network access
+to fetch FreeRTOS at the commits in `freertos/fetch.sh`. Where AppArmor's
+mosquitto profile is loaded, as on Ubuntu 26.04, mosquitto cannot read the
+test's files until it is unloaded with
+`sudo apparmor_parser -R /etc/apparmor.d/mosquitto`.
+
 Notes:
 
 - The tests clone Mbed TLS at `MBEDTLS_REF` (set in

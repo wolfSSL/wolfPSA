@@ -335,6 +335,7 @@ unit-run: all
 ## mbedtls-compat-suite: Mbed TLS's ssl tests, as we modified them
 ## mbedtls-compat-suite-ref: the modified ssl tests, on Mbed TLS itself
 ## mbedtls-compat-suite-patch: save the clone's edits to mbedtls.patch
+## mbedtls-compat-freertos: FreeRTOS's MQTT TLS demo, against mosquitto
 MBEDTLS_COMPAT_MAKE = $(MAKE) -C test/mbedtls_compat WOLFPSA_PATH=$(CURDIR) \
 	WOLFPSA_LIB=$(abspath $(LIBNAME)) \
 	WOLFSSL_PATH=$(abspath $(WOLFSSL_PATH)) \
@@ -346,7 +347,8 @@ MBEDTLS_COMPAT_MAKE = $(MAKE) -C test/mbedtls_compat WOLFPSA_PATH=$(CURDIR) \
 	SANITIZE_FLAGS="$(SANITIZE_FLAGS)" WOLFPSA_LDFLAGS="$(LDFLAGS)"
 # mbedtls-compat-<name> runs <name> in test/mbedtls_compat. These test
 # libwolfpsa.a; suite-ref and suite-patch do not use it.
-MBEDTLS_COMPAT_TESTS := $(addprefix mbedtls-compat-,test unit programs suite)
+MBEDTLS_COMPAT_TESTS := $(addprefix mbedtls-compat-,test unit programs suite \
+	freertos)
 MBEDTLS_COMPAT_TARGETS := $(MBEDTLS_COMPAT_TESTS) \
 	$(addprefix mbedtls-compat-,suite-ref suite-patch)
 .PHONY: $(MBEDTLS_COMPAT_TARGETS)

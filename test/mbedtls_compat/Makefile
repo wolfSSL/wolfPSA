@@ -103,6 +103,43 @@ SUITE_PUBLIC_HEADERS := $(foreach d,include tf-psa-crypto/include, \
 REF_BUILD := $(BUILD_DIR)/ssl_suite_ref
 REF_NAME := $(REF_BUILD)/test_suite_ssl_public
 
+# FreeRTOS's coreMQTT Basic TLS demo and its Mbed TLS transport, built
+# unchanged with WOLFPSA_MBEDTLS_3 on the FreeRTOS POSIX port. Our platform
+# files are in freertos/, the FreeRTOS sources come from freertos/fetch.sh.
+FREERTOS := $(CURDIR)/freertos
+FREERTOS_BUILD := $(BUILD_DIR)/freertos
+FREERTOS_SRC := $(FREERTOS_BUILD)/src
+FREERTOS_STAMP := $(FREERTOS_SRC).stamp
+FREERTOS_DEMO := $(FREERTOS_BUILD)/mqtt_basic_tls
+# Our CA, and another CA the demo must reject
+FREERTOS_CERTS := $(addsuffix /ca_pem.h,$(FREERTOS_BUILD) \
+	$(FREERTOS_BUILD)/other)
+FREERTOS_KERNEL := $(FREERTOS_SRC)/FreeRTOS-Kernel
+FREERTOS_POSIX := $(FREERTOS_KERNEL)/portable/ThirdParty/GCC/Posix
+FREERTOS_PLUS := $(FREERTOS_SRC)/FreeRTOS/FreeRTOS-Plus
+FREERTOS_TRANSPORT := \
+	$(FREERTOS_PLUS)/Source/Application-Protocols/network_transport
+FREERTOS_MQTT_DEMO := $(FREERTOS_PLUS)/Demo/coreMQTT_Windows_Simulator
+FREERTOS_MQTT := $(FREERTOS_SRC)/coreMQTT/source
+FREERTOS_BACKOFF := $(FREERTOS_SRC)/backoffAlgorithm/source
+FREERTOS_SRCS := $(FREERTOS)/main.c $(FREERTOS)/tcp_sockets_posix.c \
+	$(FREERTOS_MQTT_DEMO)/MQTT_Basic_TLS/DemoTasks/BasicTLSMQTTExample.c \
+	$(addprefix $(FREERTOS_TRANSPORT)/,transport_mbedtls.c \
+		mbedtls_bio_tcp_sockets_wrapper.c) \
+	$(addprefix $(FREERTOS_MQTT)/,core_mqtt.c core_mqtt_state.c \
+		core_mqtt_serializer.c core_mqtt_serializer_private.c \
+		core_mqtt_prop_serializer.c core_mqtt_prop_deserializer.c) \
+	$(FREERTOS_BACKOFF)/backoff_algorithm.c \
+	$(addprefix $(FREERTOS_KERNEL)/,tasks.c queue.c list.c \
+		portable/MemMang/heap_4.c) \
+	$(FREERTOS_POSIX)/port.c $(FREERTOS_POSIX)/utils/wait_for_event.c
+FREERTOS_INCS := $(FREERTOS) $(FREERTOS_BUILD) $(FREERTOS_KERNEL)/include \
+	$(FREERTOS_POSIX) $(FREERTOS_POSIX)/utils $(FREERTOS_MQTT_DEMO)/Common \
+	$(FREERTOS_PLUS)/Source/Utilities/logging $(FREERTOS_TRANSPORT) \
+	$(FREERTOS_TRANSPORT)/tcp_sockets_wrapper/include \
+	$(FREERTOS_MQTT)/include $(FREERTOS_MQTT)/interface \
+	$(FREERTOS_BACKOFF)/include
+
 # $(call run_suite,title,check.py options) runs the suite $< from the clone's
 # tests/, for the .data's ../framework/data_files paths. check.py compares
 # each case with cases.txt, and the exit status with the outcomes.
@@ -132,7 +169,7 @@ export ASAN_OPTIONS := $(if $(ASAN_OPTIONS),$(ASAN_OPTIONS):)$(ASAN_LINK_ORDER)
 # select.py and check.py import cases.py: no __pycache__ in the source tree
 export PYTHONDONTWRITEBYTECODE := 1
 
-.PHONY: test unit programs suite suite-ref suite-patch data-check \
+.PHONY: test unit programs suite suite-ref suite-patch freertos data-check \
 	wolfssl-check FORCE
 
 # Everything that tests wolfPSA
@@ -155,6 +192,10 @@ suite: $(SUITE_NAME)
 # which shows the ported helpers still test what upstream's do.
 suite-ref: $(REF_NAME)
 	$(call run_suite,Mbed TLS ssl suite on Mbed TLS,--all-pass)
+
+# The FreeRTOS demo against mosquitto, needs openssl for the certificates
+freertos: $(FREERTOS_DEMO) $(FREERTOS_CERTS)
+	sh $(FREERTOS)/run.sh $(FREERTOS_BUILD)
 
 # Saves the clone's changes to mbedtls.patch, below its license lines. A
 # clone that only unit or programs used has none.
@@ -282,6 +323,27 @@ $(REF_NAME): $(REF_BUILD)/CMakeCache.txt $(SUITE_NAME).datax FORCE
 	+cmake --build $(REF_BUILD) --target $(@F)
 
 -include $(SUITE_OBJS:.o=.d)
+
+# A changed fetch.sh fetches again
+$(FREERTOS_STAMP): $(FREERTOS)/fetch.sh
+	rm -rf $(FREERTOS_SRC)
+	sh $< $(FREERTOS_SRC)
+	touch $@
+
+.PRECIOUS: $(FREERTOS_SRC)/%
+$(FREERTOS_SRC)/%: | $(FREERTOS_STAMP) ;
+
+$(FREERTOS_CERTS): $(FREERTOS)/certs.sh
+	sh $< $(@D)
+
+$(FREERTOS_DEMO): LAYER_FLAGS += -DWOLFPSA_MBEDTLS_3 \
+	-DMBEDTLS_CONFIG_FILE='"wolfpsa_mbedtls_config.h"' \
+	$(addprefix -I,$(FREERTOS_INCS))
+# The demo keeps its topics in uint8_t arrays
+$(FREERTOS_DEMO): WARNFLAGS += -Wno-pointer-sign
+$(FREERTOS_DEMO): $(FREERTOS_SRCS) $(wildcard $(FREERTOS)/*.h) \
+		$(FREERTOS_BUILD)/ca_pem.h $(WOLFPSA_LIB)
+	$(call link,$(LAYER_FLAGS),$(LAYER_LIBS) -pthread)
 
 # configure refuses a clone that is configured in place. autogen.sh only adds
 # files git ignores.
