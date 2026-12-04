@@ -353,7 +353,9 @@ TLS:
   cipher, MAC, key exchange or flags.
 - The `state` field is `MBEDTLS_SSL_HELLO_REQUEST` before the handshake,
   `MBEDTLS_SSL_CLIENT_HELLO` while it runs and `MBEDTLS_SSL_HANDSHAKE_OVER`
-  after it. Mbed TLS has a state for each handshake message.
+  once `mbedtls_ssl_is_handshake_over` returns 1, which can be before the
+  last handshake message is all sent. Mbed TLS has a state for each
+  handshake message.
 - During the handshake, `mbedtls_ssl_flush_output` goes on with the
   handshake, as wolfSSL moves on from a message only after it sends it
   itself. It receives nothing, and returns 0 once the handshake waits for
