@@ -29,16 +29,25 @@ wait_for() {
     done
 }
 
-# Fails if the broker accepts the TLS version other than <tlsv1.2|tlsv1.3>
+# Fails unless openssl s_client <version option> makes a TLS session
+connects() {
+    openssl s_client -connect localhost:8883 "$1" < /dev/null 2>&1 |
+        grep -q '^New, TLS'
+}
+
+# Fails unless the broker accepts <tlsv1.2|tlsv1.3> and not the other
 only_version() {
     case $1 in
-        tlsv1.2) other=tls1_3 ;;
-        tlsv1.3) other=tls1_2 ;;
+        tlsv1.2) this=-tls1_2 other=-tls1_3 ;;
+        tlsv1.3) this=-tls1_3 other=-tls1_2 ;;
         *) return 0 ;;
     esac
-    if openssl s_client -connect localhost:8883 -$other < /dev/null 2>&1 |
-            grep -q '^New, TLS'; then
-        echo "broker accepts -$other, not only $1"
+    if ! connects $this; then
+        echo "broker refuses $this"
+        return 1
+    fi
+    if connects $other; then
+        echo "broker accepts $other, not only $1"
         return 1
     fi
 }
@@ -58,6 +67,8 @@ run_case() {
         fi
         printf 'log_type all\n'
     } > "$log-mosquitto.conf"
+    : > "$log-broker.log"
+    : > "$log-demo.log"
 
     # tls_version is only the minimum, so OpenSSL sets the maximum
     (

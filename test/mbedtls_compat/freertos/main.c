@@ -47,7 +47,7 @@ UBaseType_t uxRand(void)
 {
     UBaseType_t r = 0;
 
-    if (getrandom(&r, sizeof(r), 0) != (ssize_t)sizeof(r)) {
+    if (getentropy(&r, sizeof(r)) != 0) {
         abort();
     }
     return r;
