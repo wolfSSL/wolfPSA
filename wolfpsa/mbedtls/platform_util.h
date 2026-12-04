@@ -66,6 +66,12 @@ extern "C" {
  * len is 0. */
 void mbedtls_platform_zeroize(void *buf, size_t len);
 
+#if defined(WOLFPSA_MBEDTLS_3)
+/* 3.6's RNG callback, which fills output with output_size random bytes */
+typedef int mbedtls_f_rng_t(void *p_rng, unsigned char *output,
+    size_t output_size);
+#endif /* WOLFPSA_MBEDTLS_3 */
+
 #ifdef __cplusplus
 }
 #endif /* __cplusplus */
