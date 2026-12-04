@@ -86,8 +86,8 @@ void mbedtls_ssl_conf_max_version(mbedtls_ssl_config* conf, int major,
 
 #ifdef MBEDTLS_SSL_TLS_C
 /* wolfSSL draws its own random numbers */
-void mbedtls_ssl_conf_rng(mbedtls_ssl_config* conf,
-    int (*f_rng)(void*, unsigned char*, size_t), void* p_rng)
+void mbedtls_ssl_conf_rng(mbedtls_ssl_config* conf, mbedtls_f_rng_t* f_rng,
+    void* p_rng)
 {
     WOLFSSL_ENTER("mbedtls_ssl_conf_rng");
 
@@ -832,7 +832,7 @@ static int MbedEcpCurveId(mbedtls_ecp_group_id id)
 
 /* From wolfCrypt's RNG, as PSA keys: f_rng is not used */
 int mbedtls_ecp_gen_key(mbedtls_ecp_group_id grp_id, mbedtls_ecp_keypair* key,
-    int (*f_rng)(void*, unsigned char*, size_t), void* p_rng)
+    mbedtls_f_rng_t* f_rng, void* p_rng)
 {
     mbedtls_pk_context* ctx = (mbedtls_pk_context*)key;
     int curveId = MbedEcpCurveId(grp_id);
@@ -887,7 +887,7 @@ int mbedtls_ecp_gen_key(mbedtls_ecp_group_id grp_id, mbedtls_ecp_keypair* key,
 }
 #else
 int mbedtls_ecp_gen_key(mbedtls_ecp_group_id grp_id, mbedtls_ecp_keypair* key,
-    int (*f_rng)(void*, unsigned char*, size_t), void* p_rng)
+    mbedtls_f_rng_t* f_rng, void* p_rng)
 {
     (void)grp_id;
     (void)key;
@@ -904,9 +904,8 @@ size_t mbedtls_rsa_get_len(const mbedtls_rsa_context* ctx)
 
 #ifdef MBED_RSA_GEN
 /* From wolfCrypt's RNG, as PSA keys: f_rng is not used */
-int mbedtls_rsa_gen_key(mbedtls_rsa_context* ctx,
-    int (*f_rng)(void*, unsigned char*, size_t), void* p_rng,
-    unsigned int nbits, int exponent)
+int mbedtls_rsa_gen_key(mbedtls_rsa_context* ctx, mbedtls_f_rng_t* f_rng,
+    void* p_rng, unsigned int nbits, int exponent)
 {
     mbedtls_pk_context* pk = (mbedtls_pk_context*)ctx;
     unsigned char* der = NULL;
@@ -963,9 +962,8 @@ int mbedtls_rsa_gen_key(mbedtls_rsa_context* ctx,
         wolfPSA_MbedRet(ret, MBEDTLS_ERR_RSA_KEY_GEN_FAILED), der, len);
 }
 #else
-int mbedtls_rsa_gen_key(mbedtls_rsa_context* ctx,
-    int (*f_rng)(void*, unsigned char*, size_t), void* p_rng,
-    unsigned int nbits, int exponent)
+int mbedtls_rsa_gen_key(mbedtls_rsa_context* ctx, mbedtls_f_rng_t* f_rng,
+    void* p_rng, unsigned int nbits, int exponent)
 {
     (void)ctx;
     (void)f_rng;

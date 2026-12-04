@@ -44,7 +44,9 @@
 
 #define ARRAY_LEN(a) (sizeof(a) / sizeof((a)[0]))
 
-/* An application's RNG. Key generation does not use it. */
+/* An application's RNG, declared with 3.6's type. Key generation does not
+ * use it. */
+static mbedtls_f_rng_t TestRng;
 static int TestRng(void* p_rng, unsigned char* output, size_t len)
 {
     (void)p_rng;

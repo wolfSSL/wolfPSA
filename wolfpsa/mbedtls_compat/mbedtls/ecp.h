@@ -25,6 +25,7 @@
 #define MBEDTLS_ECP_H
 
 #include "mbedtls/build_info.h"
+#include "mbedtls/platform_util.h"
 #include "psa/crypto.h"
 
 #include <stddef.h>
@@ -58,8 +59,10 @@ typedef enum {
 /* Opaque: only mbedtls_pk_ec() returns one */
 typedef struct mbedtls_ecp_keypair mbedtls_ecp_keypair;
 
+#ifdef WOLFPSA_MBEDTLS_3
 int mbedtls_ecp_gen_key(mbedtls_ecp_group_id grp_id, mbedtls_ecp_keypair* key,
-    int (*f_rng)(void*, unsigned char*, size_t), void* p_rng);
+    mbedtls_f_rng_t* f_rng, void* p_rng);
+#endif /* WOLFPSA_MBEDTLS_3 */
 
 #ifdef __cplusplus
     } /* extern "C" */
