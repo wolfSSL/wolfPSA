@@ -286,6 +286,7 @@ typedef struct mbedtls_ssl_config {
     mbedtls_x509_crl* ca_crl; /* not supported, an error when set */
     mbedtls_x509_crt* own_cert; /* the application's, loaded per connection */
     mbedtls_pk_context* own_key;
+    const mbedtls_x509_crt_profile* cert_profile; /* NULL for the default */
     int (*f_vrfy)(void*, mbedtls_x509_crt*, int, uint32_t*);
     void* p_vrfy;
     uint32_t read_timeout; /* ms, passed to f_recv_timeout */
@@ -360,8 +361,8 @@ void MBEDTLS_DEPRECATED mbedtls_ssl_conf_max_version(mbedtls_ssl_config* conf,
     int major, int minor);
 #endif /* WOLFPSA_MBEDTLS_3 && !MBEDTLS_DEPRECATED_REMOVED */
 #ifdef WOLFPSA_MBEDTLS_3
-void mbedtls_ssl_conf_rng(mbedtls_ssl_config* conf,
-    int (*f_rng)(void*, unsigned char*, size_t), void* p_rng);
+void mbedtls_ssl_conf_rng(mbedtls_ssl_config* conf, mbedtls_f_rng_t* f_rng,
+    void* p_rng);
 #endif /* WOLFPSA_MBEDTLS_3 */
 #ifdef MBEDTLS_SSL_MAX_FRAGMENT_LENGTH
 int mbedtls_ssl_conf_max_frag_len(mbedtls_ssl_config* conf,

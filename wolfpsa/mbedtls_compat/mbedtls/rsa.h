@@ -25,6 +25,7 @@
 #define MBEDTLS_RSA_H
 
 #include "mbedtls/build_info.h"
+#include "mbedtls/platform_util.h"
 #include "psa/crypto.h"
 
 #include <stddef.h>
@@ -44,9 +45,10 @@
 typedef struct mbedtls_rsa_context mbedtls_rsa_context;
 
 size_t mbedtls_rsa_get_len(const mbedtls_rsa_context* ctx);
-int mbedtls_rsa_gen_key(mbedtls_rsa_context* ctx,
-    int (*f_rng)(void*, unsigned char*, size_t), void* p_rng,
-    unsigned int nbits, int exponent);
+#ifdef WOLFPSA_MBEDTLS_3
+int mbedtls_rsa_gen_key(mbedtls_rsa_context* ctx, mbedtls_f_rng_t* f_rng,
+    void* p_rng, unsigned int nbits, int exponent);
+#endif /* WOLFPSA_MBEDTLS_3 */
 
 #ifdef __cplusplus
     } /* extern "C" */

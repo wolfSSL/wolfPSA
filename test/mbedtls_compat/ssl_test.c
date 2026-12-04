@@ -79,6 +79,12 @@
  * files have no single-label name but localhost. */
 #define SINGLE_LABEL_FILE WOLFSSL_CERTS_DIR "/test/server-garbage.pem"
 #define SINGLE_LABEL_KEY_FILE WOLFSSL_CERTS_DIR "/server-key.pem"
+/* RSA-1024 CA, and the RSA-1024 certificate it issued, DNS name SAN
+ * example.com */
+#define RSA1024_CA_FILE WOLFSSL_CERTS_DIR "/1024/ca-cert.pem"
+#define RSA1024_FILE WOLFSSL_CERTS_DIR "/1024/server-cert.pem"
+#define RSA1024_KEY_FILE WOLFSSL_CERTS_DIR "/1024/server-key.pem"
+#define RSA1024_HOST "example.com"
 #if defined(RSA_MAX_SIZE) && RSA_MAX_SIZE >= 4096
     #define TEST_RSA_4096
 #endif /* RSA_MAX_SIZE >= 4096 */
@@ -628,10 +634,9 @@ static int SingleLabel(void)
     return ok;
 }
 
-#ifdef TEST_RSA_4096
 /* ClientVerify with the CA, certificate and key in these files */
 static int ClientVerifyFiles(const char* caFile, const char* ownFile,
-    const char* keyFile, const char* host)
+    const char* keyFile, const char* host, int want, uint32_t flags)
 {
     mbedtls_x509_crt cas;
     mbedtls_x509_crt own;
@@ -645,24 +650,25 @@ static int ClientVerifyFiles(const char* caFile, const char* ownFile,
     ok = mbedtls_x509_crt_parse_file(&cas, caFile) == 0 &&
         mbedtls_x509_crt_parse_file(&own, ownFile) == 0 &&
         mbedtls_pk_parse_keyfile(&ownKey, keyFile, NULL) == 0 &&
-        ClientVerify(&certs, host, 0, 0);
+        ClientVerify(&certs, host, want, flags);
     mbedtls_pk_free(&ownKey);
     mbedtls_x509_crt_free(&own);
     mbedtls_x509_crt_free(&cas);
     return ok;
 }
 
+#ifdef TEST_RSA_4096
 /* The server's certificate is the CA, so the key signs the handshake too */
 static int Rsa4096Key(void)
 {
     return ClientVerifyFiles(RSA4096_FILE, RSA4096_FILE, RSA4096_KEY_FILE,
-        RSA4096_HOST);
+        RSA4096_HOST, 0, 0);
 }
 
 static int Rsa4096Ca(void)
 {
     return ClientVerifyFiles(RSA4096_CA_FILE, RSA4096_LEAF_FILE,
-        RSA4096_LEAF_KEY_FILE, HOST_NAME);
+        RSA4096_LEAF_KEY_FILE, HOST_NAME, 0, 0);
 }
 #endif /* TEST_RSA_4096 */
 
@@ -2683,6 +2689,108 @@ static int AuthmodeAfterSetup(void)
     return ok;
 }
 
+/* An application's profile, by value. Only RSA keys are checked, and the
+ * chain has none. */
+static int OwnCertProfile(void)
+{
+    mbedtls_x509_crt_profile profile = mbedtls_x509_crt_profile_none;
+    int s = 0;
+    int ok = PeerNew(&cli, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_VERIFY_REQUIRED,
+            1, HOST_NAME) == 0 &&
+        PeerNew(&srv, MBEDTLS_SSL_IS_SERVER, MBEDTLS_SSL_VERIFY_NONE, 0,
+            NULL) == 0;
+
+    /* Allows none of the test certificates in Mbed TLS */
+    profile.allowed_mds = MBEDTLS_X509_ID_FLAG(MBEDTLS_MD_SHA224);
+    if (ok) {
+        mbedtls_ssl_conf_cert_profile(&cli.conf, &profile);
+        ok = Handshake(&s) == 0 && s == 0;
+    }
+    PeerFree(&cli);
+    PeerFree(&srv);
+    return ok;
+}
+
+/* VerifyPeers with VERIFY_REQUIRED and the client's profile */
+static int VerifyPeersProfile(const mbedtls_x509_crt_profile* profile,
+    const Certs* certs, const char* host, Verify* v)
+{
+    int ok = VerifyPeers(MBEDTLS_SSL_VERIFY_REQUIRED, certs, host, v);
+
+    if (ok) {
+        mbedtls_ssl_conf_cert_profile(&cli.conf, profile);
+    }
+    return ok;
+}
+
+/* As Mbed TLS, flag is on the certificate the RSA key signed: the root is
+ * RSA-2048, so only CA 2 has it */
+static int ChainProfileFlag(const mbedtls_x509_crt_profile* profile,
+    uint32_t flag)
+{
+    Verify v;
+    int s;
+    int ok;
+
+    VerifyInit(&v);
+    ok = VerifyPeersProfile(profile, &chainCerts, HOST_NAME, &v) &&
+        Handshake(&s) == MBEDTLS_ERR_X509_CERT_VERIFY_FAILED &&
+        TopDown(&v, 4) && v.flags[1] == flag &&
+        (v.flags[0] | v.flags[2] | v.flags[3]) == 0 &&
+        mbedtls_ssl_get_verify_result(&cli.ssl) == flag;
+    PeerFree(&cli);
+    PeerFree(&srv);
+    return ok;
+}
+
+static int CertProfileChain(void)
+{
+    mbedtls_x509_crt_profile profile = mbedtls_x509_crt_profile_default;
+
+    profile.rsa_min_bitlen = 2049;
+    return ChainProfileFlag(&profile, MBEDTLS_X509_BADCERT_BAD_KEY) &&
+        ChainProfileFlag(&mbedtls_x509_crt_profile_suiteb,
+            MBEDTLS_X509_BADCERT_BAD_PK);
+}
+
+/* The peer's own RSA-2048 key, self-signed and in the CA list */
+static int OwnKeyProfileFlag(const mbedtls_x509_crt_profile* profile,
+    uint32_t flag)
+{
+    Verify v;
+    int s;
+    int ok;
+
+    VerifyInit(&v);
+    ok = VerifyPeersProfile(profile, &singleLabelCerts, "garbage", &v) &&
+        Handshake(&s) ==
+            ((flag == 0) ? 0 : MBEDTLS_ERR_X509_CERT_VERIFY_FAILED) &&
+        v.calls == 1 && v.flags[0] == flag &&
+        mbedtls_ssl_get_verify_result(&cli.ssl) == flag;
+    PeerFree(&cli);
+    PeerFree(&srv);
+    return ok;
+}
+
+static int CertProfileOwnKey(void)
+{
+    mbedtls_x509_crt_profile profile = mbedtls_x509_crt_profile_default;
+    int ok = OwnKeyProfileFlag(&profile, 0);
+
+    profile.rsa_min_bitlen = 2049;
+    return ok && OwnKeyProfileFlag(&profile, MBEDTLS_X509_BADCERT_BAD_KEY) &&
+        OwnKeyProfileFlag(&mbedtls_x509_crt_profile_suiteb,
+            MBEDTLS_X509_BADCERT_BAD_PK);
+}
+
+/* Without a profile set, the default's 2048 bits apply */
+static int CertProfileDefault(void)
+{
+    return ClientVerifyFiles(RSA1024_CA_FILE, RSA1024_FILE, RSA1024_KEY_FILE,
+        RSA1024_HOST, MBEDTLS_ERR_X509_CERT_VERIFY_FAILED,
+        MBEDTLS_X509_BADCERT_BAD_KEY);
+}
+
 /* Ranges other than TLS 1.2, TLS 1.3 or both */
 static const mbedtls_ssl_protocol_version badRanges[][2] = {
     { MBEDTLS_SSL_VERSION_TLS1_3, MBEDTLS_SSL_VERSION_TLS1_2 },
@@ -4536,6 +4644,10 @@ static const struct {
     { "server certificate replaced after setup", ServerCertReplaced },
     { "cipher suites set after setup", SuitesAfterSetup },
     { "authmode set after setup", AuthmodeAfterSetup },
+    { "own cert profile, only RSA keys checked", OwnCertProfile },
+    { "cert profile, RSA key that signed the chain", CertProfileChain },
+    { "cert profile, the peer's own RSA key", CertProfileOwnKey },
+    { "cert profile, the default's RSA minimum", CertProfileDefault },
     { "bad version range at setup", VersionsAtSetup },
     { "bad version range set after setup", VersionsAfterSetup },
     { "version ranges", VersionRanges },

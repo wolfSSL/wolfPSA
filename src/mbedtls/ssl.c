@@ -434,6 +434,24 @@ static int MbedPeerCertSet(mbedtls_ssl_context* ssl,
     return ret;
 }
 
+/* The profile's flags for crt's key. Only RSA keys are checked. */
+static uint32_t MbedKeyFlags(const mbedtls_x509_crt_profile* profile,
+    const mbedtls_x509_crt* crt)
+{
+    uint32_t flags = 0;
+
+    if (crt != NULL && crt->pk.type == PK_TYPE_RSA_PUBLIC) {
+        if ((profile->allowed_pks &
+                MBEDTLS_X509_ID_FLAG(MBED_PK_ID_RSA)) == 0) {
+            flags |= MBEDTLS_X509_BADCERT_BAD_PK;
+        }
+        if (mbedtls_pk_get_bitlen(&crt->pk) < profile->rsa_min_bitlen) {
+            flags |= MBEDTLS_X509_BADCERT_BAD_KEY;
+        }
+    }
+    return flags;
+}
+
 /* As Mbed TLS does once it has checked the chain: calls the verify callback
  * for each certificate from the top down, with its flags and the certificates
  * the peer sent after it, the CA from the CA list first */
@@ -442,9 +460,11 @@ static int MbedVerifyChain(mbedtls_ssl_context* ssl,
 {
     int (*f_vrfy)(void*, mbedtls_x509_crt*, int, uint32_t*) = ssl->f_vrfy;
     void* p_vrfy = ssl->p_vrfy;
+    const mbedtls_x509_crt_profile* profile = ssl->conf->cert_profile;
     const uint32_t* chain = ssl->chain_flags;
     const int top = ssl->chain_len - 1;
     mbedtls_x509_crt* ca = NULL;
+    mbedtls_x509_crt* parent;
     mbedtls_x509_crt* crt;
     uint32_t flags = 0;
     uint32_t usage;
@@ -456,25 +476,32 @@ static int MbedVerifyChain(mbedtls_ssl_context* ssl,
         f_vrfy = ssl->conf->f_vrfy;
         p_vrfy = ssl->conf->p_vrfy;
     }
-    if (f_vrfy != NULL &&
-            (chain[top] & MBEDTLS_X509_BADCERT_NOT_TRUSTED) == 0) {
+    if (profile == NULL) {
+        profile = &mbedtls_x509_crt_profile_default;
+    }
+    if ((chain[top] & MBEDTLS_X509_BADCERT_NOT_TRUSTED) == 0) {
         ret = MbedChainCA(ssl->conf, &store->certs[top], &ca);
     }
-    if (ret == 0 && ca != NULL) {
+    if (ret == 0 && ca != NULL && f_vrfy != NULL) {
         ret = f_vrfy(p_vrfy, ca, top + 1, &flags);
     }
     ssl->verify_flags = flags;
 
-    for (depth = top; ret == 0 && depth >= 0; depth--) {
+    for (depth = top, parent = ca; ret == 0 && depth >= 0; depth--) {
+        for (crt = &ssl->peer_cert, i = 0; i < depth; i++) {
+            crt = crt->next;
+        }
         usage = (depth == 0) ? (chain[0] & MBED_USAGE_FLAGS) : 0;
-        flags = chain[depth] & ~usage;
+        /* As Mbed TLS: the key that signed each one, and the peer's own */
+        flags = (chain[depth] & ~usage) | MbedKeyFlags(profile, parent);
+        if (depth == 0) {
+            flags |= MbedKeyFlags(profile, crt);
+        }
         if (f_vrfy != NULL) {
-            for (crt = &ssl->peer_cert, i = 0; i < depth; i++) {
-                crt = crt->next;
-            }
             ret = f_vrfy(p_vrfy, crt, depth, &flags);
         }
         ssl->verify_flags |= flags | usage;
+        parent = crt;
     }
 
     /* As in Mbed TLS, so it does not read as a failed verify */
@@ -1006,8 +1033,9 @@ void mbedtls_ssl_conf_cert_profile(mbedtls_ssl_config* conf,
 {
     WOLFSSL_ENTER("mbedtls_ssl_conf_cert_profile");
 
-    (void)conf;
-    (void)profile;
+    if (conf != NULL) {
+        conf->cert_profile = profile;
+    }
 }
 
 void mbedtls_ssl_conf_verify(mbedtls_ssl_config* conf,
