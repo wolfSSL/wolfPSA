@@ -249,8 +249,8 @@ static int MbedRecvCb(WOLFSSL* ssl, char* buf, int sz, void* ctx)
     mbedtls_ssl_context* s = (mbedtls_ssl_context*)ctx;
     int ret = MBEDTLS_ERR_SSL_BAD_INPUT_DATA;
 
-    /* Ends the read for mbedtls_ssl_read() to return the ticket */
-    if (s->reading && s->new_ticket) {
+    /* A flush skips receive, and a new ticket ends mbedtls_ssl_read() */
+    if ((s->reading && s->new_ticket) || s->flushing) {
         return WOLFSSL_CBIO_ERR_WANT_READ;
     }
     /* As in Mbed TLS, a timeout once the read timer expires (2) */
@@ -2016,10 +2016,11 @@ int mbedtls_ssl_flush_output(mbedtls_ssl_context* ssl)
         return 0;
     }
     if (ssl->state == MBEDTLS_SSL_CLIENT_HELLO && !s->options.fatalAlert) {
+        ssl->flushing = 1;
         ret = mbedtls_ssl_handshake(ssl);
+        ssl->flushing = 0;
         /* Sent, and waiting for the peer */
-        return (ret == MBEDTLS_ERR_SSL_WANT_READ ||
-            ret == MBEDTLS_ERR_SSL_TIMEOUT) ? 0 : ret;
+        return (ret == MBEDTLS_ERR_SSL_WANT_READ) ? 0 : ret;
     }
     ret = SendBuffered(s);
     if (ret == 0) {
