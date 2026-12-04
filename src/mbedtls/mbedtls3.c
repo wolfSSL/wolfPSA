@@ -1135,6 +1135,13 @@ const mbedtls_x509_crt_profile mbedtls_x509_crt_profile_suiteb = {
         MBED_CURVE_FLAG(MBEDTLS_ECP_DP_SECP384R1),
     0
 };
+
+const mbedtls_x509_crt_profile mbedtls_x509_crt_profile_none = {
+    0,
+    0,
+    0,
+    UINT32_MAX
+};
 #endif /* MBEDTLS_X509_CRT_PARSE_C */
 
 #endif /* WOLFSSL_PSA_ENGINE && WOLFPSA_MBEDTLS_COMPAT */

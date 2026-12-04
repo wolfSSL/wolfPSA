@@ -119,7 +119,7 @@ X.509:
 - `mbedtls_x509_*`: dn_gets, dn_get_next, serial_gets, time_is_past,
   time_is_future
 - `mbedtls_x509_crt_profile`, with its fields and `MBEDTLS_X509_ID_FLAG`,
-  and `mbedtls_x509_crt_profile_default`, `_next` and `_suiteb`
+  and `mbedtls_x509_crt_profile_default`, `_next`, `_suiteb` and `_none`
 - `mbedtls_oid_get_numeric_string`. `mbedtls/oid.h` has no `MBEDTLS_OID_*`
   values.
 

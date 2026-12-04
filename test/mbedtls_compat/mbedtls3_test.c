@@ -1329,6 +1329,7 @@ static int CertProfilePredefined(void)
     const mbedtls_x509_crt_profile* def = &mbedtls_x509_crt_profile_default;
     const mbedtls_x509_crt_profile* next = &mbedtls_x509_crt_profile_next;
     const mbedtls_x509_crt_profile* suiteb = &mbedtls_x509_crt_profile_suiteb;
+    const mbedtls_x509_crt_profile* none = &mbedtls_x509_crt_profile_none;
 
     return def->rsa_min_bitlen == 2048 && next->rsa_min_bitlen == 2048 &&
         suiteb->rsa_min_bitlen == 0 &&
@@ -1341,7 +1342,9 @@ static int CertProfilePredefined(void)
         ProfileHas(def->allowed_curves, MBEDTLS_ECP_DP_SECP256R1) &&
         !ProfileHas(def->allowed_curves, MBEDTLS_ECP_DP_SECP256K1) &&
         ProfileHas(next->allowed_curves, MBEDTLS_ECP_DP_SECP256K1) &&
-        !ProfileHas(suiteb->allowed_curves, MBEDTLS_ECP_DP_SECP521R1);
+        !ProfileHas(suiteb->allowed_curves, MBEDTLS_ECP_DP_SECP521R1) &&
+        none->allowed_mds == 0 && none->allowed_pks == 0 &&
+        none->allowed_curves == 0 && none->rsa_min_bitlen == UINT32_MAX;
 }
 
 #if defined(MBEDTLS_PK_WRITE_C)

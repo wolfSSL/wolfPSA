@@ -2693,7 +2693,7 @@ static int AuthmodeAfterSetup(void)
  * chain has none. */
 static int OwnCertProfile(void)
 {
-    mbedtls_x509_crt_profile profile = mbedtls_x509_crt_profile_default;
+    mbedtls_x509_crt_profile profile = mbedtls_x509_crt_profile_none;
     int s = 0;
     int ok = PeerNew(&cli, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_VERIFY_REQUIRED,
             1, HOST_NAME) == 0 &&
@@ -2702,9 +2702,6 @@ static int OwnCertProfile(void)
 
     /* Allows none of the test certificates in Mbed TLS */
     profile.allowed_mds = MBEDTLS_X509_ID_FLAG(MBEDTLS_MD_SHA224);
-    profile.allowed_pks = 0;
-    profile.allowed_curves = 0;
-    profile.rsa_min_bitlen = UINT32_MAX;
     if (ok) {
         mbedtls_ssl_conf_cert_profile(&cli.conf, &profile);
         ok = Handshake(&s) == 0 && s == 0;

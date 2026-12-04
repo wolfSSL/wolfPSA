@@ -161,6 +161,7 @@ typedef struct mbedtls_x509_crt_profile {
 extern const mbedtls_x509_crt_profile mbedtls_x509_crt_profile_default;
 extern const mbedtls_x509_crt_profile mbedtls_x509_crt_profile_next;
 extern const mbedtls_x509_crt_profile mbedtls_x509_crt_profile_suiteb;
+extern const mbedtls_x509_crt_profile mbedtls_x509_crt_profile_none;
 
 void mbedtls_x509_crt_init(mbedtls_x509_crt* crt);
 void mbedtls_x509_crt_free(mbedtls_x509_crt* crt);
