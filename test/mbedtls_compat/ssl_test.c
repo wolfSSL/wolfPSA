@@ -2124,6 +2124,43 @@ static int SendAlertHandshake(void)
     return ok;
 }
 
+/* The size of p's first record, header included */
+static size_t RecordSize(const Pipe* p)
+{
+    return (p->len >= 5) ? 5 + ((size_t)p->buf[3] << 8 | p->buf[4]) : 0;
+}
+
+/* As in Mbed TLS, an alert after a handshake message's WANT_WRITE sends only
+ * that message, not the rest of the flight. The next call sends the alert,
+ * and the client's handshake fails. */
+static int SendAlertFlight(void)
+{
+    int c = 0;
+    int ok = PeersVersion(MBEDTLS_SSL_VERSION_TLS1_3) &&
+        mbedtls_ssl_handshake(&cli.ssl) == MBEDTLS_ERR_SSL_WANT_READ;
+
+    srv.sendErr = MBEDTLS_ERR_SSL_WANT_WRITE;
+    ok = ok && mbedtls_ssl_handshake(&srv.ssl) == MBEDTLS_ERR_SSL_WANT_WRITE &&
+        toClient.len == 0;
+    srv.sendErr = 0;
+    ok = ok && mbedtls_ssl_send_alert_message(&srv.ssl,
+            MBEDTLS_SSL_ALERT_LEVEL_FATAL,
+            MBEDTLS_SSL_ALERT_MSG_HANDSHAKE_FAILURE) == 0 &&
+        toClient.buf[0] == MBEDTLS_SSL_MSG_HANDSHAKE &&
+        toClient.len == RecordSize(&toClient) &&
+        mbedtls_ssl_send_alert_message(&srv.ssl,
+            MBEDTLS_SSL_ALERT_LEVEL_FATAL,
+            MBEDTLS_SSL_ALERT_MSG_HANDSHAKE_FAILURE) == 0 &&
+        toClient.len > RecordSize(&toClient);
+    if (ok) {
+        c = mbedtls_ssl_handshake(&cli.ssl);
+        ok = c != 0 && !Waiting(c);
+    }
+    PeerFree(&cli);
+    PeerFree(&srv);
+    return ok;
+}
+
 /* Takes none of the data, with no error */
 static int SendNothing(void* ctx, const unsigned char* buf, size_t len)
 {
@@ -3652,6 +3689,35 @@ static int Tls13TicketNoLifetime(void)
     return Tls13Ticket(1, 0, 1);
 }
 
+/* A server's handshake is over with its ticket queued, as
+ * mbedtls_ssl_is_handshake_over() says. A flush sends the ticket once. */
+static int Tls13TicketFlush(void)
+{
+    unsigned char buf[16];
+    int ok = PeersVersion(MBEDTLS_SSL_VERSION_TLS1_3) && ServerTickets() == 0 &&
+        mbedtls_ssl_handshake(&cli.ssl) == MBEDTLS_ERR_SSL_WANT_READ &&
+        mbedtls_ssl_handshake(&srv.ssl) == MBEDTLS_ERR_SSL_WANT_READ &&
+        mbedtls_ssl_handshake(&cli.ssl) == 0;
+
+    srv.sendErr = MBEDTLS_ERR_SSL_WANT_WRITE;
+    ok = ok && mbedtls_ssl_handshake(&srv.ssl) == MBEDTLS_ERR_SSL_WANT_WRITE &&
+        mbedtls_ssl_is_handshake_over(&srv.ssl) &&
+        StateIs(&srv, MBEDTLS_SSL_HANDSHAKE_OVER);
+    srv.sendErr = 0;
+    ok = ok && mbedtls_ssl_flush_output(&srv.ssl) == 0 &&
+        toClient.len > 0 && toClient.len == RecordSize(&toClient) &&
+        mbedtls_ssl_handshake(&srv.ssl) == 0 &&
+        toClient.len == RecordSize(&toClient) &&
+        mbedtls_ssl_write(&srv.ssl, (const unsigned char*)"hello", 5) == 5 &&
+        mbedtls_ssl_read(&cli.ssl, buf, sizeof(buf)) ==
+            MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET &&
+        mbedtls_ssl_read(&cli.ssl, buf, sizeof(buf)) == 5 &&
+        memcmp(buf, "hello", 5) == 0;
+    PeerFree(&cli);
+    PeerFree(&srv);
+    return ok;
+}
+
 static int Tls13TicketTls12Off(void)
 {
     return Tls13Ticket(1, SESSION_TICKET_HINT_DEFAULT, 0);
@@ -4493,7 +4559,9 @@ static int SuiteInfo(void)
 static int SuitesPsk(void)
 {
     const int* ids = mbedtls_ssl_list_ciphersuites();
+#if defined(MBEDTLS_SSL_PROTO_TLS1_2) && defined(PSA_WANT_ALG_ECDH)
     mbedtls_ssl_ciphersuite_t psk;
+#endif
     size_t i;
     int ok = !mbedtls_ssl_ciphersuite_uses_psk(NULL);
 
@@ -4501,13 +4569,17 @@ static int SuitesPsk(void)
         ok = !mbedtls_ssl_ciphersuite_uses_psk(
             mbedtls_ssl_ciphersuite_from_id(ids[i]));
     }
+#if defined(MBEDTLS_SSL_PROTO_TLS1_2) && defined(PSA_WANT_ALG_ECDH)
     memset(&psk, 0, sizeof(psk));
     psk.MBEDTLS_PRIVATE(id) = PSK_SUITE_ID;
-    return ok && mbedtls_ssl_ciphersuite_uses_psk(&psk);
+    ok = ok && mbedtls_ssl_ciphersuite_uses_psk(&psk);
+#endif /* MBEDTLS_SSL_PROTO_TLS1_2 && PSA_WANT_ALG_ECDH */
+    return ok;
 }
 
 /* The state that applications read in place of is_handshake_over, kept
- * through reads and writes, and reset by session_reset */
+ * through reads and writes, and reset by session_reset, even one that
+ * fails */
 static int HandshakeOver(void)
 {
     unsigned char buf[16];
@@ -4535,6 +4607,10 @@ static int HandshakeOver(void)
         mbedtls_ssl_session_reset(&cli.ssl) == 0 &&
         StateIs(&cli, MBEDTLS_SSL_HELLO_REQUEST);
 
+    mbedtls_ssl_conf_authmode(&srv.conf, -1);
+    ok = ok && mbedtls_ssl_session_reset(&srv.ssl) ==
+            MBEDTLS_ERR_SSL_BAD_INPUT_DATA &&
+        StateIs(&srv, MBEDTLS_SSL_HELLO_REQUEST);
     PeerFree(&cli);
     PeerFree(&srv);
     return ok;
@@ -4771,6 +4847,7 @@ static const struct {
     { "flush during the handshake", FlushHandshake },
     { "flush during the handshake, send timeout", FlushHandshakeTimeout },
     { "flush of an alert before the handshake", FlushAlert },
+    { "alert after a handshake message's WANT_WRITE", SendAlertFlight },
     { "alert after a write's WANT_WRITE", SendAlertAfterWrite },
     { "length over INT_MAX", LargeLength },
     { "record expansion", RecordExpansion },
@@ -4853,6 +4930,7 @@ static const struct {
         Tls13TicketSignaled },
     { "TLS 1.3 ticket not signaled", Tls13TicketNotSignaled },
     { "TLS 1.3 ticket with no lifetime not signaled", Tls13TicketNoLifetime },
+    { "TLS 1.3 ticket flushed after WANT_WRITE", Tls13TicketFlush },
     { "TLS 1.3 ticket resumed with TLS 1.2 tickets off",
         Tls13TicketTls12Off },
 #ifdef MBEDTLS_SSL_SRV_C
