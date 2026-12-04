@@ -330,6 +330,7 @@ typedef struct mbedtls_ssl_context {
     int chain_len;
     int new_ticket; /* a TLS 1.3 ticket arrived, not yet returned from read */
     int reading; /* in mbedtls_ssl_read(), which a new ticket ends */
+    int flushing; /* in mbedtls_ssl_flush_output(), which receives nothing */
     mbedtls_ssl_user_data_t user_data;
 } mbedtls_ssl_context;
 

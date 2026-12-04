@@ -1744,10 +1744,10 @@ static int FlushOutput(void)
     return ok;
 }
 
-/* A message flushed during the handshake is sent once */
-static int FlushHandshake(void)
+/* The client's hello, blocked, then flushed with the send returning sendErr.
+ * As in Mbed TLS, the flush returns the send's error and receives nothing. */
+static int FlushHello(int sendErr)
 {
-    int s = 0;
     int ok = PeerNew(&cli, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_VERIFY_REQUIRED,
             1, HOST_NAME) == 0 &&
         PeerNew(&srv, MBEDTLS_SSL_IS_SERVER, MBEDTLS_SSL_VERIFY_NONE, 0,
@@ -1756,9 +1756,30 @@ static int FlushHandshake(void)
     cli.sendErr = MBEDTLS_ERR_SSL_WANT_WRITE;
     ok = ok && mbedtls_ssl_handshake(&cli.ssl) == MBEDTLS_ERR_SSL_WANT_WRITE &&
         toServer.len == 0;
+    cli.sendErr = sendErr;
+    cli.recvErr = MBEDTLS_ERR_NET_RECV_FAILED;
+    ok = ok && mbedtls_ssl_flush_output(&cli.ssl) == sendErr &&
+        (toServer.len > 0) == (sendErr == 0);
     cli.sendErr = 0;
-    ok = ok && mbedtls_ssl_flush_output(&cli.ssl) == 0 && toServer.len > 0 &&
-        Handshake(&s) == 0 && s == 0;
+    cli.recvErr = 0;
+    return ok;
+}
+
+/* A message flushed during the handshake is sent once */
+static int FlushHandshake(void)
+{
+    int s = 0;
+    int ok = FlushHello(0) && Handshake(&s) == 0 && s == 0;
+
+    PeerFree(&cli);
+    PeerFree(&srv);
+    return ok;
+}
+
+static int FlushHandshakeTimeout(void)
+{
+    int ok = FlushHello(MBEDTLS_ERR_SSL_TIMEOUT);
+
     PeerFree(&cli);
     PeerFree(&srv);
     return ok;
@@ -4748,6 +4769,7 @@ static const struct {
     { "write and close_notify sent once after a retry", SendRetry },
     { "flush after a write's WANT_WRITE", FlushOutput },
     { "flush during the handshake", FlushHandshake },
+    { "flush during the handshake, send timeout", FlushHandshakeTimeout },
     { "flush of an alert before the handshake", FlushAlert },
     { "alert after a write's WANT_WRITE", SendAlertAfterWrite },
     { "length over INT_MAX", LargeLength },
