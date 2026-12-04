@@ -303,7 +303,8 @@ typedef struct mbedtls_ssl_context {
     const mbedtls_ssl_config* conf;
     struct WOLFSSL* ssl;
     unsigned int conf_changes; /* conf->changes when ssl was made */
-    int started; /* the handshake started on ssl */
+    /* MBEDTLS_SSL_HELLO_REQUEST, then CLIENT_HELLO until HANDSHAKE_OVER */
+    int MBEDTLS_PRIVATE(state);
     char* hostname; /* applied again by mbedtls_ssl_session_reset() */
     int hostname_set; /* mbedtls_ssl_set_hostname() succeeded */
     int hostname_changed; /* ssl needs a new WOLFSSL for the host name */
@@ -328,6 +329,7 @@ typedef struct mbedtls_ssl_context {
     int chain_len;
     int new_ticket; /* a TLS 1.3 ticket arrived, not yet returned from read */
     int reading; /* in mbedtls_ssl_read(), which a new ticket ends */
+    int flushing; /* in mbedtls_ssl_flush_output(), which receives nothing */
     mbedtls_ssl_user_data_t user_data;
 } mbedtls_ssl_context;
 

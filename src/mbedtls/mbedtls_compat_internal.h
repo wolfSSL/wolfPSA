@@ -57,4 +57,11 @@ WOLFSSL_LOCAL const char* MbedAttrShortName(
 /* Text of the high (high != 0) or low-level part of errnum, or NULL */
 WOLFSSL_LOCAL const char* MbedErrStr(int errnum, int high);
 
+/* Not in the public headers, as in Mbed TLS: applications declare them */
+struct mbedtls_ssl_context;
+struct mbedtls_ssl_ciphersuite_t;
+int mbedtls_ssl_flush_output(struct mbedtls_ssl_context* ssl);
+int mbedtls_ssl_ciphersuite_uses_psk(
+    const struct mbedtls_ssl_ciphersuite_t* info);
+
 #endif /* MBEDTLS_COMPAT_INTERNAL_H */

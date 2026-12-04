@@ -249,8 +249,8 @@ static int MbedRecvCb(WOLFSSL* ssl, char* buf, int sz, void* ctx)
     mbedtls_ssl_context* s = (mbedtls_ssl_context*)ctx;
     int ret = MBEDTLS_ERR_SSL_BAD_INPUT_DATA;
 
-    /* Ends the read for mbedtls_ssl_read() to return the ticket */
-    if (s->reading && s->new_ticket) {
+    /* A flush skips receive, and a new ticket ends mbedtls_ssl_read() */
+    if ((s->reading && s->new_ticket) || s->flushing) {
         return WOLFSSL_CBIO_ERR_WANT_READ;
     }
     /* As in Mbed TLS, a timeout once the read timer expires (2) */
@@ -1216,6 +1216,14 @@ int mbedtls_ssl_get_ciphersuite_id(const char* ciphersuite_name)
     return (info != NULL) ? info->id : 0;
 }
 
+int mbedtls_ssl_ciphersuite_uses_psk(const mbedtls_ssl_ciphersuite_t* info)
+{
+    WOLFSSL_ENTER("mbedtls_ssl_ciphersuite_uses_psk");
+
+    return info != NULL && CipherRequires((byte)(info->id >> 8),
+        (byte)info->id, REQUIRES_PSK);
+}
+
 void mbedtls_ssl_init(mbedtls_ssl_context* ssl)
 {
     WOLFSSL_ENTER("mbedtls_ssl_init");
@@ -1454,6 +1462,7 @@ static int MbedSslNew(mbedtls_ssl_context* ssl)
     }
     wolfSSL_free(ssl->ssl);
     ssl->ssl = NULL;
+    ssl->state = MBEDTLS_SSL_HELLO_REQUEST;
     if (ret == 0) {
         ssl->ssl = wolfSSL_new(ssl->conf->ctx);
         if (ssl->ssl == NULL) {
@@ -1461,7 +1470,6 @@ static int MbedSslNew(mbedtls_ssl_context* ssl)
         }
     }
     if (ret == 0) {
-        ssl->started = 0;
         ssl->authmode = ssl->conf->authmode;
         ssl->verify_flags = 0;
         MbedChainFree(ssl);
@@ -1615,7 +1623,7 @@ int mbedtls_ssl_set_hostname(mbedtls_ssl_context* ssl, const char* hostname)
     }
 
     /* Once the handshake starts, the name applies from the next reset */
-    if (ssl->ssl != NULL && !ssl->started) {
+    if (ssl->ssl != NULL && ssl->state == MBEDTLS_SSL_HELLO_REQUEST) {
         ret = MbedSetHostname(ssl->ssl, hostname);
         /* wolfSSL cannot remove a name: MbedSslStart() makes a new WOLFSSL */
         if (ret != 0 || ssl->hostname != NULL) {
@@ -1650,7 +1658,8 @@ static int MbedSslStart(mbedtls_ssl_context* ssl)
     if (ssl == NULL || ssl->conf == NULL || ssl->ssl == NULL) {
         return MBEDTLS_ERR_SSL_BAD_INPUT_DATA;
     }
-    if (!ssl->started && (ssl->conf_changes != ssl->conf->changes ||
+    if (ssl->state == MBEDTLS_SSL_HELLO_REQUEST &&
+            (ssl->conf_changes != ssl->conf->changes ||
             ssl->hostname_changed || MbedOwnCertAdded(ssl))) {
         ret = MbedSslNew(ssl);
     }
@@ -1661,17 +1670,18 @@ static int MbedSslStart(mbedtls_ssl_context* ssl)
     }
 #ifdef MBEDTLS_SSL_ALPN
     /* As in Mbed TLS. wolfSSL fails lists of near 64 KB with BUFFER_E. */
-    if (ret == 0 && !ssl->started &&
+    if (ret == 0 && ssl->state == MBEDTLS_SSL_HELLO_REQUEST &&
             ssl->conf->endpoint == MBEDTLS_SSL_IS_CLIENT &&
             MbedAlpnLen(ssl->conf) > MBEDTLS_SSL_OUT_CONTENT_LEN) {
         ret = MBEDTLS_ERR_SSL_BUFFER_TOO_SMALL;
     }
 #endif /* MBEDTLS_SSL_ALPN */
     if (ret == 0) {
-        if (!ssl->started) {
+        /* wolfSSL's steps are not Mbed TLS's: one state until it is over */
+        if (ssl->state == MBEDTLS_SSL_HELLO_REQUEST) {
             MbedDropTicket(ssl);
+            ssl->state = MBEDTLS_SSL_CLIENT_HELLO;
         }
-        ssl->started = 1;
         MbedIoStart(ssl);
     }
     return ret;
@@ -1713,13 +1723,22 @@ int mbedtls_ssl_handshake(mbedtls_ssl_context* ssl)
     if (ret != 0) {
         return ret;
     }
+    /* As in Mbed TLS, done once over. wolfSSL would resend a flushed ticket. */
+    if (mbedtls_ssl_is_handshake_over(ssl) &&
+            ssl->ssl->buffers.outputBuffer.length == 0) {
+        return 0;
+    }
     /* After a fatal alert, wolfSSL fails without sending the rest */
     if (MbedAlertPending(ssl->ssl)) {
         (void)SendBuffered(ssl->ssl);
     }
     ret = wolfSSL_negotiate(ssl->ssl);
-    if (ret == WOLFSSL_SUCCESS) {
+    /* As mbedtls_ssl_is_handshake_over(), even if the last message waits */
+    if (wolfSSL_is_init_finished(ssl->ssl)) {
+        ssl->state = MBEDTLS_SSL_HANDSHAKE_OVER;
         MbedPeerCertResumed(ssl);
+    }
+    if (ret == WOLFSSL_SUCCESS) {
         return 0;
     }
     /* As in Mbed TLS, the BIO's error until the fatal alert is sent */
@@ -1978,26 +1997,69 @@ int mbedtls_ssl_get_record_expansion(const mbedtls_ssl_context* ssl)
     return hdrSz + cipherExtraData(s);
 }
 
-/* As in Mbed TLS, after WANT_WRITE the next call sends only what is left */
-int mbedtls_ssl_send_alert_message(mbedtls_ssl_context* ssl,
-    unsigned char level, unsigned char message)
+/* A wolfSSL send function's error, kept in ssl->error as wolfSSL does */
+static int MbedSendErr(mbedtls_ssl_context* ssl, int ret)
+{
+    if (ret != 0) {
+        ssl->ssl->error = ret;
+        ret = MbedSslCallErr(ssl, WOLFSSL_FATAL_ERROR);
+    }
+    return ret;
+}
+
+/* Sends what is queued. As in Mbed TLS, the next write is new data. */
+static int MbedSendQueued(mbedtls_ssl_context* ssl)
+{
+    WOLFSSL* s = ssl->ssl;
+    int ret = SendBuffered(s);
+
+    if (ret == 0) {
+        s->buffers.prevSent = 0;
+        s->buffers.plainSz = 0;
+    }
+    return MbedSendErr(ssl, ret);
+}
+
+/* During the handshake, flush by continuing it, so that wolfSSL sees the
+ * pending message as sent */
+int mbedtls_ssl_flush_output(mbedtls_ssl_context* ssl)
 {
     WOLFSSL* s;
     int ret;
 
+    WOLFSSL_ENTER("mbedtls_ssl_flush_output");
+
+    if (ssl == NULL || ssl->f_send == NULL) {
+        return MBEDTLS_ERR_SSL_BAD_INPUT_DATA;
+    }
+    s = ssl->ssl;
+    if (s == NULL || s->buffers.outputBuffer.length == 0) {
+        return 0;
+    }
+    if (ssl->state == MBEDTLS_SSL_CLIENT_HELLO && !s->options.fatalAlert) {
+        ssl->flushing = 1;
+        ret = mbedtls_ssl_handshake(ssl);
+        ssl->flushing = 0;
+        /* Sent, and waiting for the peer */
+        return (ret == MBEDTLS_ERR_SSL_WANT_READ) ? 0 : ret;
+    }
+    return MbedSendQueued(ssl);
+}
+
+/* As in Mbed TLS, after WANT_WRITE the next call sends only what is left,
+ * even during the handshake */
+int mbedtls_ssl_send_alert_message(mbedtls_ssl_context* ssl,
+    unsigned char level, unsigned char message)
+{
     WOLFSSL_ENTER("mbedtls_ssl_send_alert_message");
 
     if (ssl == NULL || ssl->ssl == NULL) {
         return MBEDTLS_ERR_SSL_BAD_INPUT_DATA;
     }
-    s = ssl->ssl;
-    ret = (s->buffers.outputBuffer.length > 0) ? SendBuffered(s) :
-        SendAlert(s, level, message);
-    if (ret != 0) {
-        s->error = ret;
-        ret = MbedSslCallErr(ssl, WOLFSSL_FATAL_ERROR);
+    if (ssl->ssl->buffers.outputBuffer.length > 0) {
+        return MbedSendQueued(ssl);
     }
-    return ret;
+    return MbedSendErr(ssl, SendAlert(ssl->ssl, level, message));
 }
 
 /* Mbed TLS sends close_notify without waiting for the peer's reply */
