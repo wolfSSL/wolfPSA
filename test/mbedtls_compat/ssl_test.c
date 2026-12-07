@@ -1868,6 +1868,43 @@ static int PeersVersion(mbedtls_ssl_protocol_version version)
     return ok;
 }
 
+#ifdef MBEDTLS_SSL_PROTO_TLS1_2
+/* p's handshake is over with its TLS 1.2 Finished queued, which peer waits
+ * for. A flush sends the Finished once. */
+static int FlushFinished(Peer* p, Peer* peer)
+{
+    unsigned char buf[16];
+    int ok;
+
+    /* Room for the ChangeCipherSpec only */
+    p->sendRoom = 6;
+    ok = mbedtls_ssl_handshake(&p->ssl) == MBEDTLS_ERR_SSL_WANT_WRITE &&
+        StateIs(p, MBEDTLS_SSL_HANDSHAKE_OVER);
+    p->sendRoom = -1;
+    return ok && mbedtls_ssl_flush_output(&p->ssl) == 0 &&
+        mbedtls_ssl_handshake(&peer->ssl) == 0 &&
+        mbedtls_ssl_read(&p->ssl, buf, sizeof(buf)) ==
+            MBEDTLS_ERR_SSL_WANT_READ &&
+        p->tx->len == 0 &&
+        mbedtls_ssl_write(&p->ssl, (const unsigned char*)"hello", 5) == 5 &&
+        mbedtls_ssl_read(&peer->ssl, buf, sizeof(buf)) == 5 &&
+        memcmp(buf, "hello", 5) == 0;
+}
+
+static int FlushFinishedServer(void)
+{
+    int ok = PeersVersion(MBEDTLS_SSL_VERSION_TLS1_2) &&
+        mbedtls_ssl_handshake(&cli.ssl) == MBEDTLS_ERR_SSL_WANT_READ &&
+        mbedtls_ssl_handshake(&srv.ssl) == MBEDTLS_ERR_SSL_WANT_READ &&
+        mbedtls_ssl_handshake(&cli.ssl) == MBEDTLS_ERR_SSL_WANT_READ &&
+        FlushFinished(&srv, &cli);
+
+    PeerFree(&cli);
+    PeerFree(&srv);
+    return ok;
+}
+#endif /* MBEDTLS_SSL_PROTO_TLS1_2 */
+
 /* The server's fatal alert, in TLS 1.3 after the client's handshake */
 static int PeerAlert(mbedtls_ssl_protocol_version version)
 {
@@ -3617,6 +3654,25 @@ static int Tls12TicketOnAfterSet(void)
 {
     return Tls12Ticket(1, 0, 1);
 }
+
+/* A resumed client sends the last Finished */
+static int FlushFinishedResumed(void)
+{
+    mbedtls_ssl_session session;
+    int ok;
+
+    mbedtls_ssl_session_init(&session);
+    ok = PeersVersion(MBEDTLS_SSL_VERSION_TLS1_2) && ServerTickets() == 0 &&
+        Connected() && mbedtls_ssl_get_session(&cli.ssl, &session) == 0 &&
+        Restart(&session) &&
+        mbedtls_ssl_handshake(&cli.ssl) == MBEDTLS_ERR_SSL_WANT_READ &&
+        mbedtls_ssl_handshake(&srv.ssl) == MBEDTLS_ERR_SSL_WANT_READ &&
+        FlushFinished(&cli, &srv) && wolfSSL_session_reused(cli.ssl.ssl);
+    mbedtls_ssl_session_free(&session);
+    PeerFree(&cli);
+    PeerFree(&srv);
+    return ok;
+}
 #endif /* MBEDTLS_SSL_PROTO_TLS1_2 */
 
 #ifdef MBEDTLS_SSL_PROTO_TLS1_3
@@ -3707,12 +3763,50 @@ static int Tls13TicketFlush(void)
     ok = ok && mbedtls_ssl_flush_output(&srv.ssl) == 0 &&
         toClient.len > 0 && toClient.len == RecordSize(&toClient) &&
         mbedtls_ssl_handshake(&srv.ssl) == 0 &&
+        mbedtls_ssl_read(&srv.ssl, buf, sizeof(buf)) ==
+            MBEDTLS_ERR_SSL_WANT_READ &&
         toClient.len == RecordSize(&toClient) &&
         mbedtls_ssl_write(&srv.ssl, (const unsigned char*)"hello", 5) == 5 &&
         mbedtls_ssl_read(&cli.ssl, buf, sizeof(buf)) ==
             MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET &&
         mbedtls_ssl_read(&cli.ssl, buf, sizeof(buf)) == 5 &&
         memcmp(buf, "hello", 5) == 0;
+    PeerFree(&cli);
+    PeerFree(&srv);
+    return ok;
+}
+
+/* A write sends the server's queued ticket, and its own record is flushed.
+ * The ticket is sent once, and the next write is new data. */
+static int Tls13TicketWriteFlush(void)
+{
+    unsigned char buf[16];
+    int ok = PeersVersion(MBEDTLS_SSL_VERSION_TLS1_3) && ServerTickets() == 0 &&
+        mbedtls_ssl_handshake(&cli.ssl) == MBEDTLS_ERR_SSL_WANT_READ &&
+        mbedtls_ssl_handshake(&srv.ssl) == MBEDTLS_ERR_SSL_WANT_READ &&
+        mbedtls_ssl_handshake(&cli.ssl) == 0;
+
+    srv.sendErr = MBEDTLS_ERR_SSL_WANT_WRITE;
+    ok = ok && mbedtls_ssl_handshake(&srv.ssl) == MBEDTLS_ERR_SSL_WANT_WRITE;
+    srv.sendErr = 0;
+    if (ok) {
+        srv.sendRoom = (int)srv.ssl.ssl->buffers.outputBuffer.length;
+    }
+    ok = ok && mbedtls_ssl_write(&srv.ssl, (const unsigned char*)"hello",
+            5) == MBEDTLS_ERR_SSL_WANT_WRITE;
+    srv.sendRoom = -1;
+    ok = ok && mbedtls_ssl_flush_output(&srv.ssl) == 0 &&
+        mbedtls_ssl_read(&srv.ssl, buf, sizeof(buf)) ==
+            MBEDTLS_ERR_SSL_WANT_READ &&
+        mbedtls_ssl_write(&srv.ssl, (const unsigned char*)"world", 5) == 5 &&
+        mbedtls_ssl_read(&cli.ssl, buf, sizeof(buf)) ==
+            MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET &&
+        mbedtls_ssl_read(&cli.ssl, buf, sizeof(buf)) == 5 &&
+        memcmp(buf, "hello", 5) == 0 &&
+        mbedtls_ssl_read(&cli.ssl, buf, sizeof(buf)) == 5 &&
+        memcmp(buf, "world", 5) == 0 &&
+        mbedtls_ssl_read(&cli.ssl, buf, sizeof(buf)) ==
+            MBEDTLS_ERR_SSL_WANT_READ;
     PeerFree(&cli);
     PeerFree(&srv);
     return ok;
@@ -4846,6 +4940,9 @@ static const struct {
     { "flush after a write's WANT_WRITE", FlushOutput },
     { "flush during the handshake", FlushHandshake },
     { "flush during the handshake, send timeout", FlushHandshakeTimeout },
+#ifdef MBEDTLS_SSL_PROTO_TLS1_2
+    { "flush of a TLS 1.2 server's last Finished", FlushFinishedServer },
+#endif /* MBEDTLS_SSL_PROTO_TLS1_2 */
     { "flush of an alert before the handshake", FlushAlert },
     { "alert after a handshake message's WANT_WRITE", SendAlertFlight },
     { "alert after a write's WANT_WRITE", SendAlertAfterWrite },
@@ -4924,6 +5021,8 @@ static const struct {
         Tls12TicketOnAfter },
     { "TLS 1.2 tickets on after the session is set, resumed",
         Tls12TicketOnAfterSet },
+    { "flush of a resumed TLS 1.2 client's last Finished",
+        FlushFinishedResumed },
 #endif /* MBEDTLS_SSL_SESSION_TICKETS && MBEDTLS_SSL_PROTO_TLS1_2 */
 #if defined(MBEDTLS_SSL_SESSION_TICKETS) && defined(MBEDTLS_SSL_PROTO_TLS1_3)
     { "TLS 1.3 ticket read before data, saved and resumed",
@@ -4931,6 +5030,8 @@ static const struct {
     { "TLS 1.3 ticket not signaled", Tls13TicketNotSignaled },
     { "TLS 1.3 ticket with no lifetime not signaled", Tls13TicketNoLifetime },
     { "TLS 1.3 ticket flushed after WANT_WRITE", Tls13TicketFlush },
+    { "TLS 1.3 ticket sent by a write, then the write flushed",
+        Tls13TicketWriteFlush },
     { "TLS 1.3 ticket resumed with TLS 1.2 tickets off",
         Tls13TicketTls12Off },
 #ifdef MBEDTLS_SSL_SRV_C

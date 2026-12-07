@@ -357,10 +357,10 @@ TLS:
   once `mbedtls_ssl_is_handshake_over` returns 1, which can be before the
   last handshake message is all sent. Mbed TLS has a state for each
   handshake message.
-- During the handshake, `mbedtls_ssl_flush_output` goes on with the
-  handshake, as wolfSSL moves on from a message only after it sends it
-  itself. It receives nothing, and returns 0 once the handshake waits for
-  the peer.
+- Until the last handshake message is sent, `mbedtls_ssl_flush_output` goes
+  on with the handshake, as wolfSSL moves on from a message only after it
+  sends it itself. It receives nothing, and returns 0 once the handshake
+  waits for the peer.
 - The timers of `mbedtls_ssl_set_timer_cb` are used only for
   `mbedtls_ssl_conf_read_timeout`. Mbed TLS also uses them for DTLS
   retransmission.

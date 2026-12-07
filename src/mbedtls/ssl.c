@@ -2035,21 +2035,46 @@ static int MbedSendErr(mbedtls_ssl_context* ssl, int ret)
     return ret;
 }
 
-/* Sends what is queued. As in Mbed TLS, the next write is new data. */
-static int MbedSendQueued(mbedtls_ssl_context* ssl)
+/* As in Mbed TLS, the next write after a flush is new data */
+static int MbedFlushed(WOLFSSL* s, int ret)
 {
-    WOLFSSL* s = ssl->ssl;
-    int ret = SendBuffered(s);
-
     if (ret == 0) {
         s->buffers.prevSent = 0;
         s->buffers.plainSz = 0;
     }
-    return MbedSendErr(ssl, ret);
+    return ret;
 }
 
-/* During the handshake, flush by continuing it, so that wolfSSL sees the
- * pending message as sent */
+/* Sends what is queued */
+static int MbedSendQueued(mbedtls_ssl_context* ssl)
+{
+    return MbedSendErr(ssl, MbedFlushed(ssl->ssl, SendBuffered(ssl->ssl)));
+}
+
+/* wolfSSL's handshake has a message to send, mirroring ssl_in_handshake().
+ * The last msg can be queued after mbedtls_ssl_is_handshake_over(). */
+static int MbedHsSending(const mbedtls_ssl_context* ssl)
+{
+    const WOLFSSL* s = ssl->ssl;
+
+    if (s->options.fatalAlert || ssl->state == MBEDTLS_SSL_HELLO_REQUEST) {
+        return 0;
+    }
+    if (ssl->state == MBEDTLS_SSL_CLIENT_HELLO) {
+        return 1;
+    }
+    if (s->options.side == WOLFSSL_CLIENT_END) {
+        return !IsAtLeastTLSv1_3(s->version) &&
+            s->options.connectState < SECOND_REPLY_DONE;
+    }
+    if (IsAtLeastTLSv1_3(s->version)) {
+        return s->options.acceptState < TLS13_TICKET_SENT;
+    }
+    return s->options.acceptState < ACCEPT_THIRD_REPLY_DONE;
+}
+
+/* While wolfSSL's handshake has a message to send, flush by continuing it,
+ * so that wolfSSL sees the message as sent */
 int mbedtls_ssl_flush_output(mbedtls_ssl_context* ssl)
 {
     WOLFSSL* s;
@@ -2064,14 +2089,14 @@ int mbedtls_ssl_flush_output(mbedtls_ssl_context* ssl)
     if (s == NULL || s->buffers.outputBuffer.length == 0) {
         return 0;
     }
-    if (ssl->state == MBEDTLS_SSL_CLIENT_HELLO && !s->options.fatalAlert) {
-        ssl->flushing = 1;
-        ret = mbedtls_ssl_handshake(ssl);
-        ssl->flushing = 0;
-        /* Sent, and waiting for the peer */
-        return (ret == MBEDTLS_ERR_SSL_WANT_READ) ? 0 : ret;
+    if (!MbedHsSending(ssl)) {
+        return MbedSendQueued(ssl);
     }
-    return MbedSendQueued(ssl);
+    ssl->flushing = 1;
+    ret = mbedtls_ssl_handshake(ssl);
+    ssl->flushing = 0;
+    /* Sent, and waiting for the peer */
+    return MbedFlushed(s, (ret == MBEDTLS_ERR_SSL_WANT_READ) ? 0 : ret);
 }
 
 /* As in Mbed TLS, after WANT_WRITE the next call sends only what is left,
