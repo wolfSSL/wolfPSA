@@ -54,6 +54,10 @@
     #include <wolfcrypt/src/misc.c>
 #endif
 
+/* The 4.x functions, also in a library built with WOLFPSA_MBEDTLS_3 */
+#undef mbedtls_pk_parse_key
+#undef mbedtls_pk_parse_keyfile
+
 /* The generated crypto config must match the build's NO_FILESYSTEM */
 #if defined(MBEDTLS_FS_IO) == defined(NO_FILESYSTEM)
     #error "MBEDTLS_FS_IO must be defined exactly when NO_FILESYSTEM is not"

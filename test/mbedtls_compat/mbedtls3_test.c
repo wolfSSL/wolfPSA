@@ -44,7 +44,9 @@
 
 #define ARRAY_LEN(a) (sizeof(a) / sizeof((a)[0]))
 
-/* An application's RNG. Key generation does not use it. */
+/* An application's RNG, declared with 3.6's type. Key generation does not
+ * use it. */
+static mbedtls_f_rng_t TestRng;
 static int TestRng(void* p_rng, unsigned char* output, size_t len)
 {
     (void)p_rng;
@@ -849,6 +851,73 @@ static int PkParsedKeys(void)
     return ok;
 }
 
+/* The file in buf, with the NUL that Mbed TLS takes after PEM */
+static size_t ReadPem(const char* file, unsigned char* buf, size_t size)
+{
+    FILE* f;
+    size_t len = 0;
+
+    f = fopen(file, "rb");
+    if (f != NULL) {
+        len = fread(buf, 1, size - 1, f);
+        (void)fclose(f);
+        buf[len++] = '\0';
+    }
+    return len;
+}
+
+/* Counts its calls in p_rng and fails each */
+static int FailRng(void* p_rng, unsigned char* output, size_t len)
+{
+    (void)output;
+    (void)len;
+    (*(int*)p_rng)++;
+    return -1;
+}
+
+/* 3.6's forms, with an RNG they do not call. The calls fail to compile with
+ * 4.x's. */
+static int PkParseKeyRng(void)
+{
+    static const struct {
+        const char* file;
+        mbedtls_pk_type_t type;
+    } keys[] = {
+        { "server2.key", MBEDTLS_PK_RSA },
+        { "server5.key", MBEDTLS_PK_ECKEY }
+    };
+    mbedtls_f_rng_t* const rng = FailRng;
+    unsigned char pem[4096];
+    mbedtls_pk_context byBuf;
+    mbedtls_pk_context byFile;
+    size_t len;
+    size_t i;
+    int calls = 0;
+    int ok = 1;
+
+    for (i = 0; ok && i < ARRAY_LEN(keys); i++) {
+        mbedtls_pk_init(&byBuf);
+        mbedtls_pk_init(&byFile);
+        len = ReadPem(keys[i].file, pem, sizeof(pem));
+        ok = mbedtls_pk_parse_key(&byBuf, pem, len, NULL, 0, rng,
+                &calls) == 0 &&
+            mbedtls_pk_parse_keyfile(&byFile, keys[i].file, NULL, rng,
+                &calls) == 0 &&
+            mbedtls_pk_get_type(&byBuf) == keys[i].type &&
+            mbedtls_pk_get_type(&byFile) == keys[i].type &&
+            PkCanSign(&byBuf) && PkCanSign(&byFile);
+        mbedtls_pk_free(&byBuf);
+        mbedtls_pk_free(&byFile);
+    }
+    mbedtls_pk_init(&byBuf);
+    ok = ok && mbedtls_pk_parse_key(&byBuf, pem, 0, NULL, 0, rng,
+            &calls) == MBEDTLS_ERR_PK_KEY_INVALID_FORMAT &&
+        mbedtls_pk_parse_keyfile(&byBuf, "missing.key", NULL, rng,
+            &calls) == MBEDTLS_ERR_PK_FILE_IO_ERROR;
+    mbedtls_pk_free(&byBuf);
+    return ok && calls == 0;
+}
+
 /* As for a self-signed certificate */
 static int EcpGenKey(void)
 {
@@ -1249,6 +1318,35 @@ static int OidEcGrps(void)
         &pkAlgs[0], EcGrpOf, EcGrpOid);
 }
 
+static int ProfileHas(uint32_t mask, int id)
+{
+    return (mask & MBEDTLS_X509_ID_FLAG(id)) != 0;
+}
+
+/* Mbed TLS's values, which applications copy and change */
+static int CertProfilePredefined(void)
+{
+    const mbedtls_x509_crt_profile* def = &mbedtls_x509_crt_profile_default;
+    const mbedtls_x509_crt_profile* next = &mbedtls_x509_crt_profile_next;
+    const mbedtls_x509_crt_profile* suiteb = &mbedtls_x509_crt_profile_suiteb;
+    const mbedtls_x509_crt_profile* none = &mbedtls_x509_crt_profile_none;
+
+    return def->rsa_min_bitlen == 2048 && next->rsa_min_bitlen == 2048 &&
+        suiteb->rsa_min_bitlen == 0 &&
+        ProfileHas(def->allowed_mds, MBEDTLS_MD_SHA3_256) &&
+        !ProfileHas(def->allowed_mds, MBEDTLS_MD_SHA1) &&
+        !ProfileHas(next->allowed_mds, MBEDTLS_MD_SHA3_256) &&
+        def->allowed_pks == 0xFFFFFFF &&
+        ProfileHas(suiteb->allowed_pks, MBEDTLS_PK_ECDSA) &&
+        !ProfileHas(suiteb->allowed_pks, MBEDTLS_PK_RSA) &&
+        ProfileHas(def->allowed_curves, MBEDTLS_ECP_DP_SECP256R1) &&
+        !ProfileHas(def->allowed_curves, MBEDTLS_ECP_DP_SECP256K1) &&
+        ProfileHas(next->allowed_curves, MBEDTLS_ECP_DP_SECP256K1) &&
+        !ProfileHas(suiteb->allowed_curves, MBEDTLS_ECP_DP_SECP521R1) &&
+        none->allowed_mds == 0 && none->allowed_pks == 0 &&
+        none->allowed_curves == 0 && none->rsa_min_bitlen == UINT32_MAX;
+}
+
 #if defined(MBEDTLS_PK_WRITE_C)
 typedef int (*WriteKey)(const mbedtls_pk_context* ctx, unsigned char* buf,
     size_t size);
@@ -1298,10 +1396,10 @@ static int GenKeyWrite(void)
 #if defined(MBEDTLS_BASE64_C)
             mbedtls_pk_write_key_pem(&pk, pem, sizeof(pem)) == 0 &&
             mbedtls_pk_parse_key(&back, pem, strlen((char*)pem) + 1, NULL,
-                0) == 0 &&
+                0, TestRng, NULL) == 0 &&
 #else
             mbedtls_pk_parse_key(&back, der + sizeof(der) - len, (size_t)len,
-                NULL, 0) == 0 &&
+                NULL, 0, TestRng, NULL) == 0 &&
 #endif /* MBEDTLS_BASE64_C */
             mbedtls_pk_get_type(&back) == gens[i].type &&
             mbedtls_pk_write_key_der(&back, der, sizeof(der)) == len &&
@@ -1378,7 +1476,8 @@ static int PkWritePubkey(void)
     for (i = 0; ok && i < ARRAY_LEN(keys); i++) {
         mbedtls_pk_init(&pk);
         ok = (keys[i].prv ?
-            mbedtls_pk_parse_keyfile(&pk, keys[i].file, NULL) :
+            mbedtls_pk_parse_keyfile(&pk, keys[i].file, NULL, TestRng,
+                NULL) :
             mbedtls_pk_parse_public_keyfile(&pk, keys[i].file)) == 0;
         /* One byte short, then just enough */
         p = buf + keys[i].len - 1;
@@ -1443,6 +1542,7 @@ static const struct {
     { "pk_info_from_type", PkInfo },
     { "pk_setup", PkSetup },
     { "pk_ec and pk_rsa of parsed keys", PkParsedKeys },
+    { "pk_parse_key and pk_parse_keyfile with an RNG", PkParseKeyRng },
     { "ecp_gen_key", EcpGenKey },
     { "ecp_gen_key again and errors", EcpGenKeyAgain },
     { "ecp_gen_key and rsa_gen_key with each allocation failing",
@@ -1453,6 +1553,7 @@ static const struct {
     { "oid_get_numeric_string too small", OidNumericTooSmall },
     { "oid_get_pk_alg and oid_get_oid_by_pk_alg", OidPkAlgs },
     { "oid_get_ec_grp and oid_get_oid_by_ec_grp", OidEcGrps },
+    { "x509_crt_profile predefined profiles", CertProfilePredefined },
 #if defined(MBEDTLS_PK_WRITE_C)
     { "pk_write of generated keys", GenKeyWrite },
     { "pk_write with each allocation failing", PkWriteFailEachAlloc },

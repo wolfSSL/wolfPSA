@@ -86,8 +86,8 @@ void mbedtls_ssl_conf_max_version(mbedtls_ssl_config* conf, int major,
 
 #ifdef MBEDTLS_SSL_TLS_C
 /* wolfSSL draws its own random numbers */
-void mbedtls_ssl_conf_rng(mbedtls_ssl_config* conf,
-    int (*f_rng)(void*, unsigned char*, size_t), void* p_rng)
+void mbedtls_ssl_conf_rng(mbedtls_ssl_config* conf, mbedtls_f_rng_t* f_rng,
+    void* p_rng)
 {
     WOLFSSL_ENTER("mbedtls_ssl_conf_rng");
 
@@ -832,7 +832,7 @@ static int MbedEcpCurveId(mbedtls_ecp_group_id id)
 
 /* From wolfCrypt's RNG, as PSA keys: f_rng is not used */
 int mbedtls_ecp_gen_key(mbedtls_ecp_group_id grp_id, mbedtls_ecp_keypair* key,
-    int (*f_rng)(void*, unsigned char*, size_t), void* p_rng)
+    mbedtls_f_rng_t* f_rng, void* p_rng)
 {
     mbedtls_pk_context* ctx = (mbedtls_pk_context*)key;
     int curveId = MbedEcpCurveId(grp_id);
@@ -887,7 +887,7 @@ int mbedtls_ecp_gen_key(mbedtls_ecp_group_id grp_id, mbedtls_ecp_keypair* key,
 }
 #else
 int mbedtls_ecp_gen_key(mbedtls_ecp_group_id grp_id, mbedtls_ecp_keypair* key,
-    int (*f_rng)(void*, unsigned char*, size_t), void* p_rng)
+    mbedtls_f_rng_t* f_rng, void* p_rng)
 {
     (void)grp_id;
     (void)key;
@@ -904,9 +904,8 @@ size_t mbedtls_rsa_get_len(const mbedtls_rsa_context* ctx)
 
 #ifdef MBED_RSA_GEN
 /* From wolfCrypt's RNG, as PSA keys: f_rng is not used */
-int mbedtls_rsa_gen_key(mbedtls_rsa_context* ctx,
-    int (*f_rng)(void*, unsigned char*, size_t), void* p_rng,
-    unsigned int nbits, int exponent)
+int mbedtls_rsa_gen_key(mbedtls_rsa_context* ctx, mbedtls_f_rng_t* f_rng,
+    void* p_rng, unsigned int nbits, int exponent)
 {
     mbedtls_pk_context* pk = (mbedtls_pk_context*)ctx;
     unsigned char* der = NULL;
@@ -963,9 +962,8 @@ int mbedtls_rsa_gen_key(mbedtls_rsa_context* ctx,
         wolfPSA_MbedRet(ret, MBEDTLS_ERR_RSA_KEY_GEN_FAILED), der, len);
 }
 #else
-int mbedtls_rsa_gen_key(mbedtls_rsa_context* ctx,
-    int (*f_rng)(void*, unsigned char*, size_t), void* p_rng,
-    unsigned int nbits, int exponent)
+int mbedtls_rsa_gen_key(mbedtls_rsa_context* ctx, mbedtls_f_rng_t* f_rng,
+    void* p_rng, unsigned int nbits, int exponent)
 {
     (void)ctx;
     (void)f_rng;
@@ -1092,6 +1090,58 @@ int mbedtls_oid_get_oid_by_ec_grp(mbedtls_ecp_group_id grp_id,
 
     return MBED_ID_TO_OID(ecpGroups, (int)grp_id, oid, olen);
 }
+
+wc_static_assert(MBED_PK_ID_RSA == MBEDTLS_PK_RSA);
+
+/* Mbed TLS's predefined profiles, for 4.x too: the pk and curve ids are 3.6
+ * names */
+#ifdef HAVE_ECC
+    #define MBED_CURVE_FLAG(id) MBEDTLS_X509_ID_FLAG(id)
+#else
+    #define MBED_CURVE_FLAG(id) 0
+#endif /* HAVE_ECC */
+#define MBED_PROFILE_MDS (MBEDTLS_X509_ID_FLAG(MBEDTLS_MD_SHA256) | \
+    MBEDTLS_X509_ID_FLAG(MBEDTLS_MD_SHA384) | \
+    MBEDTLS_X509_ID_FLAG(MBEDTLS_MD_SHA512))
+#define MBED_PROFILE_CURVES (MBED_CURVE_FLAG(MBEDTLS_ECP_DP_SECP256R1) | \
+    MBED_CURVE_FLAG(MBEDTLS_ECP_DP_SECP384R1) | \
+    MBED_CURVE_FLAG(MBEDTLS_ECP_DP_SECP521R1) | \
+    MBED_CURVE_FLAG(MBEDTLS_ECP_DP_BP256R1) | \
+    MBED_CURVE_FLAG(MBEDTLS_ECP_DP_BP384R1) | \
+    MBED_CURVE_FLAG(MBEDTLS_ECP_DP_BP512R1))
+
+const mbedtls_x509_crt_profile mbedtls_x509_crt_profile_default = {
+    MBED_PROFILE_MDS | MBEDTLS_X509_ID_FLAG(MBEDTLS_MD_SHA3_256) |
+        MBEDTLS_X509_ID_FLAG(MBEDTLS_MD_SHA3_384) |
+        MBEDTLS_X509_ID_FLAG(MBEDTLS_MD_SHA3_512),
+    0xFFFFFFF,
+    MBED_PROFILE_CURVES,
+    2048
+};
+
+const mbedtls_x509_crt_profile mbedtls_x509_crt_profile_next = {
+    MBED_PROFILE_MDS,
+    0xFFFFFFF,
+    MBED_PROFILE_CURVES | MBED_CURVE_FLAG(MBEDTLS_ECP_DP_SECP256K1),
+    2048
+};
+
+const mbedtls_x509_crt_profile mbedtls_x509_crt_profile_suiteb = {
+    MBEDTLS_X509_ID_FLAG(MBEDTLS_MD_SHA256) |
+        MBEDTLS_X509_ID_FLAG(MBEDTLS_MD_SHA384),
+    MBEDTLS_X509_ID_FLAG(MBEDTLS_PK_ECDSA) |
+        MBEDTLS_X509_ID_FLAG(MBEDTLS_PK_ECKEY),
+    MBED_CURVE_FLAG(MBEDTLS_ECP_DP_SECP256R1) |
+        MBED_CURVE_FLAG(MBEDTLS_ECP_DP_SECP384R1),
+    0
+};
+
+const mbedtls_x509_crt_profile mbedtls_x509_crt_profile_none = {
+    0,
+    0,
+    0,
+    UINT32_MAX
+};
 #endif /* MBEDTLS_X509_CRT_PARSE_C */
 
 #endif /* WOLFSSL_PSA_ENGINE && WOLFPSA_MBEDTLS_COMPAT */
