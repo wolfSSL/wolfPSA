@@ -7,6 +7,10 @@
 set -u
 
 tests=${1:?usage: run.sh <libgit2_tests>}
+if ! command -v curl > /dev/null; then
+    echo "curl not found"
+    exit 1
+fi
 skip=
 while read -r suite url; do
     case $suite in

@@ -6,7 +6,7 @@ online::badssl      https://self-signed.badssl.com/
 online::clone       https://github.com/libgit2/TestGitRepository
 online::clone       https://gitlab.com/
 online::clone       https://dev.azure.com/libgit2/test/_git/test
-online::clone       https://chromium.googlesource.com/
+online::clone       https://chromium.googlesource.com/external/github.com/sergi/go-diff
 online::customcert  https://test.libgit2.org:1443/
 online::customcert  https://test.libgit2.org:2443/
 online::customcert  https://test.libgit2.org:3443/
