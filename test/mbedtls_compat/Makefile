@@ -163,6 +163,24 @@ LIBGIT2_OPTS := -DCMAKE_BUILD_TYPE=Debug -DBUILD_SHARED_LIBS=OFF \
 	-DMBEDX509_LIBRARY=$(LIBGIT2_LIB)/libmbedx509.a \
 	-DMBEDCRYPTO_LIBRARY=$(LIBGIT2_LIB)/libmbedcrypto.a
 
+# curl's test suite on its Mbed TLS backend, with curl's optional libraries
+# off
+CURL_URL := https://github.com/curl/curl.git
+CURL_REF := curl-8_23_0
+CURL_SRC := $(BUILD_DIR)/curl/src
+CURL_STAMP := $(CURL_SRC)-$(CURL_REF)
+CURL_BUILD := $(BUILD_DIR)/curl/build
+CURL_OPTS := -DCMAKE_BUILD_TYPE=Debug -DENABLE_DEBUG=ON \
+	-DENABLE_CURLDEBUG=ON -DBUILD_SHARED_LIBS=OFF -DCURL_USE_MBEDTLS=ON \
+	-DCURL_USE_PKGCONFIG=OFF -DCURL_USE_LIBPSL=OFF -DCURL_USE_LIBSSH2=OFF \
+	-DUSE_LIBIDN2=OFF -DUSE_NGHTTP2=OFF -DCURL_ZLIB=OFF -DCURL_BROTLI=OFF \
+	-DCURL_ZSTD=OFF -DCURL_DISABLE_LDAP=ON \
+	-DMBEDTLS_INCLUDE_DIR=$(WOLFPSA_PATH)/wolfpsa/mbedtls_compat \
+	-DMBEDTLS_LIBRARY=$(WOLFPSA_LIB) -DMBEDX509_LIBRARY=$(WOLFPSA_LIB) \
+	-DMBEDCRYPTO_LIBRARY=$(WOLFPSA_LIB)
+# runtests.pl options: no valgrind, and not test 313, which needs a CRL
+CURL_TFLAGS := -n !313
+
 # $(call run_suite,title,check.py options) runs the suite $< from the clone's
 # tests/, for the .data's ../framework/data_files paths. check.py compares
 # each case with cases.txt, and the exit status with the outcomes.
@@ -217,7 +235,7 @@ export ASAN_OPTIONS := $(if $(ASAN_OPTIONS),$(ASAN_OPTIONS):)$(ASAN_LINK_ORDER)
 export PYTHONDONTWRITEBYTECODE := 1
 
 .PHONY: test unit programs suite suite-ref suite-patch freertos libgit2 \
-	data-check wolfssl-check FORCE
+	curl data-check wolfssl-check FORCE
 
 # Everything that tests wolfPSA
 test: unit programs suite
@@ -248,6 +266,10 @@ freertos: $(FREERTOS_DEMO) $(FREERTOS_CERTS)
 # uses to skip the suites whose servers are down.
 libgit2: $(LIBGIT2_TESTS)
 	sh $(CURDIR)/libgit2/run.sh $<
+
+# curl's test-ci target, needs perl and stunnel
+curl: $(CURL_BUILD)/src/curl
+	TFLAGS='$(CURL_TFLAGS)' cmake --build $(CURL_BUILD) --target test-ci
 
 # Saves the clone's changes to mbedtls.patch, below its license lines. A
 # clone that only unit or programs used has none.
@@ -407,6 +429,18 @@ $(LIBGIT2_BUILD)/configured: $(LIBGIT2_STAMP) $(LIBGIT2_MBEDTLS) Makefile
 $(LIBGIT2_TESTS): $(LIBGIT2_BUILD)/configured FORCE
 	rm -f $@
 	+cmake --build $(LIBGIT2_BUILD) --target libgit2_tests
+
+$(CURL_STAMP):
+	$(call clone,$(CURL_SRC),$(CURL_URL),$(CURL_REF))
+	touch $@
+
+# Configured again for a new library, whose options can change LAYER_FLAGS
+$(CURL_BUILD)/CMakeCache.txt: $(CURL_STAMP) $(WOLFPSA_LIB) Makefile
+	cmake -S $(CURL_SRC) -B $(@D) $(CURL_OPTS) $(call cmake_layer,C)
+
+# CMake tracks the sources and libwolfpsa.a
+$(CURL_BUILD)/src/curl: $(CURL_BUILD)/CMakeCache.txt FORCE
+	+cmake --build $(CURL_BUILD) --target all testdeps
 
 # configure refuses a clone that is configured in place. autogen.sh only adds
 # files git ignores.
