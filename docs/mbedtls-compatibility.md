@@ -86,6 +86,10 @@ TLS:
   `mbedtls_ssl_ciphersuite_from_id`, `mbedtls_ssl_ciphersuite_from_string`,
   `mbedtls_ssl_ciphersuite_get_name`, `mbedtls_ssl_ciphersuite_get_id`
 - `mbedtls_ssl_session_*`: init, free, save, load
+- For applications that use Mbed TLS internals: the `state` field of
+  `mbedtls_ssl_context`, and `mbedtls_ssl_flush_output` and
+  `mbedtls_ssl_ciphersuite_uses_psk`. As with Mbed TLS, which has them only
+  in its library headers, applications declare the two functions.
 - `mbedtls_ssl_conf_max_frag_len` and
   `mbedtls_ssl_get_max_out_record_payload`, with
   `MBEDTLS_SSL_MAX_FRAGMENT_LENGTH`
@@ -348,6 +352,15 @@ TLS:
   Mbed TLS leaves the connection as it was.
 - `mbedtls_ssl_ciphersuite_t` has the ID, name and TLS versions only, not the
   cipher, MAC, key exchange or flags.
+- The `state` field is `MBEDTLS_SSL_HELLO_REQUEST` before the handshake,
+  `MBEDTLS_SSL_CLIENT_HELLO` while it runs and `MBEDTLS_SSL_HANDSHAKE_OVER`
+  once `mbedtls_ssl_is_handshake_over` returns 1, which can be before the
+  last handshake message is all sent. Mbed TLS has a state for each
+  handshake message.
+- Until the last handshake message is sent, `mbedtls_ssl_flush_output` goes
+  on with the handshake, as wolfSSL moves on from a message only after it
+  sends it itself. It receives nothing, and returns 0 once the handshake
+  waits for the peer.
 - The timers of `mbedtls_ssl_set_timer_cb` are used only for
   `mbedtls_ssl_conf_read_timeout`. Mbed TLS also uses them for DTLS
   retransmission.
