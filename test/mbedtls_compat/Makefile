@@ -205,8 +205,6 @@ IXWEBSOCKET_OPTS := -DCMAKE_BUILD_TYPE=Debug -DUSE_TLS=ON -DUSE_MBED_TLS=ON \
 	-DUSE_TEST=ON -DUSE_ZLIB=OFF -DMBEDTLS_FOUND=ON \
 	-DMBEDTLS_INCLUDE_DIRS=$(WOLFPSA_PATH)/wolfpsa/mbedtls_compat \
 	-DMBEDTLS_LIBRARIES=$(WOLFPSA_LIB)
-# ctest options: not IXSocketMbedTLSWriteTest, which needs TLS 1.2 PSK
-IXWEBSOCKET_CTEST := --output-on-failure -E '^IXSocketMbedTLSWriteTest$$'
 
 # $(call run_suite,title,check.py options) runs the suite $< from the clone's
 # tests/, for the .data's ../framework/data_files paths. check.py compares
@@ -302,7 +300,7 @@ curl: $(CURL_BUILD)/src/curl
 ixwebsocket: $(IXWEBSOCKET_TESTS)
 	@fails=0; for b in $(IXWEBSOCKET_BUILDS); do \
 		echo "IXWebSocket, $$(basename $$b) API"; \
-		ctest --test-dir $$b $(IXWEBSOCKET_CTEST) || \
+		ctest --test-dir $$b --output-on-failure || \
 			fails=$$((fails + 1)); \
 	done; \
 	[ $$fails -eq 0 ]

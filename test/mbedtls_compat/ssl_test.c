@@ -1563,6 +1563,29 @@ static int ReadWrite(void)
     return ok;
 }
 
+/* A context moved after the handshake, its old place cleared */
+static int ContextMoved(void)
+{
+    static const unsigned char hello[] = "hello";
+    mbedtls_ssl_context moved;
+    unsigned char buf[16];
+    int ok = Connect(MBEDTLS_SSL_VERIFY_NONE) == 0;
+
+    if (ok) {
+        moved = cli.ssl;
+        mbedtls_ssl_init(&cli.ssl);
+        ok = mbedtls_ssl_write(&moved, hello, 5) == 5 &&
+            mbedtls_ssl_read(&srv.ssl, buf, sizeof(buf)) == 5 &&
+            mbedtls_ssl_write(&srv.ssl, hello, 5) == 5 &&
+            mbedtls_ssl_read(&moved, buf, sizeof(buf)) == 5 &&
+            memcmp(buf, hello, 5) == 0;
+        cli.ssl = moved;
+    }
+    PeerFree(&cli);
+    PeerFree(&srv);
+    return ok;
+}
+
 /* The rest of a record read in part is pending, a record not read yet is not */
 static int CheckPending(void)
 {
@@ -5715,6 +5738,7 @@ static const struct {
     { "peer certificate allocation failures, VERIFY_NONE",
         PeerCertNoMemory },
     { "write and read", ReadWrite },
+    { "context moved after the handshake", ContextMoved },
     { "data pending", CheckPending },
     { "zero-length write", WriteZero },
     { "EOF without close_notify", ReadEof },
