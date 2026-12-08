@@ -32,13 +32,13 @@ of the TF-PSA-Crypto parts that every build has. See
   cross-signed root. This needs `WOLFSSL_ALT_CERT_CHAINS`, which wolfPSA's
   `user_settings.h` defines. A build with its own `USER_SETTINGS_PATH`
   defines it too.
-- TLS 1.3 offers the ML-KEM hybrid groups first: X25519MLKEM768, then
-  SecP384r1MLKEM1024 and SecP256r1MLKEM768. A client sends an X25519MLKEM768
-  key share, so a server that has it needs no HelloRetryRequest. This needs
-  `WOLFSSL_PQC_HYBRIDS`, which wolfPSA's `user_settings.h` defines. A build
-  with its own `USER_SETTINGS_PATH` defines it too. Without it, ML-KEM is
-  offered only on its own, which browsers and OpenSSL do not offer by
-  default.
+- TLS 1.3 offers the ML-KEM hybrid groups first, and not ML-KEM on its own.
+  A client sends an X25519MLKEM768 key share, so a server that has it needs
+  no HelloRetryRequest. This needs `WOLFSSL_PQC_HYBRIDS` and
+  `WOLFSSL_TLS_NO_MLKEM_STANDALONE`, which wolfPSA's `user_settings.h`
+  defines, as wolfSSL's configure does. A build with its own
+  `USER_SETTINGS_PATH` and without `WOLFSSL_PQC_HYBRIDS` offers ML-KEM only
+  on its own, which browsers and OpenSSL do not offer by default.
 - The X.509 API needs wolfCrypt's certificate parsing: without it (`NO_ASN`
   or `NO_CERTS`), `MBEDTLS_X509_CRT_PARSE_C` is not defined.
 - `mbedtls_ssl_session_save` and `mbedtls_ssl_session_load` need
