@@ -167,6 +167,8 @@
 #define HAVE_ENCRYPT_THEN_MAC
 #define HAVE_SERVER_RENEGOTIATION_INFO
 #define WOLFSSL_TLS13
+/* X25519MLKEM768 and the other ML-KEM hybrid groups */
+#define WOLFSSL_PQC_HYBRIDS
 #define NO_OLD_TLS
 #define NO_DES3_TLS_SUITES
 #define NO_PSK

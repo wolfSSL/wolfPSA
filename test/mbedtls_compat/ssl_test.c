@@ -121,6 +121,8 @@
 #define LONG_WAIT_MS 1000
 /* A record header and the start of its data */
 #define PARTIAL_RECORD_SZ 8
+/* The start of a HelloRetryRequest's random, RFC 8446 4.1.3 */
+#define HRR_RANDOM "\xCF\x21\xAD\x74\xE5\x9A\x61\x11"
 /* A wait, and a signal during it, in ms */
 #define SIGNAL_WAIT_MS 300
 #define SIGNAL_AT_MS 200
@@ -2350,9 +2352,6 @@ static int AlpnTls13(void)
 }
 
 #if defined(PSA_WANT_ECC_SECP_R1_256) && defined(PSA_WANT_ECC_SECP_R1_384)
-/* The start of a HelloRetryRequest's random, RFC 8446 4.1.3 */
-#define HRR_RANDOM "\xCF\x21\xAD\x74\xE5\x9A\x61\x11"
-
 /* The server picks again from the ClientHello after a HelloRetryRequest */
 static int AlpnRetry(void)
 {
@@ -2885,6 +2884,32 @@ static int VersionRanges(void)
 }
 #undef V12
 #undef V13
+
+#if defined(MBEDTLS_SSL_PROTO_TLS1_3) && defined(WOLFSSL_PQC_HYBRIDS) && \
+    defined(HAVE_CURVE25519)
+static int GroupIs(const Peer* p, const char* want)
+{
+    const char* name = wolfSSL_get_curve_name(p->ssl.ssl);
+
+    return name != NULL && strcmp(name, want) == 0;
+}
+
+/* The client's first key share is a hybrid, which the server takes */
+static int HybridKeyShare(void)
+{
+    int s;
+    int ok = PeersVersion(MBEDTLS_SSL_VERSION_TLS1_3) &&
+        mbedtls_ssl_handshake(&cli.ssl) == MBEDTLS_ERR_SSL_WANT_READ &&
+        mbedtls_ssl_handshake(&srv.ssl) == MBEDTLS_ERR_SSL_WANT_READ &&
+        !PipeHas(&toClient, HRR_RANDOM) &&
+        Handshake(&s) == 0 && s == 0 &&
+        GroupIs(&cli, "X25519MLKEM768") && GroupIs(&srv, "X25519MLKEM768");
+
+    PeerFree(&cli);
+    PeerFree(&srv);
+    return ok;
+}
+#endif /* MBEDTLS_SSL_PROTO_TLS1_3 && WOLFSSL_PQC_HYBRIDS && HAVE_CURVE25519 */
 
 /* VERIFY_NONE needs no host name */
 static int AuthmodeNoneAfterSetup(void)
@@ -4651,6 +4676,10 @@ static const struct {
     { "bad version range at setup", VersionsAtSetup },
     { "bad version range set after setup", VersionsAfterSetup },
     { "version ranges", VersionRanges },
+#if defined(MBEDTLS_SSL_PROTO_TLS1_3) && defined(WOLFSSL_PQC_HYBRIDS) && \
+    defined(HAVE_CURVE25519)
+    { "hybrid key share, TLS 1.3", HybridKeyShare },
+#endif /* MBEDTLS_SSL_PROTO_TLS1_3 && WOLFSSL_PQC_HYBRIDS && HAVE_CURVE25519 */
     { "VERIFY_NONE set after setup, no host name", AuthmodeNoneAfterSetup },
     { "session resumed, REQUIRED", ResumeRequired },
     { "session resumed, OPTIONAL", ResumeOptional },
