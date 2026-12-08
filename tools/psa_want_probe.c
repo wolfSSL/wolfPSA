@@ -378,6 +378,24 @@ __WPSA_EMIT__MBEDTLS_SSL_KEYING_MATERIAL_EXPORT
 #if defined(HAVE_ALPN)
 __WPSA_EMIT__MBEDTLS_SSL_ALPN
 #endif /* HAVE_ALPN */
+/* TLS_PSK_WITH_* suites need WOLFSSL_STATIC_PSK, ECDHE_PSK an EC group. The
+ * PSK callbacks also apply to TLS 1.3, which needs WOLFSSL_DEF_PSK_CIPHER,
+ * TLS_AES_128_GCM_SHA256 by default. */
+#if !defined(NO_PSK) && (!defined(WOLFSSL_TLS13) || \
+    defined(WOLFSSL_DEF_PSK_CIPHER) || (defined(HAVE_AESGCM) && \
+    defined(WOLFSSL_AES_128) && !defined(NO_SHA256)))
+#if !defined(WOLFSSL_NO_TLS12) && defined(WOLFSSL_STATIC_PSK)
+__WPSA_EMIT__MBEDTLS_KEY_EXCHANGE_PSK_ENABLED
+#endif /* !WOLFSSL_NO_TLS12 && WOLFSSL_STATIC_PSK */
+#if !defined(WOLFSSL_NO_TLS12) && (defined(HAVE_ECC) || \
+    defined(HAVE_CURVE25519) || defined(HAVE_CURVE448))
+__WPSA_EMIT__MBEDTLS_KEY_EXCHANGE_ECDHE_PSK_ENABLED
+#endif /* !WOLFSSL_NO_TLS12 && (HAVE_ECC || CURVE25519 || CURVE448) */
+#if defined(WOLFSSL_TLS13)
+__WPSA_EMIT__MBEDTLS_SSL_TLS1_3_KEY_EXCHANGE_MODE_PSK_ENABLED
+__WPSA_EMIT__MBEDTLS_SSL_TLS1_3_KEY_EXCHANGE_MODE_PSK_EPHEMERAL_ENABLED
+#endif /* WOLFSSL_TLS13 */
+#endif /* !NO_PSK && a TLS 1.3 PSK suite */
 /* A TLS 1.3 ticket is signaled from wolfSSL's session cache callback */
 #if defined(HAVE_SESSION_TICKET) && defined(HAVE_EXT_CACHE) && \
     !defined(NO_SESSION_CACHE)

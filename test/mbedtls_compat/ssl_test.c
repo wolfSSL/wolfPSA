@@ -2057,6 +2057,17 @@ static int Connected(void)
     return Handshake(&s) == 0 && s == 0;
 }
 
+/* The client's result after the server's fatal alert */
+static int ClientAlerted(int ret, unsigned char code)
+{
+    WOLFSSL_ALERT_HISTORY alerts;
+
+    return ret == MBEDTLS_ERR_SSL_FATAL_ALERT_MESSAGE &&
+        wolfSSL_get_alert_history(cli.ssl.ssl, &alerts) == WOLFSSL_SUCCESS &&
+        alerts.last_rx.level == MBEDTLS_SSL_ALERT_LEVEL_FATAL &&
+        alerts.last_rx.code == code;
+}
+
 /* The most a record adds with each suite: the 5-byte header, then */
 static const struct {
     int suite;
@@ -2556,12 +2567,7 @@ static int AlpnConf(Peer* p, const char* const* protos)
 /* The client's result after the server's no_application_protocol alert */
 static int AlpnAlert(int ret)
 {
-    WOLFSSL_ALERT_HISTORY alerts;
-
-    return ret == MBEDTLS_ERR_SSL_FATAL_ALERT_MESSAGE &&
-        wolfSSL_get_alert_history(cli.ssl.ssl, &alerts) == WOLFSSL_SUCCESS &&
-        alerts.last_rx.level == MBEDTLS_SSL_ALERT_LEVEL_FATAL &&
-        alerts.last_rx.code == MBEDTLS_SSL_ALERT_MSG_NO_APPLICATION_PROTOCOL;
+    return ClientAlerted(ret, MBEDTLS_SSL_ALERT_MSG_NO_APPLICATION_PROTOCOL);
 }
 
 /* The server's BIO blocks during the alert, then sends it or fails */
@@ -3972,6 +3978,507 @@ static int ServerTicketsCb(void)
 #endif /* MBEDTLS_SSL_PROTO_TLS1_3 */
 #endif /* MBEDTLS_SSL_SESSION_TICKETS */
 
+#if defined(MBEDTLS_SSL_HANDSHAKE_WITH_PSK_ENABLED) && \
+    defined(MBEDTLS_SSL_SRV_C)
+#define PSK_ID "Client_identity"
+#define PSK_KEY "0123456789abcdef"
+#define OTHER_PSK_KEY "fedcba9876543210"
+/* Longer than MBEDTLS_PSK_MAX_LEN */
+#define LONG_PSK_KEY "0123456789abcdef0123456789abcdef0123456789abcdef0"
+
+#ifdef MBEDTLS_SSL_PROTO_TLS1_2
+/* As apps do, a TLS 1.2 client takes PSK suites only. Else a server with a
+ * certificate can pick another suite. */
+static const int pskSuite[] = { MBEDTLS_TLS_PSK_WITH_AES_128_GCM_SHA256, 0 };
+#endif /* MBEDTLS_SSL_PROTO_TLS1_2 */
+
+/* What the server's PSK callback saw, and the PSK it sets */
+typedef struct {
+    int calls;
+    const mbedtls_ssl_context* ssl;
+    char identity[sizeof(PSK_ID)];
+    const char* key; /* NULL to set none */
+    int setRet; /* of mbedtls_ssl_set_hs_psk() */
+    int ret;
+} PskLookup;
+
+static int PskLookupCb(void* ctx, mbedtls_ssl_context* ssl,
+    const unsigned char* identity, size_t len)
+{
+    PskLookup* l = (PskLookup*)ctx;
+
+    l->calls++;
+    l->ssl = ssl;
+    if (len < sizeof(l->identity)) {
+        memcpy(l->identity, identity, len);
+        l->identity[len] = '\0';
+    }
+    if (l->key != NULL) {
+        l->setRet = mbedtls_ssl_set_hs_psk(ssl, (const unsigned char*)l->key,
+            strlen(l->key));
+    }
+    return l->ret;
+}
+
+static int ConfPsk(Peer* p, const char* key)
+{
+    return mbedtls_ssl_conf_psk(&p->conf, (const unsigned char*)key,
+        strlen(key), (const unsigned char*)PSK_ID, strlen(PSK_ID));
+}
+
+/* A client with VERIFY_REQUIRED and no host name, set up before its PSK */
+static int PskClient(mbedtls_ssl_protocol_version version)
+{
+    int ok = PeerNew(&cli, MBEDTLS_SSL_IS_CLIENT,
+            MBEDTLS_SSL_VERIFY_REQUIRED, 0, NULL) == 0 &&
+        ConfPsk(&cli, PSK_KEY) == 0;
+
+    if (ok) {
+        mbedtls_ssl_conf_min_tls_version(&cli.conf, version);
+        mbedtls_ssl_conf_max_tls_version(&cli.conf, version);
+    #ifdef MBEDTLS_SSL_PROTO_TLS1_2
+        if (version == MBEDTLS_SSL_VERSION_TLS1_2) {
+            mbedtls_ssl_conf_ciphersuites(&cli.conf, pskSuite);
+        }
+    #endif /* MBEDTLS_SSL_PROTO_TLS1_2 */
+    }
+    return ok;
+}
+
+/* And a server with VERIFY_REQUIRED and its certificate, without a PSK */
+static int PskPeers(mbedtls_ssl_protocol_version version)
+{
+    return PskClient(version) &&
+        PeerNew(&srv, MBEDTLS_SSL_IS_SERVER, MBEDTLS_SSL_VERIFY_REQUIRED, 0,
+            NULL) == 0;
+}
+
+/* Data both ways. As in Mbed TLS, no certificate, and verify results of 0
+ * with VERIFY_REQUIRED. */
+static int PskConnected(void)
+{
+    unsigned char buf[8];
+
+    return HandshakeIo() &&
+        mbedtls_ssl_write(&srv.ssl, (const unsigned char*)"hi", 2) == 2 &&
+        mbedtls_ssl_read(&cli.ssl, buf, sizeof(buf)) == 2 &&
+        mbedtls_ssl_get_peer_cert(&cli.ssl) == NULL &&
+        mbedtls_ssl_get_verify_result(&cli.ssl) == 0 &&
+        mbedtls_ssl_get_verify_result(&srv.ssl) == 0;
+}
+
+#ifdef MBEDTLS_SSL_PROTO_TLS1_2
+/* Those wolfSSL is built without are skipped */
+static const int pskSuites[] = {
+    MBEDTLS_TLS_PSK_WITH_AES_128_GCM_SHA256,
+    MBEDTLS_TLS_PSK_WITH_AES_256_GCM_SHA384,
+    MBEDTLS_TLS_PSK_WITH_AES_128_CCM_8,
+    MBEDTLS_TLS_PSK_WITH_AES_128_CBC_SHA,
+    MBEDTLS_TLS_PSK_WITH_CHACHA20_POLY1305_SHA256,
+    MBEDTLS_TLS_ECDHE_PSK_WITH_AES_128_CBC_SHA256,
+    MBEDTLS_TLS_ECDHE_PSK_WITH_CHACHA20_POLY1305_SHA256
+};
+
+static int PskTls12Suite(int suite)
+{
+    const int suites[] = { suite, 0 };
+    int ok = PskPeers(MBEDTLS_SSL_VERSION_TLS1_2) &&
+        ConfPsk(&srv, PSK_KEY) == 0;
+
+    if (ok) {
+        mbedtls_ssl_conf_ciphersuites(&cli.conf, suites);
+        ok = PskConnected() &&
+            mbedtls_ssl_get_ciphersuite_id_from_ssl(&cli.ssl) == suite;
+    }
+    if (!ok) {
+        printf("FAIL: %s\n", mbedtls_ssl_get_ciphersuite_name(suite));
+    }
+    PeerFree(&cli);
+    PeerFree(&srv);
+    return ok;
+}
+
+/* The suites are listed, as in Mbed TLS */
+static int PskTls12(void)
+{
+    size_t i;
+    int ok = mbedtls_ssl_get_ciphersuite_id(
+        "TLS-PSK-WITH-AES-128-GCM-SHA256") ==
+        MBEDTLS_TLS_PSK_WITH_AES_128_GCM_SHA256;
+
+    for (i = 0; ok && i < sizeof(pskSuites) / sizeof(pskSuites[0]); i++) {
+        ok = mbedtls_ssl_ciphersuite_from_id(pskSuites[i]) == NULL ||
+            PskTls12Suite(pskSuites[i]);
+    }
+    return ok;
+}
+
+/* As in Mbed TLS, the server alerts on an identity that is not its config's,
+ * or that its callback l rejects */
+static int PskUnknownOf(PskLookup* l)
+{
+    int s = 0;
+    int c;
+    int ok = PskPeers(MBEDTLS_SSL_VERSION_TLS1_2) &&
+        mbedtls_ssl_conf_psk(&srv.conf, (const unsigned char*)PSK_KEY,
+            strlen(PSK_KEY), (const unsigned char*)"other", 5) == 0;
+
+    if (ok && l != NULL) {
+        mbedtls_ssl_conf_psk_cb(&srv.conf, PskLookupCb, l);
+    }
+    if (ok) {
+        c = Handshake(&s);
+        ok = s == MBEDTLS_ERR_SSL_UNKNOWN_IDENTITY &&
+            ClientAlerted(c, MBEDTLS_SSL_ALERT_MSG_UNKNOWN_PSK_IDENTITY);
+    }
+    PeerFree(&cli);
+    PeerFree(&srv);
+    return ok;
+}
+
+static int PskUnknownTls12(void)
+{
+    PskLookup l;
+
+    memset(&l, 0, sizeof(l));
+    l.ret = MBEDTLS_ERR_SSL_UNKNOWN_IDENTITY;
+    return PskUnknownOf(NULL) && PskUnknownOf(&l) && l.calls == 1;
+}
+
+/* A session from a PSK handshake resumes, with its verify result */
+static int PskResumeTls12(void)
+{
+    mbedtls_ssl_session session;
+    int ok = PskPeers(MBEDTLS_SSL_VERSION_TLS1_2) &&
+        ConfPsk(&srv, PSK_KEY) == 0 && PskConnected();
+
+    mbedtls_ssl_session_init(&session);
+    ok = ok && mbedtls_ssl_get_session(&cli.ssl, &session) == 0 &&
+        mbedtls_ssl_session_reset(&cli.ssl) == 0 &&
+        mbedtls_ssl_session_reset(&srv.ssl) == 0 &&
+        mbedtls_ssl_set_session(&cli.ssl, &session) == 0;
+    if (ok) {
+        memset(&toClient, 0, sizeof(toClient));
+        memset(&toServer, 0, sizeof(toServer));
+        ok = PskConnected() && wolfSSL_session_reused(cli.ssl.ssl) &&
+            wolfSSL_session_reused(srv.ssl.ssl);
+    }
+    mbedtls_ssl_session_free(&session);
+    PeerFree(&cli);
+    PeerFree(&srv);
+    return ok;
+}
+
+/* A PSK suite, then a certificate one */
+static const int mixedSuites[] = {
+    MBEDTLS_TLS_PSK_WITH_AES_128_GCM_SHA256,
+    MBEDTLS_TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256, 0
+};
+
+/* As in Mbed TLS, a client without a PSK leaves PSK suites out of its list,
+ * so a server that prefers them picks the other */
+static int PskSuiteNotOffered(void)
+{
+    int s = 0;
+    int ok = PeerNew(&cli, MBEDTLS_SSL_IS_CLIENT,
+            MBEDTLS_SSL_VERIFY_REQUIRED, 1, HOST_NAME) == 0 &&
+        PeerNew(&srv, MBEDTLS_SSL_IS_SERVER, MBEDTLS_SSL_VERIFY_NONE, 0,
+            NULL) == 0 &&
+        ConfPsk(&srv, PSK_KEY) == 0;
+
+    if (ok) {
+        mbedtls_ssl_conf_max_tls_version(&cli.conf,
+            MBEDTLS_SSL_VERSION_TLS1_2);
+        mbedtls_ssl_conf_ciphersuites(&cli.conf, mixedSuites);
+        mbedtls_ssl_conf_ciphersuites(&srv.conf, mixedSuites);
+        ok = Handshake(&s) == 0 && s == 0 &&
+            mbedtls_ssl_get_ciphersuite_id_from_ssl(&cli.ssl) ==
+                mixedSuites[1];
+    }
+    PeerFree(&cli);
+    PeerFree(&srv);
+    return ok;
+}
+#endif /* MBEDTLS_SSL_PROTO_TLS1_2 */
+
+#ifdef MBEDTLS_SSL_PROTO_TLS1_3
+/* wolfSSL takes a PSK with TLS1-3-AES-128-GCM-SHA256 */
+static int PskTls13(void)
+{
+    int ok = PskPeers(MBEDTLS_SSL_VERSION_TLS1_3) &&
+        ConfPsk(&srv, PSK_KEY) == 0 && PskConnected() &&
+        mbedtls_ssl_get_ciphersuite_id_from_ssl(&cli.ssl) ==
+            MBEDTLS_TLS1_3_AES_128_GCM_SHA256;
+
+    PeerFree(&cli);
+    PeerFree(&srv);
+    return ok;
+}
+#endif /* MBEDTLS_SSL_PROTO_TLS1_3 */
+
+/* The callback's PSK, which comes before the config's, and the config's */
+static const struct {
+    const char* cbKey;
+    const char* confKey;
+    int setRet;
+} pskLookups[] = {
+    { PSK_KEY, NULL, 0 },
+    { PSK_KEY, OTHER_PSK_KEY, 0 },
+    /* As Mbed TLS's test helper: the callback sets none */
+    { NULL, PSK_KEY, 0 },
+    { LONG_PSK_KEY, PSK_KEY, MBEDTLS_ERR_SSL_BAD_INPUT_DATA }
+};
+
+static int PskLookupVersion(mbedtls_ssl_protocol_version version)
+{
+    PskLookup l;
+    size_t i;
+    int ok = 1;
+
+    for (i = 0; ok && i < sizeof(pskLookups) / sizeof(pskLookups[0]); i++) {
+        memset(&l, 0, sizeof(l));
+        l.key = pskLookups[i].cbKey;
+        ok = PskPeers(version) && (pskLookups[i].confKey == NULL ||
+            ConfPsk(&srv, pskLookups[i].confKey) == 0);
+        if (ok) {
+            mbedtls_ssl_conf_psk_cb(&srv.conf, PskLookupCb, &l);
+            ok = PskConnected() && l.calls > 0 && l.ssl == &srv.ssl &&
+                strcmp(l.identity, PSK_ID) == 0 &&
+                l.setRet == pskLookups[i].setRet;
+        }
+        if (!ok) {
+            printf("FAIL: PSK lookup case %zu, %d calls\n", i, l.calls);
+        }
+        PeerFree(&cli);
+        PeerFree(&srv);
+    }
+    return ok;
+}
+
+/* Keys that differ fail the handshake at both ends */
+static int PskWrongKey(mbedtls_ssl_protocol_version version)
+{
+    int s = 0;
+    int c;
+    int ok = PskPeers(version) && ConfPsk(&srv, OTHER_PSK_KEY) == 0;
+
+    if (ok) {
+        c = Handshake(&s);
+        ok = c != 0 && s != 0 && !Waiting(c) && !Waiting(s);
+    }
+    PeerFree(&cli);
+    PeerFree(&srv);
+    return ok;
+}
+
+/* A server without a certificate. In TLS 1.2, a client that offers each
+ * suite gets a PSK one. */
+static int PskServerOnly(mbedtls_ssl_protocol_version version)
+{
+    int ok = PskClient(version);
+
+    PeerInit(&srv, MBEDTLS_SSL_IS_SERVER);
+    ok = ok && mbedtls_ssl_config_defaults(&srv.conf, MBEDTLS_SSL_IS_SERVER,
+            MBEDTLS_SSL_TRANSPORT_STREAM, MBEDTLS_SSL_PRESET_DEFAULT) == 0 &&
+        ConfPsk(&srv, PSK_KEY) == 0 &&
+        mbedtls_ssl_setup(&srv.ssl, &srv.conf) == 0;
+    if (ok) {
+        mbedtls_ssl_conf_ciphersuites(&cli.conf, NULL);
+        ok = PskConnected();
+    }
+    PeerFree(&cli);
+    PeerFree(&srv);
+    return ok;
+}
+
+/* A server that takes no PSK sends its certificate. As in Mbed TLS, the
+ * client then needs a host name. A TLS 1.3 server with a callback that
+ * rejects the identity does the same. */
+static int PskCertVersion(mbedtls_ssl_protocol_version version, int reject)
+{
+    PskLookup l;
+    int s = 0;
+    int ok = PskPeers(version);
+
+    memset(&l, 0, sizeof(l));
+    l.ret = MBEDTLS_ERR_SSL_UNKNOWN_IDENTITY;
+    if (ok) {
+        mbedtls_ssl_conf_ciphersuites(&cli.conf, NULL);
+        mbedtls_ssl_conf_authmode(&srv.conf, MBEDTLS_SSL_VERIFY_NONE);
+        if (reject) {
+            mbedtls_ssl_conf_psk_cb(&srv.conf, PskLookupCb, &l);
+        }
+        ok = Handshake(&s) ==
+                MBEDTLS_ERR_SSL_CERTIFICATE_VERIFICATION_WITHOUT_HOSTNAME &&
+            mbedtls_ssl_get_verify_result(&cli.ssl) == 0xFFFFFFFF &&
+            mbedtls_ssl_session_reset(&cli.ssl) == 0 &&
+            mbedtls_ssl_session_reset(&srv.ssl) == 0 &&
+            mbedtls_ssl_set_hostname(&cli.ssl, HOST_NAME) == 0;
+    }
+    if (ok) {
+        memset(&toClient, 0, sizeof(toClient));
+        memset(&toServer, 0, sizeof(toServer));
+        ok = Connected() && mbedtls_ssl_get_peer_cert(&cli.ssl) != NULL &&
+            mbedtls_ssl_get_verify_result(&cli.ssl) == 0 &&
+            (l.calls > 0) == reject;
+    }
+    PeerFree(&cli);
+    PeerFree(&srv);
+    return ok;
+}
+
+static int PskVersions(int (*test)(mbedtls_ssl_protocol_version))
+{
+    int ok = 1;
+
+#ifdef MBEDTLS_SSL_PROTO_TLS1_2
+    ok = test(MBEDTLS_SSL_VERSION_TLS1_2);
+#endif /* MBEDTLS_SSL_PROTO_TLS1_2 */
+#ifdef MBEDTLS_SSL_PROTO_TLS1_3
+    ok = ok && test(MBEDTLS_SSL_VERSION_TLS1_3);
+#endif /* MBEDTLS_SSL_PROTO_TLS1_3 */
+    return ok;
+}
+
+static int PskLookups(void)
+{
+    return PskVersions(PskLookupVersion);
+}
+
+static int PskWrongKeys(void)
+{
+    return PskVersions(PskWrongKey);
+}
+
+static int PskServerOnlyBoth(void)
+{
+    return PskVersions(PskServerOnly);
+}
+
+static int PskCertNoPsk(mbedtls_ssl_protocol_version version)
+{
+    return PskCertVersion(version, 0);
+}
+
+static int PskCert(void)
+{
+    int ok = PskVersions(PskCertNoPsk);
+
+#ifdef MBEDTLS_SSL_PROTO_TLS1_3
+    ok = ok && PskCertVersion(MBEDTLS_SSL_VERSION_TLS1_3, 1);
+#endif /* MBEDTLS_SSL_PROTO_TLS1_3 */
+    return ok;
+}
+
+/* A host name set during the handshake applies from the next one, so the
+ * server's certificate still fails without one */
+static int PskHostLateVersion(mbedtls_ssl_protocol_version version)
+{
+    int s = 0;
+    int ok = PskPeers(version);
+
+    if (ok) {
+        mbedtls_ssl_conf_ciphersuites(&cli.conf, NULL);
+        mbedtls_ssl_conf_authmode(&srv.conf, MBEDTLS_SSL_VERIFY_NONE);
+        ok = mbedtls_ssl_handshake(&cli.ssl) == MBEDTLS_ERR_SSL_WANT_READ &&
+            mbedtls_ssl_set_hostname(&cli.ssl, HOST_NAME) == 0 &&
+            Handshake(&s) ==
+                MBEDTLS_ERR_SSL_CERTIFICATE_VERIFICATION_WITHOUT_HOSTNAME;
+    }
+    PeerFree(&cli);
+    PeerFree(&srv);
+    return ok;
+}
+
+static int PskHostLate(void)
+{
+    return PskVersions(PskHostLateVersion);
+}
+
+/* A failed allocation sets no PSK. The PSK and identity are copies. */
+static int PskCopied(void)
+{
+    unsigned char key[sizeof(PSK_KEY) - 1];
+    unsigned char id[sizeof(PSK_ID) - 1];
+    wolfSSL_Free_cb ff;
+    wolfSSL_Realloc_cb rf;
+    int ret;
+    int ok = PeerNew(&cli, MBEDTLS_SSL_IS_CLIENT,
+            MBEDTLS_SSL_VERIFY_REQUIRED, 0, NULL) == 0 &&
+        PeerNew(&srv, MBEDTLS_SSL_IS_SERVER, MBEDTLS_SSL_VERIFY_NONE, 0,
+            NULL) == 0 &&
+        ConfPsk(&srv, PSK_KEY) == 0;
+
+    memcpy(key, PSK_KEY, sizeof(key));
+    memcpy(id, PSK_ID, sizeof(id));
+    (void)wolfSSL_GetAllocators(&realMalloc, &ff, &rf);
+    (void)wolfSSL_SetAllocators(FailMalloc, ff, rf);
+    allocs = 0;
+    failAt = 1;
+    ret = mbedtls_ssl_conf_psk(&cli.conf, key, sizeof(key), id, sizeof(id));
+    failAt = 0;
+    (void)wolfSSL_SetAllocators(realMalloc, ff, rf);
+    ok = ok && ret == MBEDTLS_ERR_SSL_ALLOC_FAILED && cli.conf.psk == NULL &&
+        mbedtls_ssl_conf_psk(&cli.conf, key, sizeof(key), id,
+            sizeof(id)) == 0;
+    memset(key, 0, sizeof(key));
+    memset(id, 'x', sizeof(id));
+    ok = ok && PskConnected();
+    PeerFree(&cli);
+    PeerFree(&srv);
+    return ok;
+}
+
+/* As in Mbed TLS, one PSK, before config_defaults too. wolfSSL takes no
+ * identity with a zero byte or longer than MAX_PSK_ID_LEN. Only the PSK
+ * callback sets a handshake's PSK. */
+static int PskInput(void)
+{
+    static unsigned char longId[MAX_PSK_ID_LEN + 1];
+    static const unsigned char longKey[MBEDTLS_PSK_MAX_LEN + 1];
+    const unsigned char* key = (const unsigned char*)PSK_KEY;
+    const unsigned char* id = (const unsigned char*)PSK_ID;
+    mbedtls_ssl_config conf;
+    int ok;
+
+    memset(longId, 'a', sizeof(longId));
+    mbedtls_ssl_config_init(&conf);
+    ok = mbedtls_ssl_conf_psk(NULL, key, 1, id, 1) ==
+            MBEDTLS_ERR_SSL_BAD_INPUT_DATA &&
+        mbedtls_ssl_conf_psk(&conf, NULL, 1, id, 1) ==
+            MBEDTLS_ERR_SSL_BAD_INPUT_DATA &&
+        mbedtls_ssl_conf_psk(&conf, key, 0, id, 1) ==
+            MBEDTLS_ERR_SSL_BAD_INPUT_DATA &&
+        mbedtls_ssl_conf_psk(&conf, longKey, sizeof(longKey), id, 1) ==
+            MBEDTLS_ERR_SSL_BAD_INPUT_DATA &&
+        mbedtls_ssl_conf_psk(&conf, key, 1, NULL, 1) ==
+            MBEDTLS_ERR_SSL_BAD_INPUT_DATA &&
+        mbedtls_ssl_conf_psk(&conf, key, 1, id, 0) ==
+            MBEDTLS_ERR_SSL_BAD_INPUT_DATA &&
+        mbedtls_ssl_conf_psk(&conf, key, 1, (const unsigned char*)"a\0b",
+            3) == MBEDTLS_ERR_SSL_BAD_INPUT_DATA &&
+        mbedtls_ssl_conf_psk(&conf, key, 1, longId, sizeof(longId)) ==
+            MBEDTLS_ERR_SSL_BAD_INPUT_DATA &&
+        conf.psk == NULL &&
+        mbedtls_ssl_conf_psk(&conf, longKey, sizeof(longKey) - 1, longId,
+            sizeof(longId) - 1) == 0 &&
+        mbedtls_ssl_conf_psk(&conf, key, 1, id, 1) ==
+            MBEDTLS_ERR_SSL_FEATURE_UNAVAILABLE &&
+        conf.psk_len == sizeof(longKey) - 1 &&
+        mbedtls_ssl_set_hs_psk(NULL, key, 1) ==
+            MBEDTLS_ERR_SSL_BAD_INPUT_DATA;
+    mbedtls_ssl_config_free(&conf);
+
+    ok = ok && PeerNew(&srv, MBEDTLS_SSL_IS_SERVER, MBEDTLS_SSL_VERIFY_NONE,
+            0, NULL) == 0 &&
+        ConfPsk(&srv, PSK_KEY) == 0 &&
+        mbedtls_ssl_set_hs_psk(&srv.ssl, key, 1) ==
+            MBEDTLS_ERR_SSL_BAD_INPUT_DATA;
+    PeerFree(&srv);
+    return ok;
+}
+#endif /* MBEDTLS_SSL_HANDSHAKE_WITH_PSK_ENABLED && MBEDTLS_SSL_SRV_C */
+
 /* The same endpoint and transport again keep the config */
 static int EndpointSame(void)
 {
@@ -4751,7 +5258,8 @@ static int SuiteInfo(void)
     return ok;
 }
 
-/* No listed suite uses a PSK. ECDHE-PSK does, though it is not listed. */
+/* A listed suite uses a PSK when its name has one. ECDHE-PSK does, listed
+ * or not. */
 static int SuitesPsk(void)
 {
     const int* ids = mbedtls_ssl_list_ciphersuites();
@@ -4762,8 +5270,10 @@ static int SuitesPsk(void)
     int ok = !mbedtls_ssl_ciphersuite_uses_psk(NULL);
 
     for (i = 0; ok && ids[i] != 0; i++) {
-        ok = !mbedtls_ssl_ciphersuite_uses_psk(
-            mbedtls_ssl_ciphersuite_from_id(ids[i]));
+        ok = (mbedtls_ssl_ciphersuite_uses_psk(
+            mbedtls_ssl_ciphersuite_from_id(ids[i])) != 0) ==
+            (strstr(mbedtls_ssl_get_ciphersuite_name(ids[i]), "-PSK-") !=
+            NULL);
     }
 #if defined(MBEDTLS_SSL_PROTO_TLS1_2) && defined(PSA_WANT_ALG_ECDH)
     memset(&psk, 0, sizeof(psk));
@@ -5146,6 +5656,25 @@ static const struct {
     { "server ticket callbacks set, no ticket sent", ServerTicketsCb },
 #endif /* MBEDTLS_SSL_SRV_C */
 #endif /* MBEDTLS_SSL_SESSION_TICKETS && MBEDTLS_SSL_PROTO_TLS1_3 */
+#if defined(MBEDTLS_SSL_HANDSHAKE_WITH_PSK_ENABLED) && \
+    defined(MBEDTLS_SSL_SRV_C)
+#ifdef MBEDTLS_SSL_PROTO_TLS1_2
+    { "PSK, TLS 1.2 suites", PskTls12 },
+    { "PSK, unknown identity, TLS 1.2", PskUnknownTls12 },
+    { "PSK session resumed, TLS 1.2", PskResumeTls12 },
+    { "PSK suites not offered without a PSK, TLS 1.2", PskSuiteNotOffered },
+#endif /* MBEDTLS_SSL_PROTO_TLS1_2 */
+#ifdef MBEDTLS_SSL_PROTO_TLS1_3
+    { "PSK, TLS 1.3", PskTls13 },
+#endif /* MBEDTLS_SSL_PROTO_TLS1_3 */
+    { "PSK from the server's callback", PskLookups },
+    { "PSKs that differ", PskWrongKeys },
+    { "PSK, server without a certificate", PskServerOnlyBoth },
+    { "PSK client, server certificate and host name", PskCert },
+    { "PSK client, host name set during the handshake", PskHostLate },
+    { "PSK copied, allocation failure", PskCopied },
+    { "PSK, bad input", PskInput },
+#endif /* MBEDTLS_SSL_HANDSHAKE_WITH_PSK_ENABLED && MBEDTLS_SSL_SRV_C */
     { "same endpoint and transport set again", EndpointSame },
     { "session reset after a conf error", ResetConfError },
     { "handshake after a conf error", HandshakeConfError },
