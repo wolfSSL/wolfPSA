@@ -698,6 +698,15 @@ CRLs. It needs cmake, perl, openssl and stunnel, and network access to fetch
 curl at `CURL_REF` in `test/mbedtls_compat/Makefile`. CI builds the library
 with `MBEDTLS_THREADING_C=1`, which curl's tests do not need.
 
+`mbedtls-compat-ixwebsocket`, also not part of `mbedtls-compat-test`, builds
+IXWebSocket with its Mbed TLS backend on `libwolfpsa.a` twice: for the 4.x
+API, and with `WOLFPSA_MBEDTLS_3` for the 3.6 API. Each runs IXWebSocket's
+tests, TLS clients and servers on localhost among them, except for
+`IXSocketMbedTLSWriteTest`, which needs TLS 1.2 PSK. It needs cmake, a C++
+compiler and openssl, and network access to fetch IXWebSocket at
+`IXWEBSOCKET_REF` in `test/mbedtls_compat/Makefile`. CI builds the library
+with `MBEDTLS_THREADING_C=1`.
+
 Notes:
 
 - The tests clone Mbed TLS at `MBEDTLS_REF` (set in
