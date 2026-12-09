@@ -1872,8 +1872,12 @@ static int CrlChains(void)
         fails += Expect("empty lines after a CRL",
             mbedtls_x509_crl_parse(&crl, (const unsigned char*)buf,
             strlen(buf) + 1), 0);
+        (void)snprintf(buf, sizeof(buf), "%.*s \n", (int)strlen(pem) - 1,
+            pem);
+        fails += Expect("space after a CRL", mbedtls_x509_crl_parse(&crl,
+            (const unsigned char*)buf, strlen(buf) + 1), 0);
         /* The CRL before each failure is kept, as in Mbed TLS */
-        fails += Expect("CRLs kept", CountCrls(&crl), 5);
+        fails += Expect("CRLs kept", CountCrls(&crl), 6);
     }
     else {
         printf("FAIL: reading %s\n", CRL_FILE);
@@ -1968,14 +1972,18 @@ static int CrlRevoked(void)
     return fails;
 }
 
-/* Each allocation in turn fails, leaving the chain as it was */
+/* Each allocation in turn fails, leaving the chain as it was. In a PEM file,
+ * the CRLs before the failed block are kept. */
 static int CrlFailEachAlloc(void)
 {
     mbedtls_x509_crl crl;
+    mbedtls_x509_crl pemCrl;
     wolfSSL_Malloc_cb mf;
     wolfSSL_Free_cb ff;
     wolfSSL_Realloc_cb rf;
     int fails = 0;
+    int kept = 0;
+    int secondFailed = 0;
     int ret;
 
     mbedtls_x509_crl_init(&crl);
@@ -1995,9 +2003,63 @@ static int CrlFailEachAlloc(void)
             fails++;
         }
     }
+    for (failAt = 1, ret = -1; ret != 0 && failAt < 100; failAt++) {
+        allocs = 0;
+        mbedtls_x509_crl_init(&pemCrl);
+        ret = mbedtls_x509_crl_parse_file(&pemCrl, "crl_cat_ec-rsa.pem");
+        if (ret != 0 && (ret != MBEDTLS_ERR_X509_ALLOC_FAILED ||
+                CountCrls(&pemCrl) < kept || CountCrls(&pemCrl) > 1)) {
+            printf("FAIL: PEM CRL allocation %d failed: returned %d\n",
+                failAt, ret);
+            fails++;
+        }
+        kept = CountCrls(&pemCrl);
+        secondFailed |= (ret != 0 && kept == 1);
+        mbedtls_x509_crl_free(&pemCrl);
+    }
     (void)wolfSSL_SetAllocators(mf, ff, rf);
     fails += Expect("CRL, each allocation fails", CountCrls(&crl), 2);
+    fails += Expect("PEM CRLs, each allocation fails", kept, 2);
+    fails += Expect("PEM CRLs, second block fails", secondFailed, 1);
     mbedtls_x509_crl_free(&crl);
+    return fails;
+}
+
+/* Before psa_crypto_init(): as certificates, CRLs, or PSA_ERROR_BAD_STATE
+ * and no allocation in builds that need init */
+static int CrlNotReady(void)
+{
+    static const unsigned char byte[1] = { 0x30 };
+    mbedtls_x509_crt crt;
+    mbedtls_x509_crl crl;
+    wolfSSL_Malloc_cb mf;
+    wolfSSL_Free_cb ff;
+    wolfSSL_Realloc_cb rf;
+    int ready;
+    int fails;
+
+    mbedtls_x509_crt_init(&crt);
+    mbedtls_x509_crl_init(&crl);
+    ready = mbedtls_x509_crt_parse_der(&crt, byte, 1) != PSA_ERROR_BAD_STATE;
+    (void)wolfSSL_GetAllocators(&mf, &ff, &rf);
+    (void)wolfSSL_SetAllocators(FailAtMalloc, ff, rf);
+    failAt = 0;
+    allocs = 0;
+    fails = Expect("CRL file before init", mbedtls_x509_crl_parse_file(&crl,
+        CRL_FILE), ready ? 0 : PSA_ERROR_BAD_STATE);
+    fails += Expect("PEM CRL before init", LoadPem(CRL_FILE) ?
+        mbedtls_x509_crl_parse(&crl, (const unsigned char*)pem,
+        strlen(pem) + 1) : -1, ready ? 0 : PSA_ERROR_BAD_STATE);
+    fails += Expect("DER CRL before init", mbedtls_x509_crl_parse_der(&crl,
+        byte, 1), ready ? MBEDTLS_ERR_X509_INVALID_FORMAT :
+        PSA_ERROR_BAD_STATE);
+    (void)wolfSSL_SetAllocators(mf, ff, rf);
+    if (!ready) {
+        fails += Expect("no allocation before init", allocs, 0);
+    }
+    fails += Expect("CRLs before init", CountCrls(&crl), ready ? 2 : 0);
+    mbedtls_x509_crl_free(&crl);
+    mbedtls_x509_crt_free(&crt);
     return fails;
 }
 
@@ -2009,6 +2071,7 @@ int main(void)
     int fails = 0;
     int certs;
 
+    fails += CrlNotReady();
     if (psa_crypto_init() != PSA_SUCCESS) {
         printf("FAIL: psa_crypto_init\n");
         return 1;

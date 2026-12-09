@@ -710,7 +710,7 @@ static void MbedConfCAs(mbedtls_ssl_config* conf)
     const mbedtls_x509_crt* crt;
     DecodedCert* cert = NULL;
     size_t n = 0;
-    int ret = 0;
+    int ret;
 
     XFREE(conf->ca_ids, NULL, DYNAMIC_TYPE_TMP_BUFFER);
     conf->ca_ids = NULL;
@@ -718,10 +718,8 @@ static void MbedConfCAs(mbedtls_ssl_config* conf)
     for (crt = conf->ca_chain; crt != NULL; crt = crt->next) {
         n++;
     }
-    if (ret == 0) {
-        ret = MbedRet(wolfSSL_CTX_UnloadCAs(conf->ctx),
-            MBEDTLS_ERR_SSL_BAD_INPUT_DATA);
-    }
+    ret = MbedRet(wolfSSL_CTX_UnloadCAs(conf->ctx),
+        MBEDTLS_ERR_SSL_BAD_INPUT_DATA);
     if (ret == 0 && n > 0) {
         conf->ca_ids = (MbedCaId*)XMALLOC(n * sizeof(*conf->ca_ids), NULL,
             DYNAMIC_TYPE_TMP_BUFFER);

@@ -46,6 +46,11 @@ of the TF-PSA-Crypto parts that every build has. See
 - The X.509 API needs wolfCrypt's certificate parsing: without it (`NO_ASN`
   or `NO_CERTS`), `MBEDTLS_X509_CRT_PARSE_C` and `MBEDTLS_X509_CRL_PARSE_C`
   are not defined.
+- `MBEDTLS_X509_CRL_PARSE_C` means CRL parsing only. TLS refuses a parsed
+  CRL (see Known differences): an application that offers CRLs when the
+  macro is defined, such as curl with a CRL file, gets
+  `MBEDTLS_ERR_SSL_FEATURE_UNAVAILABLE` from `mbedtls_ssl_setup` and the
+  handshake.
 - `mbedtls_ssl_session_save` and `mbedtls_ssl_session_load` need
   `HAVE_EXT_CACHE`, which wolfPSA's `user_settings.h` defines. Without it,
   they return `MBEDTLS_ERR_SSL_FEATURE_UNAVAILABLE`. As TLS 1.3 resumes only
@@ -515,6 +520,9 @@ X.509:
   `MBEDTLS_ERR_PEM_NO_HEADER_FOOTER_PRESENT`. A CRL that does not parse is
   not added, where Mbed TLS adds an empty node to the list. As in Mbed TLS,
   the CRLs of earlier PEM blocks stay in the list.
+- Nothing checks a parsed CRL's signature, issuer or dates, and
+  `mbedtls_x509_crt_verify` is not offered, so
+  `mbedtls_x509_crt_is_revoked` trusts any CRL it is given.
 - `mbedtls_x509_crt_info` prints each IPv6 group as one 16-bit value, such
   as `2001:DB8:0:0:0:0:0:1`. Mbed TLS prints the two bytes of a group
   without padding, as `201:DB8:00:00:00:00:00:01`.
