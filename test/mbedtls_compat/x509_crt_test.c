@@ -932,6 +932,30 @@ static int Names(void)
     return fails;
 }
 
+/* server5.crt's C, O and CN, found with MBEDTLS_OID_CMP */
+static int NameOids(void)
+{
+    mbedtls_x509_crt crt;
+    const mbedtls_x509_name* o;
+    const mbedtls_x509_name* cn;
+    int ok;
+
+    mbedtls_x509_crt_init(&crt);
+    ok = mbedtls_x509_crt_parse_file(&crt, "server5.crt") == 0;
+    o = crt.subject.next;
+    cn = (o != NULL) ? o->next : NULL;
+    ok = ok && cn != NULL &&
+        MBEDTLS_OID_CMP(MBEDTLS_OID_AT_COUNTRY, &crt.subject.oid) == 0 &&
+        MBEDTLS_OID_CMP(MBEDTLS_OID_AT_ORGANIZATION, &o->oid) == 0 &&
+        MBEDTLS_OID_CMP(MBEDTLS_OID_AT_CN, &cn->oid) == 0 &&
+        MBEDTLS_OID_CMP_RAW(MBEDTLS_OID_AT_CN, cn->oid.p, cn->oid.len) == 0 &&
+        MBEDTLS_OID_CMP(MBEDTLS_OID_AT_CN, &o->oid) != 0 &&
+        MBEDTLS_OID_CMP(MBEDTLS_OID_AT, &cn->oid) != 0 &&
+        cn->val.len == 9 && memcmp(cn->val.p, "localhost", 9) == 0;
+    mbedtls_x509_crt_free(&crt);
+    return Expect("MBEDTLS_OID_CMP on a subject's attribute types", ok, 1);
+}
+
 /* The first five are Mbed TLS's x509_oid_numstr cases */
 static int OidNumeric(void)
 {
@@ -1568,6 +1592,7 @@ int main(void)
     fails += Usage();
     fails += Extensions();
     fails += Names();
+    fails += NameOids();
     fails += OidNumeric();
     fails += Dates();
     fails += Times();

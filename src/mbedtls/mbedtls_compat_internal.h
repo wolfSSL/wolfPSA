@@ -57,9 +57,24 @@ WOLFSSL_LOCAL const char* MbedAttrShortName(
 /* Text of the high (high != 0) or low-level part of errnum, or NULL */
 WOLFSSL_LOCAL const char* MbedErrStr(int errnum, int high);
 
-/* MBEDTLS_PK_* of 3.6, for the profile's allowed_pks */
-#define MBED_PK_ID_RSA 1
-#define MBED_PK_ID_ML_DSA 24
+/* MBEDTLS_PK_* of 3.6, for allowed_pks and the signature algorithms */
+#define MBED_PK_ID_RSA        1
+#define MBED_PK_ID_ECDSA      4
+#define MBED_PK_ID_RSASSA_PSS 6
+#define MBED_PK_ID_ML_DSA     24
+
+/* A signature algorithm OID, with its Mbed TLS name, hash and pk type */
+typedef struct {
+    const byte* oid;
+    word32 len;
+    const char* name;
+    int md;
+    int pk;
+} MbedSigAlg;
+
+/* The signature algorithm of oid, or NULL */
+WOLFSSL_LOCAL const MbedSigAlg* MbedSigAlgFind(
+    const struct mbedtls_asn1_buf* oid);
 
 /* Not in the public headers, as in Mbed TLS: applications declare them */
 struct mbedtls_ssl_context;

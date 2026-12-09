@@ -26,6 +26,7 @@
 #include "tf-psa-crypto/build_info.h"
 
 #include <stddef.h>
+#include <string.h>
 
 #define MBEDTLS_ERR_ASN1_OUT_OF_DATA       -0x0060
 #define MBEDTLS_ERR_ASN1_UNEXPECTED_TAG    -0x0062
@@ -76,5 +77,14 @@ typedef struct mbedtls_asn1_named_data {
     struct mbedtls_asn1_named_data* next;
     unsigned char MBEDTLS_PRIVATE(next_merged);
 } mbedtls_asn1_named_data;
+
+/* Nonzero when the OID string oid_str differs from the OID in oid_buf */
+#define MBEDTLS_OID_SIZE(x) (sizeof(x) - 1)
+#define MBEDTLS_OID_CMP(oid_str, oid_buf) \
+    ((MBEDTLS_OID_SIZE(oid_str) != (oid_buf)->len) || \
+     memcmp((oid_str), (oid_buf)->p, (oid_buf)->len) != 0)
+#define MBEDTLS_OID_CMP_RAW(oid_str, oid_buf, oid_buf_len) \
+    ((MBEDTLS_OID_SIZE(oid_str) != (oid_buf_len)) || \
+     memcmp((oid_str), (oid_buf), (oid_buf_len)) != 0)
 
 #endif /* MBEDTLS_ASN1_H */

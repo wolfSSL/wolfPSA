@@ -342,6 +342,7 @@ unit-run: all
 ## mbedtls-compat-libgit2: libgit2's online tests, on its Mbed TLS backend
 ## mbedtls-compat-curl: curl's test suite, on its Mbed TLS backend
 ## mbedtls-compat-ixwebsocket: IXWebSocket's tests, on its Mbed TLS backend
+## mbedtls-compat-openldap: OpenLDAP's TLS tests (MBEDTLS_THREADING_C=1)
 MBEDTLS_COMPAT_MAKE = $(MAKE) -C test/mbedtls_compat WOLFPSA_PATH=$(CURDIR) \
 	WOLFPSA_LIB=$(abspath $(LIBNAME)) \
 	WOLFSSL_PATH=$(abspath $(WOLFSSL_PATH)) \
@@ -354,7 +355,7 @@ MBEDTLS_COMPAT_MAKE = $(MAKE) -C test/mbedtls_compat WOLFPSA_PATH=$(CURDIR) \
 # mbedtls-compat-<name> runs <name> in test/mbedtls_compat. These test
 # libwolfpsa.a; suite-ref and suite-patch do not use it.
 MBEDTLS_COMPAT_TESTS := $(addprefix mbedtls-compat-,test unit programs suite \
-	freertos libgit2 curl ixwebsocket)
+	freertos libgit2 curl ixwebsocket openldap)
 MBEDTLS_COMPAT_TARGETS := $(MBEDTLS_COMPAT_TESTS) \
 	$(addprefix mbedtls-compat-,suite-ref suite-patch)
 .PHONY: $(MBEDTLS_COMPAT_TARGETS)

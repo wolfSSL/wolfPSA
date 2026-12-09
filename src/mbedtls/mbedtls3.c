@@ -677,6 +677,42 @@ int mbedtls_sha256(const unsigned char* input, size_t ilen,
 }
 #endif /* MBEDTLS_SHA256_C */
 
+#if defined(MBEDTLS_MD_C)
+/* The names of Mbed TLS 3.6's md.c, which match case */
+static const struct {
+    const char* name;
+    mbedtls_md_type_t type;
+} mdNames[] = {
+    { "MD5", MBEDTLS_MD_MD5 },
+    { "RIPEMD160", MBEDTLS_MD_RIPEMD160 },
+    { "SHA1", MBEDTLS_MD_SHA1 },
+    { "SHA", MBEDTLS_MD_SHA1 },
+    { "SHA224", MBEDTLS_MD_SHA224 },
+    { "SHA256", MBEDTLS_MD_SHA256 },
+    { "SHA384", MBEDTLS_MD_SHA384 },
+    { "SHA512", MBEDTLS_MD_SHA512 },
+    { "SHA3-224", MBEDTLS_MD_SHA3_224 },
+    { "SHA3-256", MBEDTLS_MD_SHA3_256 },
+    { "SHA3-384", MBEDTLS_MD_SHA3_384 },
+    { "SHA3-512", MBEDTLS_MD_SHA3_512 }
+};
+
+/* NULL for a hash not in the build, as mbedtls_md_info_from_type() */
+const mbedtls_md_info_t* mbedtls_md_info_from_string(const char* md_name)
+{
+    size_t i;
+
+    WOLFSSL_ENTER("mbedtls_md_info_from_string");
+
+    for (i = 0; md_name != NULL && i < XELEM_CNT(mdNames); i++) {
+        if (XSTRCMP(mdNames[i].name, md_name) == 0) {
+            return mbedtls_md_info_from_type(mdNames[i].type);
+        }
+    }
+    return NULL;
+}
+#endif /* MBEDTLS_MD_C */
+
 struct mbedtls_pk_info_t {
     mbedtls_pk_type_t type;
     int ctxType;
@@ -1073,6 +1109,21 @@ int mbedtls_oid_get_oid_by_pk_alg(mbedtls_pk_type_t pk_alg, const char** oid,
     return MBED_ID_TO_OID(pkAlgOids, (int)pk_alg, oid, olen);
 }
 
+int mbedtls_oid_get_sig_alg(const mbedtls_asn1_buf* oid,
+    mbedtls_md_type_t* md_alg, mbedtls_pk_type_t* pk_alg)
+{
+    const MbedSigAlg* sigAlg = MbedSigAlgFind(oid);
+
+    WOLFSSL_ENTER("mbedtls_oid_get_sig_alg");
+
+    if (sigAlg == NULL) {
+        return MBEDTLS_ERR_OID_NOT_FOUND;
+    }
+    *md_alg = (mbedtls_md_type_t)sigAlg->md;
+    *pk_alg = (mbedtls_pk_type_t)sigAlg->pk;
+    return 0;
+}
+
 int mbedtls_oid_get_ec_grp(const mbedtls_asn1_buf* oid,
     mbedtls_ecp_group_id* grp_id)
 {
@@ -1097,6 +1148,8 @@ int mbedtls_oid_get_oid_by_ec_grp(mbedtls_ecp_group_id grp_id,
 }
 
 wc_static_assert(MBED_PK_ID_RSA == MBEDTLS_PK_RSA);
+wc_static_assert(MBED_PK_ID_ECDSA == MBEDTLS_PK_ECDSA);
+wc_static_assert(MBED_PK_ID_RSASSA_PSS == MBEDTLS_PK_RSASSA_PSS);
 wc_static_assert(MBED_PK_ID_ML_DSA == MBEDTLS_PK_ML_DSA);
 
 /* Mbed TLS's predefined profiles, for 4.x too: the pk and curve ids are 3.6

@@ -1061,26 +1061,26 @@ static int MbedAdvance(int ret, char** p, size_t* n)
 
 /* The attributes Mbed TLS prints by short name */
 static const MbedOidName mbedAttrs[] = {
-    { MBED_OID("\x55\x04\x03"), "CN" },
-    { MBED_OID("\x55\x04\x06"), "C" },
-    { MBED_OID("\x55\x04\x07"), "L" },
-    { MBED_OID("\x55\x04\x08"), "ST" },
-    { MBED_OID("\x55\x04\x0A"), "O" },
-    { MBED_OID("\x55\x04\x0B"), "OU" },
-    { MBED_OID("\x2A\x86\x48\x86\xF7\x0D\x01\x09\x01"), "emailAddress" },
-    { MBED_OID("\x55\x04\x05"), "serialNumber" },
-    { MBED_OID("\x55\x04\x10"), "postalAddress" },
-    { MBED_OID("\x55\x04\x11"), "postalCode" },
-    { MBED_OID("\x55\x04\x04"), "SN" },
-    { MBED_OID("\x55\x04\x2A"), "GN" },
-    { MBED_OID("\x55\x04\x2B"), "initials" },
-    { MBED_OID("\x55\x04\x2C"), "generationQualifier" },
-    { MBED_OID("\x55\x04\x0C"), "title" },
-    { MBED_OID("\x55\x04\x2E"), "dnQualifier" },
-    { MBED_OID("\x55\x04\x41"), "pseudonym" },
-    { MBED_OID("\x09\x92\x26\x89\x93\xF2\x2C\x64\x01\x01"), "uid" },
-    { MBED_OID("\x09\x92\x26\x89\x93\xF2\x2C\x64\x01\x19"), "DC" },
-    { MBED_OID("\x55\x04\x2D"), "uniqueIdentifier" }
+    { MBED_OID(MBEDTLS_OID_AT_CN), "CN" },
+    { MBED_OID(MBEDTLS_OID_AT_COUNTRY), "C" },
+    { MBED_OID(MBEDTLS_OID_AT_LOCALITY), "L" },
+    { MBED_OID(MBEDTLS_OID_AT_STATE), "ST" },
+    { MBED_OID(MBEDTLS_OID_AT_ORGANIZATION), "O" },
+    { MBED_OID(MBEDTLS_OID_AT_ORG_UNIT), "OU" },
+    { MBED_OID(MBEDTLS_OID_PKCS9_EMAIL), "emailAddress" },
+    { MBED_OID(MBEDTLS_OID_AT_SERIAL_NUMBER), "serialNumber" },
+    { MBED_OID(MBEDTLS_OID_AT_POSTAL_ADDRESS), "postalAddress" },
+    { MBED_OID(MBEDTLS_OID_AT_POSTAL_CODE), "postalCode" },
+    { MBED_OID(MBEDTLS_OID_AT_SUR_NAME), "SN" },
+    { MBED_OID(MBEDTLS_OID_AT_GIVEN_NAME), "GN" },
+    { MBED_OID(MBEDTLS_OID_AT_INITIALS), "initials" },
+    { MBED_OID(MBEDTLS_OID_AT_GENERATION_QUALIFIER), "generationQualifier" },
+    { MBED_OID(MBEDTLS_OID_AT_TITLE), "title" },
+    { MBED_OID(MBEDTLS_OID_AT_DN_QUALIFIER), "dnQualifier" },
+    { MBED_OID(MBEDTLS_OID_AT_PSEUDONYM), "pseudonym" },
+    { MBED_OID(MBEDTLS_OID_UID), "uid" },
+    { MBED_OID(MBEDTLS_OID_DOMAIN_COMPONENT), "DC" },
+    { MBED_OID(MBEDTLS_OID_AT_UNIQUE_IDENTIFIER), "uniqueIdentifier" }
 };
 
 const char* MbedAttrShortName(const mbedtls_x509_buf* oid)
@@ -1401,24 +1401,49 @@ int mbedtls_x509_crt_check_extended_key_usage(const mbedtls_x509_crt* crt,
     return MBEDTLS_ERR_X509_BAD_INPUT_DATA;
 }
 
-#if !defined(MBEDTLS_X509_REMOVE_INFO)
-/* The signature algorithms Mbed TLS names */
-static const MbedOidName mbedSigAlgs[] = {
-    { MBED_OID("\x2A\x86\x48\x86\xF7\x0D\x01\x01\x04"), "RSA with MD5" },
-    { MBED_OID("\x2A\x86\x48\x86\xF7\x0D\x01\x01\x05"), "RSA with SHA1" },
-    { MBED_OID("\x2A\x86\x48\x86\xF7\x0D\x01\x01\x0E"), "RSA with SHA-224" },
-    { MBED_OID("\x2A\x86\x48\x86\xF7\x0D\x01\x01\x0B"), "RSA with SHA-256" },
-    { MBED_OID("\x2A\x86\x48\x86\xF7\x0D\x01\x01\x0C"), "RSA with SHA-384" },
-    { MBED_OID("\x2A\x86\x48\x86\xF7\x0D\x01\x01\x0D"), "RSA with SHA-512" },
-    { MBED_OID("\x2B\x0E\x03\x02\x1D"), "RSA with SHA1" },
-    { MBED_OID("\x2A\x86\x48\xCE\x3D\x04\x01"), "ECDSA with SHA1" },
-    { MBED_OID("\x2A\x86\x48\xCE\x3D\x04\x03\x01"), "ECDSA with SHA224" },
-    { MBED_OID("\x2A\x86\x48\xCE\x3D\x04\x03\x02"), "ECDSA with SHA256" },
-    { MBED_OID("\x2A\x86\x48\xCE\x3D\x04\x03\x03"), "ECDSA with SHA384" },
-    { MBED_OID("\x2A\x86\x48\xCE\x3D\x04\x03\x04"), "ECDSA with SHA512" },
-    { MBED_OID("\x2A\x86\x48\x86\xF7\x0D\x01\x01\x0A"), "RSASSA-PSS" }
+/* The signature algorithms of Mbed TLS 3.6 */
+static const MbedSigAlg mbedSigAlgs[] = {
+    { MBED_OID("\x2A\x86\x48\x86\xF7\x0D\x01\x01\x04"), "RSA with MD5",
+        MBEDTLS_MD_MD5, MBED_PK_ID_RSA },
+    { MBED_OID("\x2A\x86\x48\x86\xF7\x0D\x01\x01\x05"), "RSA with SHA1",
+        MBEDTLS_MD_SHA1, MBED_PK_ID_RSA },
+    { MBED_OID("\x2A\x86\x48\x86\xF7\x0D\x01\x01\x0E"), "RSA with SHA-224",
+        MBEDTLS_MD_SHA224, MBED_PK_ID_RSA },
+    { MBED_OID("\x2A\x86\x48\x86\xF7\x0D\x01\x01\x0B"), "RSA with SHA-256",
+        MBEDTLS_MD_SHA256, MBED_PK_ID_RSA },
+    { MBED_OID("\x2A\x86\x48\x86\xF7\x0D\x01\x01\x0C"), "RSA with SHA-384",
+        MBEDTLS_MD_SHA384, MBED_PK_ID_RSA },
+    { MBED_OID("\x2A\x86\x48\x86\xF7\x0D\x01\x01\x0D"), "RSA with SHA-512",
+        MBEDTLS_MD_SHA512, MBED_PK_ID_RSA },
+    { MBED_OID("\x2B\x0E\x03\x02\x1D"), "RSA with SHA1",
+        MBEDTLS_MD_SHA1, MBED_PK_ID_RSA },
+    { MBED_OID("\x2A\x86\x48\xCE\x3D\x04\x01"), "ECDSA with SHA1",
+        MBEDTLS_MD_SHA1, MBED_PK_ID_ECDSA },
+    { MBED_OID("\x2A\x86\x48\xCE\x3D\x04\x03\x01"), "ECDSA with SHA224",
+        MBEDTLS_MD_SHA224, MBED_PK_ID_ECDSA },
+    { MBED_OID("\x2A\x86\x48\xCE\x3D\x04\x03\x02"), "ECDSA with SHA256",
+        MBEDTLS_MD_SHA256, MBED_PK_ID_ECDSA },
+    { MBED_OID("\x2A\x86\x48\xCE\x3D\x04\x03\x03"), "ECDSA with SHA384",
+        MBEDTLS_MD_SHA384, MBED_PK_ID_ECDSA },
+    { MBED_OID("\x2A\x86\x48\xCE\x3D\x04\x03\x04"), "ECDSA with SHA512",
+        MBEDTLS_MD_SHA512, MBED_PK_ID_ECDSA },
+    { MBED_OID("\x2A\x86\x48\x86\xF7\x0D\x01\x01\x0A"), "RSASSA-PSS",
+        MBEDTLS_MD_NONE, MBED_PK_ID_RSASSA_PSS }
 };
 
+const MbedSigAlg* MbedSigAlgFind(const mbedtls_x509_buf* oid)
+{
+    size_t i;
+
+    for (i = 0; oid != NULL && i < XELEM_CNT(mbedSigAlgs); i++) {
+        if (MbedOidIs(oid, mbedSigAlgs[i].oid, mbedSigAlgs[i].len)) {
+            return &mbedSigAlgs[i];
+        }
+    }
+    return NULL;
+}
+
+#if !defined(MBEDTLS_X509_REMOVE_INFO)
 static const MbedOidName mbedExtKeyUsages[] = {
     { MBED_OID("\x2B\x06\x01\x05\x05\x07\x03\x01"),
         "TLS Web Server Authentication" },
@@ -1635,7 +1660,7 @@ static int MbedInfoTime(char** p, size_t* n, const char* prefix,
 static int MbedInfoCert(char** p, size_t* n, const char* prefix,
     const mbedtls_x509_crt* crt)
 {
-    const char* sigAlg = MBED_OID_FIND(mbedSigAlgs, &crt->sig_oid);
+    const MbedSigAlg* sigAlg = MbedSigAlgFind(&crt->sig_oid);
     const mbedtls_x509_sequence* san;
     char keySize[MBED_INFO_KEY_WIDTH];
     int ret;
@@ -1672,7 +1697,8 @@ static int MbedInfoCert(char** p, size_t* n, const char* prefix,
         (void)XSNPRINTF(keySize, sizeof(keySize), "%s key size",
             MbedPkTypeName(&crt->pk));
         ret = MbedAdvance(XSNPRINTF(*p, *n, "\n%ssigned using      : %s"
-            "\n%s%-*s: %d bits", prefix, (sigAlg != NULL) ? sigAlg : "???",
+            "\n%s%-*s: %d bits", prefix,
+            (sigAlg != NULL) ? sigAlg->name : "???",
             prefix, MBED_INFO_KEY_WIDTH, keySize,
             (int)mbedtls_pk_get_bitlen(&crt->pk)), p, n);
     }

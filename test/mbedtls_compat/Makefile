@@ -213,6 +213,13 @@ $(error IXWebSocket's tests need MBEDTLS_THREADING_C=1)
 endif
 endif
 
+# OpenLDAP from openldap/fetch.sh, with the fixes in openldap/*.patch
+OPENLDAP := $(CURDIR)/openldap
+OPENLDAP_SRC := $(BUILD_DIR)/openldap-src
+OPENLDAP_STAMP := $(OPENLDAP_SRC).stamp
+OPENLDAP_BUILD := $(BUILD_DIR)/openldap
+OPENLDAP_SLAPD := $(OPENLDAP_BUILD)/servers/slapd/slapd
+
 # $(call run_suite,title,check.py options) runs the suite $< from the clone's
 # tests/, for the .data's ../framework/data_files paths. check.py compares
 # each case with cases.txt, and the exit status with the outcomes.
@@ -267,7 +274,7 @@ export ASAN_OPTIONS := $(if $(ASAN_OPTIONS),$(ASAN_OPTIONS):)$(ASAN_LINK_ORDER)
 export PYTHONDONTWRITEBYTECODE := 1
 
 .PHONY: test unit programs suite suite-ref suite-patch freertos libgit2 \
-	curl ixwebsocket data-check wolfssl-check FORCE
+	curl ixwebsocket openldap data-check wolfssl-check FORCE
 
 # Everything that tests wolfPSA
 test: unit programs suite
@@ -311,6 +318,10 @@ ixwebsocket: $(IXWEBSOCKET_TESTS)
 			fails=$$((fails + 1)); \
 	done; \
 	[ $$fails -eq 0 ]
+
+# OpenLDAP's TLS tests on localhost; the key pins need openssl
+openldap: $(OPENLDAP_SLAPD)
+	sh $(OPENLDAP)/run.sh $(OPENLDAP_BUILD)
 
 # Saves the clone's changes to mbedtls.patch, below its license lines. A
 # clone that only unit or programs used has none.
@@ -497,6 +508,22 @@ $(IXWEBSOCKET_CONFIGS): %/configured: $(IXWEBSOCKET_STAMP) $(WOLFPSA_LIB) \
 # CMake tracks the sources and libwolfpsa.a
 $(IXWEBSOCKET_TESTS): %/test/IXSocketTLSServerTest: %/configured FORCE
 	+cmake --build $*
+
+# A changed fetch.sh or patch fetches again
+$(OPENLDAP_STAMP): $(OPENLDAP)/fetch.sh $(wildcard $(OPENLDAP)/*.patch)
+	rm -rf $(OPENLDAP_SRC)
+	sh $< $(OPENLDAP_SRC)
+	touch $@
+
+# slapd's threads share a TLS config. A new libwolfpsa.a builds it all again.
+$(OPENLDAP_SLAPD): $(OPENLDAP_STAMP) $(OPENLDAP)/build.sh $(WOLFPSA_LIB)
+	@if [ "$(MBEDTLS_THREADING_C)" != 1 ]; then \
+		echo "Run with MBEDTLS_THREADING_C=1 for slapd's threads"; exit 1; \
+	fi
+	+CPPFLAGS="$(LAYER_FLAGS) -DWOLFPSA_MBEDTLS_3" \
+		CFLAGS="-g $(CFLAGS) $(SANITIZE_FLAGS)" LDFLAGS="$(WOLFPSA_LDFLAGS)" \
+		sh $(OPENLDAP)/build.sh $(OPENLDAP_SRC) $(OPENLDAP_BUILD) \
+		$(WOLFPSA_LIB)
 
 # configure refuses a clone that is configured in place. autogen.sh only adds
 # files git ignores.
