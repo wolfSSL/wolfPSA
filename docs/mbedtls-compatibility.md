@@ -105,6 +105,10 @@ TLS:
   1.3 client's `mbedtls_ssl_read` returns
   `MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET` for each ticket, before any
   data after it, and `mbedtls_ssl_get_session` then has the ticket.
+- ML-DSA certificates and keys, which Mbed TLS does not have, as the own
+  certificate of a TLS 1.3 server or client and in the peer's chain. This
+  needs wolfCrypt's `WOLFSSL_HAVE_MLDSA`, which wolfPSA's `user_settings.h`
+  defines.
 - Every `MBEDTLS_ERR_SSL_*` code, and `MBEDTLS_SSL_IN_CONTENT_LEN` and
   `MBEDTLS_SSL_OUT_CONTENT_LEN`, so clients compile. Most of the codes are
   not returned. A fatal alert from the peer returns
@@ -175,6 +179,11 @@ TF-PSA-Crypto, in every build:
   X448, PEM or DER, SubjectPublicKeyInfo or, for RSA, PKCS #1. EC keys are
   on the curves the PSA engine has. PEM needs wolfCrypt's
   `WOLFSSL_PEM_TO_DER` and certificate code: with `NO_CERTS`, keys are DER.
+- pk also has ML-DSA keys, with `WOLFSSL_HAVE_MLDSA`: PKCS #8 private keys
+  with the seed, the expanded key or both, and SubjectPublicKeyInfo public
+  keys. `mbedtls_pk_get_bitlen` returns the security strength, 128, 192 or
+  256, as `psa_get_key_bits` does. `mbedtls_pk_can_do_psa` returns 0 for
+  them, and the write functions return `MBEDTLS_ERR_PK_FEATURE_UNAVAILABLE`.
 - `mbedtls_pk_write_*`: key_der, pubkey_der, key_pem, pubkey_pem, with
   `MBEDTLS_PK_WRITE_C`. As in Mbed TLS, private keys are written as PKCS #1
   or SEC1, also when parsed from PKCS #8, and public keys as
@@ -405,10 +414,11 @@ X.509:
 
 - `mbedtls_x509_crt` has the public fields. A certificate whose key
   `mbedtls_pk_parse_public_key` does not accept returns an empty `pk`,
-  where Mbed TLS rejects it. This includes Ed25519, Ed448, ML-DSA and
-  RSA-PSS keys, EC keys on a curve the PSA engine does not have, and RSA
-  or EC keys that pk does not decode. pk calls on it fail, and
-  `mbedtls_x509_crt_info` shows `NONE key size`. A certificate that
+  where Mbed TLS rejects it. This includes Ed25519, Ed448 and RSA-PSS
+  keys, EC keys on a curve the PSA engine does not have, and RSA or EC
+  keys that pk does not decode. pk calls on it fail, and
+  `mbedtls_x509_crt_info` shows `NONE key size`. An ML-DSA key is in `pk`,
+  and `mbedtls_x509_crt_info` shows `ML-DSA key size`. A certificate that
   wolfCrypt rejects returns `MBEDTLS_ERR_X509_INVALID_FORMAT`, where
   Mbed TLS often returns a more specific error.
 - `mbedtls_x509_crt_info` does not name the hash of an RSASSA-PSS
@@ -533,7 +543,11 @@ Mbed TLS 3.6:
   bits fail with `MBEDTLS_ERR_RSA_KEY_GEN_FAILED`.
 - `mbedtls_pk_info_from_type` returns NULL for `MBEDTLS_PK_ECKEY_DH`,
   `MBEDTLS_PK_ECDSA` and the other types. `mbedtls_pk_get_type` returns
-  `MBEDTLS_PK_ECKEY` for EC, X25519 and X448 keys.
+  `MBEDTLS_PK_ECKEY` for EC, X25519 and X448 keys, and `MBEDTLS_PK_ML_DSA`,
+  which Mbed TLS does not have, for ML-DSA keys. Its value, 24, leaves room
+  for new Mbed TLS types, and works with `MBEDTLS_X509_ID_FLAG`. Like
+  `MBEDTLS_PK_OPAQUE`, it has no info, as a context set up for it could not
+  get a key.
 - `mbedtls_pk_write_key_der` and `mbedtls_pk_write_key_pem` of a public key
   return the 4.x codes, `PSA_ERROR_INVALID_HANDLE` for RSA and
   `PSA_ERROR_NOT_SUPPORTED` for EC keys, where 3.6 returns

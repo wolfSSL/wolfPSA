@@ -217,14 +217,10 @@ data-check:
 		exit 1; \
 	fi
 
-# Tests that set wolfSSL's allocators, with its headers as for libwolfpsa.a
-$(addprefix $(BUILD_DIR)/,x509_crt_test ssl_test mbedtls3_test): \
+# Tests with wolfSSL's headers and options as for libwolfpsa.a
+$(addprefix $(BUILD_DIR)/,x509_crt_test ssl_test mbedtls3_test pk_test): \
 	LAYER_FLAGS += $(WOLFSSL_FLAGS) -I$(WOLFPSA_PATH) \
 	-DWOLFSSL_CERTS_DIR='"$(WOLFSSL_PATH)/certs"'
-
-# pk_test also writes wolfSSL's test keys
-$(BUILD_DIR)/pk_test: \
-	LAYER_FLAGS += -DWOLFSSL_CERTS_DIR='"$(WOLFSSL_PATH)/certs"'
 
 # The Mbed TLS 3.6 API, which applications choose with WOLFPSA_MBEDTLS_3
 $(BUILD_DIR)/mbedtls3_test: LAYER_FLAGS += -DWOLFPSA_MBEDTLS_3

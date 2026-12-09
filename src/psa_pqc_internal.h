@@ -56,6 +56,7 @@ psa_status_t wolfpsa_mldsa_verify(size_t bits, psa_key_type_t key_type,
         const uint8_t *context, size_t context_length,
         const uint8_t *input, size_t input_length, int input_is_hash,
         const uint8_t *signature, size_t signature_length);
+size_t wolfpsa_mldsa_level_to_bits(int level); /* 0 for an unknown level */
 
 /* psa_mlkem.c -- bits in {512, 768, 1024} */
 psa_status_t wolfpsa_mlkem_generate_seed(size_t bits, uint8_t *seed);

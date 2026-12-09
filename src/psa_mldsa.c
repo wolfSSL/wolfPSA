@@ -38,20 +38,40 @@
 #include <wolfssl/wolfcrypt/mem_track.h>
 #include <wolfssl/wolfcrypt/wc_mldsa.h>
 
+/* PSA security-strength bits of each wolfCrypt ML-DSA level */
+static const struct {
+    size_t bits;
+    int level;
+} mldsa_levels[] = {
+    { 128, WC_ML_DSA_44 },
+    { 192, WC_ML_DSA_65 },
+    { 256, WC_ML_DSA_87 }
+};
+
 /* Map PSA security-strength bits to wolfCrypt ML-DSA level constants.
  * Returns WC_ML_DSA_44/65/87 on success, or -1 for unsupported sizes. */
 static int mldsa_bits_to_level(size_t bits)
 {
-    switch (bits) {
-        case 128:
-            return WC_ML_DSA_44;
-        case 192:
-            return WC_ML_DSA_65;
-        case 256:
-            return WC_ML_DSA_87;
-        default:
-            return -1;
+    size_t i;
+
+    for (i = 0; i < XELEM_CNT(mldsa_levels); i++) {
+        if (mldsa_levels[i].bits == bits) {
+            return mldsa_levels[i].level;
+        }
     }
+    return -1;
+}
+
+size_t wolfpsa_mldsa_level_to_bits(int level)
+{
+    size_t i;
+
+    for (i = 0; i < XELEM_CNT(mldsa_levels); i++) {
+        if (mldsa_levels[i].level == level) {
+            return mldsa_levels[i].bits;
+        }
+    }
+    return 0;
 }
 
 /* Map a PSA hash algorithm (extracted via PSA_ALG_GET_HASH) to a wolfCrypt

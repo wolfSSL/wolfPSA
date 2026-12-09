@@ -125,7 +125,8 @@ typedef enum {
     MBEDTLS_PK_ECDSA,
     MBEDTLS_PK_RSA_ALT,
     MBEDTLS_PK_RSASSA_PSS,
-    MBEDTLS_PK_OPAQUE
+    MBEDTLS_PK_OPAQUE,
+    MBEDTLS_PK_ML_DSA = 24
 } mbedtls_pk_type_t;
 
 typedef struct mbedtls_pk_info_t mbedtls_pk_info_t;

@@ -96,6 +96,17 @@
 #define RSA4096_CA_FILE "test-int-ca.crt"
 #define RSA4096_LEAF_FILE "server7.crt"
 #define RSA4096_LEAF_KEY_FILE "server7.key"
+#if defined(WOLFSSL_HAVE_MLDSA) && !defined(WOLFSSL_MLDSA_NO_ASN1) && \
+    !defined(WOLFSSL_NO_ML_DSA_44) && !defined(WOLFSSL_NO_ML_DSA_65)
+    #define TEST_MLDSA
+#endif /* WOLFSSL_HAVE_MLDSA && !WOLFSSL_MLDSA_NO_ASN1 && ML-DSA-44 and 65 */
+/* Self-signed, with the seed and the expanded key */
+#define MLDSA_FILE WOLFSSL_CERTS_DIR "/mldsa/mldsa65-cert.pem"
+#define MLDSA_KEY_FILE WOLFSSL_CERTS_DIR "/mldsa/mldsa65-key.pem"
+#define MLDSA_HOST "ML-DSA-65"
+/* Self-signed, with the expanded key only */
+#define MLDSA44_FILE WOLFSSL_CERTS_DIR "/mldsa/mldsa44-cert.der"
+#define MLDSA44_KEY_FILE WOLFSSL_CERTS_DIR "/mldsa/mldsa44-key.der"
 /* The CN of server5.crt and server10.crt */
 #define HOST_NAME "localhost"
 /* Handshake steps for each side */
@@ -671,6 +682,51 @@ static int Rsa4096Ca(void)
         RSA4096_LEAF_KEY_FILE, HOST_NAME, 0, 0);
 }
 #endif /* TEST_RSA_4096 */
+
+#ifdef TEST_MLDSA
+/* The server and the client authenticate with ML-DSA keys */
+static int MlDsa(void)
+{
+    mbedtls_x509_crt srvCrt;
+    mbedtls_pk_context srvKey;
+    mbedtls_x509_crt cliCrt;
+    mbedtls_pk_context cliKey;
+    const Certs cliCerts = { &srvCrt, NULL, NULL };
+    const Certs srvCerts = { &cliCrt, &srvCrt, &srvKey };
+    const mbedtls_x509_crt* peer;
+    int s = 0;
+    int ok;
+
+    mbedtls_x509_crt_init(&srvCrt);
+    mbedtls_pk_init(&srvKey);
+    mbedtls_x509_crt_init(&cliCrt);
+    mbedtls_pk_init(&cliKey);
+    ok = mbedtls_x509_crt_parse_file(&srvCrt, MLDSA_FILE) == 0 &&
+        mbedtls_pk_parse_keyfile(&srvKey, MLDSA_KEY_FILE, NULL) == 0 &&
+        mbedtls_x509_crt_parse_file(&cliCrt, MLDSA44_FILE) == 0 &&
+        mbedtls_pk_parse_keyfile(&cliKey, MLDSA44_KEY_FILE, NULL) == 0 &&
+        PeerNewCerts(&cli, MBEDTLS_SSL_IS_CLIENT,
+            MBEDTLS_SSL_VERIFY_REQUIRED, &cliCerts, 1, MLDSA_HOST) == 0 &&
+        mbedtls_ssl_conf_own_cert(&cli.conf, &cliCrt, &cliKey) == 0 &&
+        mbedtls_ssl_session_reset(&cli.ssl) == 0 &&
+        PeerNewCerts(&srv, MBEDTLS_SSL_IS_SERVER,
+            MBEDTLS_SSL_VERIFY_REQUIRED, &srvCerts, 0, NULL) == 0 &&
+        Handshake(&s) == 0 && s == 0;
+    if (ok) {
+        peer = mbedtls_ssl_get_peer_cert(&cli.ssl);
+        ok = peer != NULL && mbedtls_pk_get_bitlen(&peer->pk) == 192;
+        peer = mbedtls_ssl_get_peer_cert(&srv.ssl);
+        ok = ok && peer != NULL && mbedtls_pk_get_bitlen(&peer->pk) == 128;
+    }
+    PeerFree(&cli);
+    PeerFree(&srv);
+    mbedtls_pk_free(&cliKey);
+    mbedtls_x509_crt_free(&cliCrt);
+    mbedtls_pk_free(&srvKey);
+    mbedtls_x509_crt_free(&srvCrt);
+    return ok;
+}
+#endif /* TEST_MLDSA */
 
 /* The server's extended key usage only: the server reports the flag */
 static int ClientCertUsage(void)
@@ -4562,6 +4618,9 @@ static const struct {
     { "RSA-4096 server key", Rsa4096Key },
     { "RSA-4096 CA", Rsa4096Ca },
 #endif /* TEST_RSA_4096 */
+#ifdef TEST_MLDSA
+    { "ML-DSA server and client", MlDsa },
+#endif /* TEST_MLDSA */
     { "client certificate for servers only", ClientCertUsage },
     { "VERIFY_NONE", VerifyNone },
     { "VERIFY_NONE, server certificate for clients only", VerifyNoneUsage },

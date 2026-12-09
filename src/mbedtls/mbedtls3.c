@@ -680,21 +680,26 @@ int mbedtls_sha256(const unsigned char* input, size_t ilen,
 struct mbedtls_pk_info_t {
     mbedtls_pk_type_t type;
     int ctxType;
+    int canSetup;
 };
 
-/* The first entry of each pk type is its info */
+/* Infos have canSetup: a context set up for the type can get a key */
 static const mbedtls_pk_info_t pkInfo[] = {
 #ifndef NO_RSA
-    { MBEDTLS_PK_RSA, PK_TYPE_RSA },
-    { MBEDTLS_PK_RSA, PK_TYPE_RSA_PUBLIC },
+    { MBEDTLS_PK_RSA, PK_TYPE_RSA, 1 },
+    { MBEDTLS_PK_RSA, PK_TYPE_RSA_PUBLIC, 0 },
 #endif /* !NO_RSA */
 #ifdef HAVE_ECC
-    { MBEDTLS_PK_ECKEY, PK_TYPE_ECC },
-    { MBEDTLS_PK_ECKEY, PK_TYPE_ECC_PUBLIC },
+    { MBEDTLS_PK_ECKEY, PK_TYPE_ECC, 1 },
+    { MBEDTLS_PK_ECKEY, PK_TYPE_ECC_PUBLIC, 0 },
 #endif /* HAVE_ECC */
 #if defined(HAVE_CURVE25519) || defined(HAVE_CURVE448)
-    { MBEDTLS_PK_ECKEY, PK_TYPE_MONTGOMERY_PUBLIC }
+    { MBEDTLS_PK_ECKEY, PK_TYPE_MONTGOMERY_PUBLIC, 0 },
 #endif /* HAVE_CURVE25519 || HAVE_CURVE448 */
+#ifdef WOLFSSL_HAVE_MLDSA
+    { MBEDTLS_PK_ML_DSA, PK_TYPE_MLDSA, 0 },
+    { MBEDTLS_PK_ML_DSA, PK_TYPE_MLDSA_PUBLIC, 0 }
+#endif /* WOLFSSL_HAVE_MLDSA */
 };
 
 const mbedtls_pk_info_t* mbedtls_pk_info_from_type(mbedtls_pk_type_t pk_type)
@@ -702,7 +707,7 @@ const mbedtls_pk_info_t* mbedtls_pk_info_from_type(mbedtls_pk_type_t pk_type)
     size_t i;
 
     for (i = 0; i < XELEM_CNT(pkInfo); i++) {
-        if (pkInfo[i].type == pk_type) {
+        if (pkInfo[i].canSetup && pkInfo[i].type == pk_type) {
             return &pkInfo[i];
         }
     }

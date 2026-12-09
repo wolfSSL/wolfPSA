@@ -46,6 +46,10 @@
 #include <wolfssl/wolfcrypt/ecc.h>
 #include <wolfssl/wolfcrypt/curve25519.h>
 #include <wolfssl/wolfcrypt/curve448.h>
+#ifdef WOLFSSL_HAVE_MLDSA
+    #include <wolfssl/wolfcrypt/wc_mldsa.h>
+    #include "psa_pqc_internal.h"
+#endif /* WOLFSSL_HAVE_MLDSA */
 #include <wolfpsa/psa_engine.h>
 #include "psa_lock.h"
 #include "psa_tf_psa_internal.h"
@@ -117,6 +121,10 @@ int wolfPSA_MbedRet(int wcRet, int err)
 }
 
 #ifndef NO_ASN
+#if defined(WOLFSSL_HAVE_MLDSA) && !defined(WOLFSSL_MLDSA_NO_ASN1)
+    #define PK_MLDSA
+#endif /* WOLFSSL_HAVE_MLDSA && !WOLFSSL_MLDSA_NO_ASN1 */
+
 /* A decoded key must fill the buffer */
 static int PkDecodeRet(int wcRet, word32 idx, word32 len)
 {
@@ -126,90 +134,12 @@ static int PkDecodeRet(int wcRet, word32 idx, word32 len)
     return wolfPSA_MbedRet(wcRet, MBEDTLS_ERR_PK_KEY_INVALID_FORMAT);
 }
 
-#ifdef HAVE_ECC
-extern size_t wc_psa_get_ecc_curve_bits(int curve_id);
-
-/* The size of the key's curve, if the PSA engine has the curve */
-static int PkEccBits(const ecc_key* ecc, size_t* bits)
+/* ctx's private key, or with pub its public key */
+static const byte* PkDer(const mbedtls_pk_context* ctx, int pub, word32* len)
 {
-    *bits = wc_psa_get_ecc_curve_bits(ecc->dp->id);
-    return (*bits == 0) ? MBEDTLS_ERR_PK_UNKNOWN_NAMED_CURVE : 0;
+    *len = (word32)(pub ? ctx->pub_len : ctx->der_len);
+    return pub ? ctx->pub : ctx->der;
 }
-#endif /* HAVE_ECC */
-
-/* An RSA or EC private key, traditional or PKCS #8 */
-static int PkCheckKey(mbedtls_pk_context* ctx)
-{
-    const byte* der = ctx->der;
-    word32 len = (word32)ctx->der_len;
-    int ret = MBEDTLS_ERR_PK_KEY_INVALID_FORMAT;
-    word32 idx;
-#ifndef NO_RSA
-    RsaKey* rsa;
-#endif /* !NO_RSA */
-#ifdef HAVE_ECC
-    ecc_key* ecc;
-#endif /* HAVE_ECC */
-
-#ifndef NO_RSA
-    rsa = wc_NewRsaKey(NULL, INVALID_DEVID, NULL);
-    if (rsa == NULL) {
-        return PSA_ERROR_INSUFFICIENT_MEMORY;
-    }
-    idx = 0;
-    ret = wc_RsaPrivateKeyDecode(der, &idx, rsa, len);
-    ret = PkDecodeRet(ret, idx, len);
-    if (ret == 0) {
-        ctx->type = PK_TYPE_RSA;
-        ctx->bits = (size_t)mp_count_bits(&rsa->n);
-    }
-    wc_DeleteRsaKey(rsa, &rsa);
-#endif /* !NO_RSA */
-#ifdef HAVE_ECC
-    if (ret == MBEDTLS_ERR_PK_KEY_INVALID_FORMAT) {
-        ecc = wc_ecc_key_new(NULL);
-        if (ecc == NULL) {
-            return PSA_ERROR_INSUFFICIENT_MEMORY;
-        }
-        idx = 0;
-        ret = wc_EccPrivateKeyDecode(der, &idx, ecc, len);
-        ret = PkDecodeRet(ret, idx, len);
-        if (ret == 0) {
-            ret = PkEccBits(ecc, &ctx->bits);
-        }
-        if (ret == 0) {
-            ctx->type = PK_TYPE_ECC;
-        }
-        wc_ecc_key_free(ecc);
-    }
-#endif /* HAVE_ECC */
-    (void)der;
-    (void)len;
-    (void)idx;
-    return ret;
-}
-
-#ifdef WOLFPSA_MBEDTLS_COMPAT
-int wolfPSA_MbedPkSetKey(mbedtls_pk_context* ctx, unsigned char* der,
-    size_t derLen)
-{
-    mbedtls_pk_context key;
-    int ret;
-
-    mbedtls_pk_init(&key);
-    key.der = der;
-    key.der_len = derLen;
-    ret = PkCheckKey(&key);
-    if (ret == 0) {
-        mbedtls_pk_free(ctx);
-        *ctx = key;
-    }
-    else {
-        mbedtls_pk_free(&key);
-    }
-    return ret;
-}
-#endif /* WOLFPSA_MBEDTLS_COMPAT */
 
 #ifndef NO_RSA
 /* A SubjectPublicKeyInfo of id-RSASSA-PSS, which Mbed TLS does not parse */
@@ -250,103 +180,213 @@ static int PkRsaSetSpki(mbedtls_pk_context* ctx, RsaKey* rsa)
     ctx->pub_len = (size_t)len;
     return 0;
 }
-#endif /* !NO_RSA */
 
-/* A public key, SubjectPublicKeyInfo or, for RSA, also PKCS #1 */
-static int PkCheckPublicKey(mbedtls_pk_context* ctx)
+static int PkRsaDecode(mbedtls_pk_context* ctx, int pub)
 {
-    const byte* der = ctx->pub;
-    word32 len = (word32)ctx->pub_len;
-    int ret = MBEDTLS_ERR_PK_KEY_INVALID_FORMAT;
-    word32 idx;
-#ifndef NO_RSA
     RsaKey* rsa;
-#endif /* !NO_RSA */
-#ifdef HAVE_ECC
-    ecc_key* ecc;
-#endif /* HAVE_ECC */
-#if defined(HAVE_CURVE25519) && defined(HAVE_CURVE25519_KEY_IMPORT)
-    curve25519_key* x25519;
-#endif /* HAVE_CURVE25519 && HAVE_CURVE25519_KEY_IMPORT */
-#if defined(HAVE_CURVE448) && defined(HAVE_CURVE448_KEY_IMPORT)
-    curve448_key* x448;
-#endif /* HAVE_CURVE448 && HAVE_CURVE448_KEY_IMPORT */
+    word32 len;
+    const byte* der = PkDer(ctx, pub, &len);
+    word32 idx = 0;
+    int ret;
 
-#ifndef NO_RSA
     rsa = wc_NewRsaKey(NULL, INVALID_DEVID, NULL);
     if (rsa == NULL) {
         return PSA_ERROR_INSUFFICIENT_MEMORY;
     }
-    idx = 0;
-    ret = wc_RsaPublicKeyDecode(der, &idx, rsa, len);
+    ret = pub ? wc_RsaPublicKeyDecode(der, &idx, rsa, len) :
+        wc_RsaPrivateKeyDecode(der, &idx, rsa, len);
     ret = PkDecodeRet(ret, idx, len);
-    if (ret == 0 && PkRsaIsPss(der, len)) {
+    if (ret == 0 && pub && PkRsaIsPss(der, len)) {
         ret = MBEDTLS_ERR_PK_UNKNOWN_PK_ALG;
     }
-    if (ret == 0) {
+    if (ret == 0 && pub) {
         ret = PkRsaSetSpki(ctx, rsa);
     }
     if (ret == 0) {
-        ctx->type = PK_TYPE_RSA_PUBLIC;
         ctx->bits = (size_t)mp_count_bits(&rsa->n);
     }
     wc_DeleteRsaKey(rsa, &rsa);
-#endif /* !NO_RSA */
-#ifdef HAVE_ECC
-    if (ret == MBEDTLS_ERR_PK_KEY_INVALID_FORMAT) {
-        ecc = wc_ecc_key_new(NULL);
-        if (ecc == NULL) {
-            return PSA_ERROR_INSUFFICIENT_MEMORY;
-        }
-        idx = 0;
-        ret = wc_EccPublicKeyDecode(der, &idx, ecc, len);
-        ret = PkDecodeRet(ret, idx, len);
-        if (ret == 0) {
-            ret = PkEccBits(ecc, &ctx->bits);
-        }
-        if (ret == 0) {
-            ctx->type = PK_TYPE_ECC_PUBLIC;
-        }
-        wc_ecc_key_free(ecc);
-    }
-#endif /* HAVE_ECC */
-#if defined(HAVE_CURVE25519) && defined(HAVE_CURVE25519_KEY_IMPORT)
-    if (ret == MBEDTLS_ERR_PK_KEY_INVALID_FORMAT) {
-        x25519 = wc_curve25519_new(NULL, INVALID_DEVID, NULL);
-        if (x25519 == NULL) {
-            return PSA_ERROR_INSUFFICIENT_MEMORY;
-        }
-        idx = 0;
-        ret = wc_Curve25519PublicKeyDecode(der, &idx, x25519, len);
-        ret = PkDecodeRet(ret, idx, len);
-        if (ret == 0) {
-            ctx->type = PK_TYPE_MONTGOMERY_PUBLIC;
-            ctx->bits = 255;
-        }
-        wc_curve25519_delete(x25519, &x25519);
-    }
-#endif /* HAVE_CURVE25519 && HAVE_CURVE25519_KEY_IMPORT */
-#if defined(HAVE_CURVE448) && defined(HAVE_CURVE448_KEY_IMPORT)
-    if (ret == MBEDTLS_ERR_PK_KEY_INVALID_FORMAT) {
-        x448 = wc_curve448_new(NULL, INVALID_DEVID, NULL);
-        if (x448 == NULL) {
-            return PSA_ERROR_INSUFFICIENT_MEMORY;
-        }
-        idx = 0;
-        ret = wc_Curve448PublicKeyDecode(der, &idx, x448, len);
-        ret = PkDecodeRet(ret, idx, len);
-        if (ret == 0) {
-            ctx->type = PK_TYPE_MONTGOMERY_PUBLIC;
-            ctx->bits = 448;
-        }
-        wc_curve448_delete(x448, &x448);
-    }
-#endif /* HAVE_CURVE448 && HAVE_CURVE448_KEY_IMPORT */
-    (void)der;
-    (void)len;
-    (void)idx;
     return ret;
 }
+#endif /* !NO_RSA */
+
+#ifdef HAVE_ECC
+extern size_t wc_psa_get_ecc_curve_bits(int curve_id);
+
+/* The size of the key's curve, if the PSA engine has the curve */
+static int PkEccBits(const ecc_key* ecc, size_t* bits)
+{
+    *bits = wc_psa_get_ecc_curve_bits(ecc->dp->id);
+    return (*bits == 0) ? MBEDTLS_ERR_PK_UNKNOWN_NAMED_CURVE : 0;
+}
+
+static int PkEccDecode(mbedtls_pk_context* ctx, int pub)
+{
+    ecc_key* ecc;
+    word32 len;
+    const byte* der = PkDer(ctx, pub, &len);
+    word32 idx = 0;
+    int ret;
+
+    ecc = wc_ecc_key_new(NULL);
+    if (ecc == NULL) {
+        return PSA_ERROR_INSUFFICIENT_MEMORY;
+    }
+    ret = pub ? wc_EccPublicKeyDecode(der, &idx, ecc, len) :
+        wc_EccPrivateKeyDecode(der, &idx, ecc, len);
+    ret = PkDecodeRet(ret, idx, len);
+    if (ret == 0) {
+        ret = PkEccBits(ecc, &ctx->bits);
+    }
+    wc_ecc_key_free(ecc);
+    return ret;
+}
+#endif /* HAVE_ECC */
+
+#if defined(HAVE_CURVE25519) && defined(HAVE_CURVE25519_KEY_IMPORT)
+/* A public key only */
+static int PkX25519Decode(mbedtls_pk_context* ctx, int pub)
+{
+    curve25519_key* x25519;
+    word32 len;
+    const byte* der = PkDer(ctx, pub, &len);
+    word32 idx = 0;
+    int ret;
+
+    x25519 = wc_curve25519_new(NULL, INVALID_DEVID, NULL);
+    if (x25519 == NULL) {
+        return PSA_ERROR_INSUFFICIENT_MEMORY;
+    }
+    ret = wc_Curve25519PublicKeyDecode(der, &idx, x25519, len);
+    ret = PkDecodeRet(ret, idx, len);
+    if (ret == 0) {
+        ctx->bits = 255;
+    }
+    wc_curve25519_delete(x25519, &x25519);
+    return ret;
+}
+#endif /* HAVE_CURVE25519 && HAVE_CURVE25519_KEY_IMPORT */
+
+#if defined(HAVE_CURVE448) && defined(HAVE_CURVE448_KEY_IMPORT)
+/* A public key only */
+static int PkX448Decode(mbedtls_pk_context* ctx, int pub)
+{
+    curve448_key* x448;
+    word32 len;
+    const byte* der = PkDer(ctx, pub, &len);
+    word32 idx = 0;
+    int ret;
+
+    x448 = wc_curve448_new(NULL, INVALID_DEVID, NULL);
+    if (x448 == NULL) {
+        return PSA_ERROR_INSUFFICIENT_MEMORY;
+    }
+    ret = wc_Curve448PublicKeyDecode(der, &idx, x448, len);
+    ret = PkDecodeRet(ret, idx, len);
+    if (ret == 0) {
+        ctx->bits = 448;
+    }
+    wc_curve448_delete(x448, &x448);
+    return ret;
+}
+#endif /* HAVE_CURVE448 && HAVE_CURVE448_KEY_IMPORT */
+
+#ifdef PK_MLDSA
+/* A private key may have the seed, the expanded key or both */
+static int PkMlDsaDecode(mbedtls_pk_context* ctx, int pub)
+{
+    wc_MlDsaKey* mldsa;
+    word32 len;
+    const byte* der = PkDer(ctx, pub, &len);
+    word32 idx = 0;
+    byte level = 0;
+    int ret;
+
+    mldsa = wc_MlDsaKey_New(NULL, INVALID_DEVID);
+    if (mldsa == NULL) {
+        return PSA_ERROR_INSUFFICIENT_MEMORY;
+    }
+    ret = pub ? wc_MlDsaKey_PublicKeyDecode(mldsa, der, len, &idx) :
+        wc_MlDsaKey_PrivateKeyDecode(mldsa, der, len, &idx);
+    if (ret == 0) {
+        ret = wc_MlDsaKey_GetParams(mldsa, &level);
+    }
+    /* wolfCrypt checks that a public key fills der, idx can stop short */
+    ret = PkDecodeRet(ret, pub ? len : idx, len);
+    if (ret == 0) {
+        ctx->bits = wolfpsa_mldsa_level_to_bits(level);
+    }
+    wc_MlDsaKey_Delete(mldsa, &mldsa);
+    return ret;
+}
+#endif /* PK_MLDSA */
+
+/* Tried in turn. keyType is PK_TYPE_NONE for types with public keys only. */
+static const struct {
+    int keyType;
+    int publicType;
+    int (*decode)(mbedtls_pk_context* ctx, int pub);
+} pkDecoders[] = {
+#ifndef NO_RSA
+    { PK_TYPE_RSA, PK_TYPE_RSA_PUBLIC, PkRsaDecode },
+#endif /* !NO_RSA */
+#ifdef HAVE_ECC
+    { PK_TYPE_ECC, PK_TYPE_ECC_PUBLIC, PkEccDecode },
+#endif /* HAVE_ECC */
+#if defined(HAVE_CURVE25519) && defined(HAVE_CURVE25519_KEY_IMPORT)
+    { PK_TYPE_NONE, PK_TYPE_MONTGOMERY_PUBLIC, PkX25519Decode },
+#endif /* HAVE_CURVE25519 && HAVE_CURVE25519_KEY_IMPORT */
+#if defined(HAVE_CURVE448) && defined(HAVE_CURVE448_KEY_IMPORT)
+    { PK_TYPE_NONE, PK_TYPE_MONTGOMERY_PUBLIC, PkX448Decode },
+#endif /* HAVE_CURVE448 && HAVE_CURVE448_KEY_IMPORT */
+#ifdef PK_MLDSA
+    { PK_TYPE_MLDSA, PK_TYPE_MLDSA_PUBLIC, PkMlDsaDecode },
+#endif /* PK_MLDSA */
+    /* Never tried, it keeps the table from being empty */
+    { PK_TYPE_NONE, PK_TYPE_NONE, NULL }
+};
+
+/* ctx's type and bits, from its private key or with pub its public key */
+static int PkCheck(mbedtls_pk_context* ctx, int pub)
+{
+    int ret = MBEDTLS_ERR_PK_KEY_INVALID_FORMAT;
+    int type = PK_TYPE_NONE;
+    size_t i;
+
+    for (i = 0; ret == MBEDTLS_ERR_PK_KEY_INVALID_FORMAT &&
+            i < XELEM_CNT(pkDecoders); i++) {
+        type = pub ? pkDecoders[i].publicType : pkDecoders[i].keyType;
+        if (type != PK_TYPE_NONE) {
+            ret = pkDecoders[i].decode(ctx, pub);
+        }
+    }
+    if (ret == 0) {
+        ctx->type = type;
+    }
+    return ret;
+}
+
+#ifdef WOLFPSA_MBEDTLS_COMPAT
+int wolfPSA_MbedPkSetKey(mbedtls_pk_context* ctx, unsigned char* der,
+    size_t derLen)
+{
+    mbedtls_pk_context key;
+    int ret;
+
+    mbedtls_pk_init(&key);
+    key.der = der;
+    key.der_len = derLen;
+    ret = PkCheck(&key, 0);
+    if (ret == 0) {
+        mbedtls_pk_free(ctx);
+        *ctx = key;
+    }
+    else {
+        mbedtls_pk_free(&key);
+    }
+    return ret;
+}
+#endif /* WOLFPSA_MBEDTLS_COMPAT */
 
 /* A PEM key encrypted with a password, PKCS #8 or traditional */
 static int PkIsEncrypted(const unsigned char* key, size_t keylen)
@@ -451,7 +491,7 @@ int mbedtls_pk_parse_key(mbedtls_pk_context* ctx, const unsigned char* key,
     ret = PkPemToDer(key, keylen, PRIVATEKEY_TYPE, DYNAMIC_TYPE_PRIVATE_KEY,
         &ctx->der, &ctx->der_len);
     if (ret == 0) {
-        ret = PkCheckKey(ctx);
+        ret = PkCheck(ctx, 0);
     }
     if (ret != 0) {
         mbedtls_pk_free(ctx);
@@ -472,7 +512,7 @@ int mbedtls_pk_parse_public_key(mbedtls_pk_context* ctx,
     ret = PkPemToDer(key, keylen, PUBLICKEY_TYPE, DYNAMIC_TYPE_PUBLIC_KEY,
         &ctx->pub, &ctx->pub_len);
     if (ret == 0) {
-        ret = PkCheckPublicKey(ctx);
+        ret = PkCheck(ctx, 1);
     }
     if (ret != 0) {
         mbedtls_pk_free(ctx);

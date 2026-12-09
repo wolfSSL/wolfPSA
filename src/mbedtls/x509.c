@@ -1613,6 +1613,9 @@ static const char* MbedPkTypeName(const mbedtls_pk_context* pk)
         case PK_TYPE_ECC_PUBLIC:
         case PK_TYPE_MONTGOMERY_PUBLIC:
             return "EC";
+        case PK_TYPE_MLDSA:
+        case PK_TYPE_MLDSA_PUBLIC:
+            return "ML-DSA";
         default:
             return "NONE";
     }
