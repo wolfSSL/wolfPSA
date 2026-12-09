@@ -31,9 +31,12 @@
     }                                                                   \
 } while (0)
 
-#ifdef PSA_WANT_KEY_TYPE_SLH_DSA
-static uint8_t signature[49856];
-static uint8_t repeat[49856];
+#ifdef PSA_WANT_KEY_TYPE_SLH_DSA_PUBLIC_KEY
+static uint8_t signature[PSA_SIGNATURE_MAX_SIZE];
+#endif
+
+#ifdef PSA_WANT_KEY_TYPE_SLH_DSA_KEY_PAIR
+static uint8_t repeat[PSA_SIGNATURE_MAX_SIZE];
 static const uint8_t message[] = "PSA SLH-DSA";
 static const uint8_t context[] = { 0, 'P', 'S', 'A' };
 
@@ -79,6 +82,10 @@ static int test_parameter_set(psa_slh_dsa_family_t family, size_t bits,
     psa_set_key_bits(&a, 0);
     CHECK(psa_import_key(&a, raw, raw_len - 1, &imported) ==
           PSA_ERROR_INVALID_ARGUMENT);
+    raw[raw_len - 1] ^= 1;
+    CHECK(psa_import_key(&a, raw, raw_len, &imported) ==
+          PSA_ERROR_INVALID_ARGUMENT);
+    raw[raw_len - 1] ^= 1;
     CHECK(psa_import_key(&a, raw, raw_len, &imported) == PSA_SUCCESS);
     CHECK(psa_get_key_attributes(imported, &readback) == PSA_SUCCESS);
     CHECK(psa_get_key_bits(&readback) == bits);
@@ -100,6 +107,18 @@ static int test_parameter_set(psa_slh_dsa_family_t family, size_t bits,
     CHECK(sig_len == expected_sig);
     CHECK(psa_check_key_usage(pub, alg, PSA_KEY_USAGE_VERIFY_MESSAGE) ==
           PSA_SUCCESS);
+    CHECK(psa_check_key_usage(key, hedged, PSA_KEY_USAGE_SIGN_MESSAGE |
+                             PSA_KEY_USAGE_VERIFY_MESSAGE) ==
+          PSA_ERROR_NOT_PERMITTED);
+    if (hash_alg == PSA_ALG_NONE) {
+        CHECK(psa_check_key_usage(key, alg, PSA_KEY_USAGE_VERIFY_HASH) ==
+              PSA_ERROR_INVALID_ARGUMENT);
+    }
+    else if (bits > 128) {
+        CHECK(psa_check_key_usage(pub,
+              PSA_ALG_DETERMINISTIC_HASH_SLH_DSA(PSA_ALG_SHA_256),
+              PSA_KEY_USAGE_VERIFY_HASH) == PSA_ERROR_INVALID_ARGUMENT);
+    }
     CHECK(psa_check_key_usage(key, hedged, PSA_KEY_USAGE_SIGN_MESSAGE) ==
           PSA_ERROR_NOT_PERMITTED);
     CHECK(psa_verify_message_with_context(pub, alg, message, sizeof(message),
@@ -136,6 +155,10 @@ static int test_parameter_set(psa_slh_dsa_family_t family, size_t bits,
     psa_set_key_type(&a, pair_type);
     psa_set_key_algorithm(&a, hedged);
     psa_set_key_usage_flags(&a, PSA_KEY_USAGE_SIGN_HASH);
+    raw[raw_len - 1] ^= 1;
+    CHECK(psa_import_key(&a, raw, raw_len, &imported) ==
+          PSA_ERROR_INVALID_ARGUMENT);
+    raw[raw_len - 1] ^= 1;
     CHECK(psa_import_key(&a, raw, raw_len, &imported) == PSA_SUCCESS);
     CHECK(psa_sign_message_with_context(imported, hedged, message,
           sizeof(message), context, sizeof(context), repeat, sizeof(repeat),
@@ -198,7 +221,8 @@ static int test_derive(void)
 #endif
 #endif
 
-#ifdef PSA_WANT_KEY_TYPE_SLH_DSA
+#if defined(PSA_WANT_KEY_TYPE_SLH_DSA_PUBLIC_KEY) && \
+    defined(PSA_WANT_SLH_DSA_SHAKE_128S)
 /* Raw public key followed by a deterministic SHAKE-128s signature.
  * Generated with wolfCrypt using SK.seed = 01 00...00 and zero SK.prf and
  * PK.seed, over message below with an empty context. */
@@ -235,7 +259,16 @@ static int test_verify_fixture(const char *path)
 
 int main(int argc, char **argv)
 {
-#ifdef PSA_WANT_KEY_TYPE_SLH_DSA
+#if defined(PSA_WANT_KEY_TYPE_SLH_DSA_PUBLIC_KEY) && \
+    defined(PSA_WANT_SLH_DSA_SHAKE_128S)
+    if (argc == 2) {
+        CHECK(psa_crypto_init() == PSA_SUCCESS);
+        return test_verify_fixture(argv[1]);
+    }
+#endif
+    (void)argv;
+    CHECK(argc == 1);
+#ifdef PSA_WANT_KEY_TYPE_SLH_DSA_KEY_PAIR
     static const struct {
         psa_slh_dsa_family_t family;
         size_t bits;
@@ -259,13 +292,24 @@ int main(int argc, char **argv)
     size_t tested = 0;
 
     CHECK(psa_crypto_init() == PSA_SUCCESS);
-    if (argc == 2) {
-        return test_verify_fixture(argv[1]);
-    }
-    CHECK(argc == 1);
     for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
-        int result = test_parameter_set(cases[i].family, cases[i].bits,
-                                        cases[i].hash, cases[i].size);
+        psa_algorithm_t hash = cases[i].hash;
+        int result;
+
+        if (hash != PSA_ALG_NONE) {
+            uint8_t digest[64];
+            size_t length;
+            psa_status_t status = psa_hash_compute(hash, message, sizeof(message),
+                                                   digest, sizeof(digest), &length);
+            if (status == PSA_ERROR_NOT_SUPPORTED) {
+                hash = PSA_ALG_NONE;
+            }
+            else {
+                CHECK(status == PSA_SUCCESS);
+            }
+        }
+        result = test_parameter_set(cases[i].family, cases[i].bits,
+                                    hash, cases[i].size);
         CHECK(result != 1);
 #ifdef PSA_WANT_ALG_HKDF
         if (i == 0 && result == 0) {
@@ -274,11 +318,12 @@ int main(int argc, char **argv)
 #endif
         tested += result == 0;
     }
+#ifdef PSA_WANT_SLH_DSA_ALL_PARAMETER_SETS
+    CHECK(tested == sizeof(cases) / sizeof(cases[0]));
+#endif
     printf("SLH-DSA tested %zu parameter sets\n", tested);
 #else
-    (void)argv;
-    CHECK(argc == 1);
-    puts("SKIP: SLH-DSA backend is disabled");
+    puts("SKIP: SLH-DSA signing is disabled");
 #endif
     return 0;
 }

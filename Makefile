@@ -73,7 +73,7 @@ WOLFCRYPT_SRC := \
 	$(WOLFSSL_PATH)/wolfcrypt/src/wc_mlkem.c \
 	$(WOLFSSL_PATH)/wolfcrypt/src/wc_mlkem_poly.c \
 	$(WOLFSSL_PATH)/wolfcrypt/src/wc_port.c \
-	$(wildcard $(WOLFSSL_PATH)/wolfcrypt/src/wc_slhdsa.c) \
+	$(WOLFSSL_PATH)/wolfcrypt/src/wc_slhdsa.c \
 	$(WOLFSSL_PATH)/wolfcrypt/src/wc_xmss.c \
 	$(WOLFSSL_PATH)/wolfcrypt/src/wc_xmss_impl.c \
 	$(WOLFSSL_PATH)/wolfcrypt/src/wolfentropy.c \

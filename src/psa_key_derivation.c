@@ -2225,22 +2225,27 @@ static psa_status_t wolfpsa_kdf_output_key(const psa_key_attributes_t *
         return PSA_ERROR_NOT_PERMITTED;
     }
 
-#if defined(WOLFSSL_HAVE_SLHDSA) && !defined(WOLFSSL_SLHDSA_VERIFY_ONLY)
     if (PSA_KEY_TYPE_IS_SLH_DSA_KEY_PAIR(attributes->type)) {
-        uint8_t seed[3 * 32];
+#if defined(WOLFSSL_HAVE_SLHDSA) && !defined(WOLFSSL_SLHDSA_VERIFY_ONLY)
+        WC_DECLARE_VAR(seed, uint8_t, WOLFPSA_SLHDSA_MAX_SEED_SIZE, NULL);
 
         status = wolfpsa_slhdsa_check(attributes->type, attributes->bits);
         if (status != PSA_SUCCESS) {
             return status;
         }
+        WC_ALLOC_VAR_EX(seed, uint8_t, WOLFPSA_SLHDSA_MAX_SEED_SIZE, NULL,
+            DYNAMIC_TYPE_TMP_BUFFER, return PSA_ERROR_INSUFFICIENT_MEMORY);
         status = wolfpsa_kdf_output_bytes(operation, seed, 3u * key_len);
         if (status == PSA_SUCCESS) {
             status = wolfpsa_slhdsa_make_key(attributes, seed, key);
         }
-        wc_ForceZero(seed, sizeof(seed));
+        wc_ForceZero(seed, WOLFPSA_SLHDSA_MAX_SEED_SIZE);
+        WC_FREE_VAR_EX(seed, NULL, DYNAMIC_TYPE_TMP_BUFFER);
         return status;
-    }
+#else
+        return PSA_ERROR_NOT_SUPPORTED;
 #endif
+    }
 
     if (!PSA_KEY_TYPE_IS_UNSTRUCTURED(attributes->type)) {
         return PSA_ERROR_INVALID_ARGUMENT;

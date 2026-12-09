@@ -1371,6 +1371,14 @@ psa_status_t psa_import_key(
         if (data_length != PSA_EXPORT_KEY_OUTPUT_SIZE(attr.type, attr.bits)) {
             return PSA_ERROR_INVALID_ARGUMENT;
         }
+#ifndef WOLFSSL_SLHDSA_VERIFY_ONLY
+        if (PSA_KEY_TYPE_IS_SLH_DSA_KEY_PAIR(attr.type)) {
+            status = wolfpsa_slhdsa_validate_pair(&attr, data, data_length);
+            if (status != PSA_SUCCESS) {
+                return status;
+            }
+        }
+#endif
     }
 #endif
 #ifdef WOLFSSL_HAVE_MLDSA
@@ -2784,17 +2792,14 @@ psa_status_t psa_check_key_usage(psa_key_id_t key,
         return PSA_ERROR_NOT_PERMITTED;
     }
 
-    if (PSA_KEY_TYPE_IS_SLH_DSA(attributes.type) &&
-        (PSA_ALG_IS_SLH_DSA(alg) || PSA_ALG_IS_HASH_SLH_DSA(alg))) {
-        if (!wolfpsa_sign_alg_permitted(psa_get_key_algorithm(&attributes),
-                                        alg, usage) &&
-            !wolfpsa_sign_alg_permitted(
-                psa_get_key_enrollment_algorithm(&attributes), alg, usage)) {
-            psa_reset_key_attributes(&attributes);
-            return PSA_ERROR_NOT_PERMITTED;
-        }
+#ifdef WOLFSSL_HAVE_SLHDSA
+    if (alg != PSA_ALG_NONE && PSA_KEY_TYPE_IS_SLH_DSA(attributes.type)) {
+        status = wolfpsa_slhdsa_check_usage(&attributes, alg, usage);
+        psa_reset_key_attributes(&attributes);
+        return status;
     }
-    else if (alg != PSA_ALG_NONE &&
+#endif
+    if (alg != PSA_ALG_NONE &&
              !wolfpsa_key_permits_alg(&attributes, alg)) {
         psa_reset_key_attributes(&attributes);
         return PSA_ERROR_NOT_PERMITTED;

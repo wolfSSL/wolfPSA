@@ -244,6 +244,17 @@ static psa_status_t run_case(const struct want_case* c)
         psa_set_key_usage_flags(&attr, PSA_KEY_USAGE_EXPORT);
     }
 
+    if (PSA_KEY_TYPE_IS_SLH_DSA_PUBLIC_KEY(c->type)) {
+        const uint8_t public_key[32] = {0};
+
+        status = psa_import_key(&attr, public_key, sizeof(public_key), &key);
+        if (status == PSA_SUCCESS) {
+            status = run_export(key);
+            (void)psa_destroy_key(key);
+        }
+        return status;
+    }
+
     status = psa_generate_key(&attr, &key);
     if (status == PSA_SUCCESS) {
         if (PSA_ALG_IS_KEY_AGREEMENT(c->alg)) {
@@ -433,6 +444,14 @@ int main(void)
         { "ML-DSA-87", PSA_KEY_TYPE_ML_DSA_KEY_PAIR, 256,
             PSA_ALG_ML_DSA, FAMILY_WANT(IS_DEFINED(PSA_WANT_KEY_TYPE_ML_DSA)),
             NOT_CHECKED },
+        { "SLH-DSA-SHAKE-128s key pair",
+            PSA_KEY_TYPE_SLH_DSA_KEY_PAIR(PSA_SLH_DSA_FAMILY_SHAKE_S), 128,
+            PSA_ALG_SLH_DSA, IS_DEFINED(PSA_WANT_KEY_TYPE_SLH_DSA_KEY_PAIR) &&
+                IS_DEFINED(PSA_WANT_SLH_DSA_SHAKE_128S), NOT_CHECKED },
+        { "SLH-DSA-SHAKE-128s public key",
+            PSA_KEY_TYPE_SLH_DSA_PUBLIC_KEY(PSA_SLH_DSA_FAMILY_SHAKE_S), 128,
+            PSA_ALG_SLH_DSA, IS_DEFINED(PSA_WANT_KEY_TYPE_SLH_DSA_PUBLIC_KEY) &&
+                IS_DEFINED(PSA_WANT_SLH_DSA_SHAKE_128S), NOT_CHECKED },
         { "RSA-2048 PKCS#1 v1.5", PSA_KEY_TYPE_RSA_KEY_PAIR, 2048,
             PSA_ALG_RSA_PKCS1V15_SIGN(PSA_ALG_SHA_256),
             sha256 && rsaGen && IS_DEFINED(PSA_WANT_ALG_RSA_PKCS1V15_SIGN),

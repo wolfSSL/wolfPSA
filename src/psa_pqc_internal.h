@@ -20,9 +20,8 @@
  */
 
 /* Internal interfaces between the PQC backends (psa_mldsa.c, psa_mlkem.c,
- * psa_slhdsa.c,
- * psa_lms_xmss.c) and the PSA front-end dispatch (psa_asymmetric_api.c,
- * psa_key_storage.c, psa_kem.c). Not part of the public API.
+ * psa_slhdsa.c, psa_lms_xmss.c) and the PSA front-end dispatch.
+ * Not part of the public API.
  *
  * Key material conventions (PSA Crypto API 1.4 PQC extension):
  *  - ML-DSA key pair  = 32-byte seed xi (FIPS 204 ML-DSA.KeyGen_internal),
@@ -31,6 +30,8 @@
  *  - ML-KEM key pair  = 64-byte seed d||z (FIPS 203 ML-KEM.KeyGen_internal),
  *    bits in {512, 768, 1024}.
  *  - ML-KEM public key = raw FIPS 203 ek bytes (800/1184/1568).
+ *  - SLH-DSA key pairs contain SK.seed || SK.prf || PK.seed || PK.root (4n).
+ *    Public keys contain PK.seed || PK.root (2n).
  *  - LMS/HSS and XMSS/XMSS^MT: raw public keys, verify only.
  */
 
@@ -77,8 +78,16 @@ psa_status_t wolfpsa_xmss_verify(const uint8_t *pub, size_t pub_len,
         const uint8_t *msg, size_t msg_len, const uint8_t *sig, size_t sig_len);
 
 #ifdef WOLFSSL_HAVE_SLHDSA
+#define WOLFPSA_SLHDSA_MAX_N 32u
+#define WOLFPSA_SLHDSA_MAX_SEED_SIZE (3u * WOLFPSA_SLHDSA_MAX_N)
+#define WOLFPSA_SLHDSA_MAX_KEY_PAIR_SIZE (4u * WOLFPSA_SLHDSA_MAX_N)
+
+psa_status_t wolfpsa_slhdsa_check_usage(const psa_key_attributes_t *attributes,
+    psa_algorithm_t alg, psa_key_usage_t usage);
 psa_status_t wolfpsa_slhdsa_check(psa_key_type_t type, size_t bits);
 #ifndef WOLFSSL_SLHDSA_VERIFY_ONLY
+psa_status_t wolfpsa_slhdsa_validate_pair(const psa_key_attributes_t *attributes,
+    const uint8_t *data, size_t length);
 psa_status_t wolfpsa_slhdsa_make_key(const psa_key_attributes_t *attributes,
     const uint8_t *seed, psa_key_id_t *id);
 psa_status_t wolfpsa_slhdsa_sign(const psa_key_attributes_t *attributes,

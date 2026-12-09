@@ -22,9 +22,11 @@ PSA Crypto engine for PSA clients such as wolfSSL compiled with
 - Implements the PSA Crypto API 1.4 specification and selected algorithms from
   its PQC extension. SLH-DSA supports SHA2 and SHAKE parameter sets, hedged and
   deterministic signatures, and prehashed signatures. The default Make build
-  enables SLH-DSA when the wolfCrypt backend is available. Custom wolfCrypt
+  enables SLH-DSA. Custom wolfCrypt
   configurations enable it with `WOLFSSL_HAVE_SLHDSA` and add
-  `WOLFSSL_SLHDSA_SHA2` for the SHA2 parameter sets.
+  `WOLFSSL_SLHDSA_SHA2` for the SHA2 parameter sets. Define
+  `WOLFSSL_SLHDSA_VERIFY_ONLY` to keep public-key verification and disable
+  key-pair import, generation, derivation, and signing.
 - wolfCrypt as the backend crypto provider.
 - The default make target creates a static library (`libwolfpsa.a`) built directly
   from wolfPSA sources plus the required wolfCrypt objects.

@@ -215,10 +215,11 @@ static int wolfpsa_key_agreement_alg_permitted(psa_algorithm_t key_alg,
  *    PSA 1.4 verify-equivalence. The two HashML-DSA families are
  *    interchangeable for VERIFY usages the same way: FIPS 204
  *    verification is family-independent, so the dispatch (and this
- *    function) accepts either family when the hash matches. */
+ *    function) accepts either family when the hash matches. Pure SLH-DSA
+ *    and HashSLH-DSA have the same verify-equivalence within each family. */
 int wolfpsa_sign_alg_permitted(psa_algorithm_t key_alg,
-                                      psa_algorithm_t alg,
-                                      psa_key_usage_t requested_usage)
+                               psa_algorithm_t alg,
+                               psa_key_usage_t requested_usage)
 {
     if (key_alg == alg) {
         return 1;
@@ -240,7 +241,9 @@ int wolfpsa_sign_alg_permitted(psa_algorithm_t key_alg,
      * This applies to verify usages only; signing stays strict, since
      * hedged and deterministic signing are different operations. */
     if ((requested_usage & (PSA_KEY_USAGE_VERIFY_HASH |
-                            PSA_KEY_USAGE_VERIFY_MESSAGE)) != 0) {
+                            PSA_KEY_USAGE_VERIFY_MESSAGE)) != 0 &&
+        (requested_usage & (PSA_KEY_USAGE_SIGN_HASH |
+                            PSA_KEY_USAGE_SIGN_MESSAGE)) == 0) {
         if (PSA_ALG_IS_ECDSA(alg) && PSA_ALG_IS_ECDSA(key_alg)) {
             /* Same hash, different determinism bit */
             if ((PSA_ALG_GET_HASH(alg) == PSA_ALG_GET_HASH(key_alg)) &&
@@ -302,6 +305,17 @@ static psa_status_t wolfpsa_asymmetric_check_key(psa_key_id_t key,
         return PSA_ERROR_NOT_PERMITTED;
     }
 
+#ifdef WOLFSSL_HAVE_SLHDSA
+    if (PSA_KEY_TYPE_IS_SLH_DSA(attributes->type)) {
+        status = wolfpsa_slhdsa_check_usage(attributes, alg, usage);
+        if (status != PSA_SUCCESS) {
+            wolfpsa_forcezero_free_key_data(*key_data, *key_data_length);
+            *key_data = NULL;
+            *key_data_length = 0;
+        }
+        return status;
+    }
+#endif
     if (!wolfpsa_asymmetric_alg_permitted(psa_get_key_algorithm(attributes),
                                           alg, usage) &&
         !wolfpsa_asymmetric_alg_permitted(

@@ -33,6 +33,9 @@
 #include <wolfssl/wolfcrypt/mem_track.h>
 #include <wolfssl/wolfcrypt/wc_slhdsa.h>
 #include "psa_pqc_internal.h"
+#include <psa_key_storage.h>
+
+psa_status_t psa_hash_check_alg_supported(psa_algorithm_t alg);
 
 static psa_status_t slhdsa_param(psa_key_type_t type, size_t bits,
                                  enum SlhDsaParam *param)
@@ -139,9 +142,12 @@ psa_status_t wolfpsa_slhdsa_make_key(const psa_key_attributes_t *attributes,
     const uint8_t *seed, psa_key_id_t *id)
 {
     SlhDsaKey *key;
-    uint8_t random[3 * 32];
-    uint8_t encoded[4 * 32];
-    word32 encoded_length = sizeof(encoded);
+    typedef struct {
+        uint8_t random[WOLFPSA_SLHDSA_MAX_SEED_SIZE];
+        uint8_t encoded[WOLFPSA_SLHDSA_MAX_KEY_PAIR_SIZE];
+    } slhdsa_key_buffers_t;
+    WC_DECLARE_VAR(scratch, slhdsa_key_buffers_t, 1, NULL);
+    word32 encoded_length = WOLFPSA_SLHDSA_MAX_KEY_PAIR_SIZE;
     word32 n = (word32)(attributes->bits / 8u);
     int ret;
     psa_status_t status = slhdsa_init(attributes, &key);
@@ -149,23 +155,28 @@ psa_status_t wolfpsa_slhdsa_make_key(const psa_key_attributes_t *attributes,
     if (status != PSA_SUCCESS) {
         return status;
     }
+    WC_ALLOC_VAR_EX(scratch, slhdsa_key_buffers_t, 1, NULL,
+        DYNAMIC_TYPE_TMP_BUFFER, {
+            slhdsa_free(key);
+            return PSA_ERROR_INSUFFICIENT_MEMORY;
+        });
     if (seed == NULL) {
-        status = psa_generate_random(random, 3u * n);
-        seed = random;
+        status = psa_generate_random(scratch->random, 3u * n);
+        seed = scratch->random;
     }
     if (status == PSA_SUCCESS) {
         ret = wc_SlhDsaKey_MakeKeyWithRandom(key, seed, n, seed + n, n,
                                              seed + 2u * n, n);
         if (ret == 0) {
-            ret = wc_SlhDsaKey_ExportPrivate(key, encoded, &encoded_length);
+            ret = wc_SlhDsaKey_ExportPrivate(key, scratch->encoded, &encoded_length);
         }
         status = wc_error_to_psa_status(ret);
     }
     if (status == PSA_SUCCESS) {
-        status = psa_import_key(attributes, encoded, encoded_length, id);
+        status = psa_import_key(attributes, scratch->encoded, encoded_length, id);
     }
-    wc_ForceZero(random, sizeof(random));
-    wc_ForceZero(encoded, sizeof(encoded));
+    wc_ForceZero(scratch, sizeof(*scratch));
+    WC_FREE_VAR_EX(scratch, NULL, DYNAMIC_TYPE_TMP_BUFFER);
     slhdsa_free(key);
     return status;
 }
@@ -201,6 +212,80 @@ static psa_status_t slhdsa_load(const psa_key_attributes_t *attributes,
     return wc_error_to_psa_status(ret);
 }
 
+#ifndef WOLFSSL_SLHDSA_VERIFY_ONLY
+psa_status_t wolfpsa_slhdsa_validate_pair(const psa_key_attributes_t *attributes,
+    const uint8_t *data, size_t length)
+{
+    SlhDsaKey *key;
+    psa_status_t status = slhdsa_load(attributes, data, length, &key);
+
+    if (status == PSA_SUCCESS) {
+        int ret = wc_SlhDsaKey_CheckKey(key);
+        status = ret == WC_KEY_MISMATCH_E ? PSA_ERROR_INVALID_ARGUMENT :
+                 wc_error_to_psa_status(ret);
+        slhdsa_free(key);
+    }
+    return status;
+}
+#endif
+
+static enum wc_HashType slhdsa_hash_type(psa_algorithm_t hash_alg)
+{
+    switch (hash_alg) {
+        case PSA_ALG_SHA_256: return WC_HASH_TYPE_SHA256;
+        case PSA_ALG_SHA_512_256: return WC_HASH_TYPE_SHA512_256;
+        case PSA_ALG_SHA_384: return WC_HASH_TYPE_SHA384;
+        case PSA_ALG_SHA_512: return WC_HASH_TYPE_SHA512;
+        case PSA_ALG_SHA3_256: return WC_HASH_TYPE_SHA3_256;
+        case PSA_ALG_SHA3_384: return WC_HASH_TYPE_SHA3_384;
+        case PSA_ALG_SHA3_512: return WC_HASH_TYPE_SHA3_512;
+        case PSA_ALG_SHAKE128_256: return WC_HASH_TYPE_SHAKE128;
+        case PSA_ALG_SHAKE256_512: return WC_HASH_TYPE_SHAKE256;
+        default: return WC_HASH_TYPE_NONE;
+    }
+}
+
+psa_status_t wolfpsa_slhdsa_check_usage(const psa_key_attributes_t *attributes,
+    psa_algorithm_t alg, psa_key_usage_t usage)
+{
+    const psa_key_usage_t sign = PSA_KEY_USAGE_SIGN_HASH |
+                                 PSA_KEY_USAGE_SIGN_MESSAGE;
+    const psa_key_usage_t verify = PSA_KEY_USAGE_VERIFY_HASH |
+                                   PSA_KEY_USAGE_VERIFY_MESSAGE;
+    const psa_key_usage_t hash = PSA_KEY_USAGE_SIGN_HASH |
+                                 PSA_KEY_USAGE_VERIFY_HASH;
+    psa_algorithm_t hash_alg;
+
+    if ((usage & (sign | verify)) == 0 || (usage & ~(sign | verify)) != 0 ||
+        ((usage & sign) != 0 &&
+         !PSA_KEY_TYPE_IS_SLH_DSA_KEY_PAIR(attributes->type))) {
+        return PSA_ERROR_INVALID_ARGUMENT;
+    }
+    if (!wolfpsa_sign_alg_permitted(psa_get_key_algorithm(attributes), alg,
+                                    usage) &&
+        !wolfpsa_sign_alg_permitted(psa_get_key_enrollment_algorithm(attributes),
+                                    alg, usage)) {
+        return PSA_ERROR_NOT_PERMITTED;
+    }
+    if (PSA_ALG_IS_SLH_DSA(alg)) {
+        return (usage & hash) == 0 ? PSA_SUCCESS : PSA_ERROR_INVALID_ARGUMENT;
+    }
+    if (!PSA_ALG_IS_HASH_SLH_DSA(alg)) {
+        return PSA_ERROR_INVALID_ARGUMENT;
+    }
+    hash_alg = PSA_ALG_GET_HASH(alg);
+    if (hash_alg == PSA_ALG_ANY_HASH) {
+        return PSA_ERROR_INVALID_ARGUMENT;
+    }
+    if (slhdsa_hash_type(hash_alg) == WC_HASH_TYPE_NONE) {
+        return PSA_ERROR_NOT_SUPPORTED;
+    }
+    if (PSA_HASH_LENGTH(hash_alg) * 4u < attributes->bits) {
+        return PSA_ERROR_INVALID_ARGUMENT;
+    }
+    return psa_hash_check_alg_supported(hash_alg);
+}
+
 static psa_status_t slhdsa_prepare_input(psa_algorithm_t alg, int is_hash,
     size_t bits, const uint8_t **input, size_t *length, uint8_t *digest,
     enum wc_HashType *hash_type)
@@ -220,18 +305,9 @@ static psa_status_t slhdsa_prepare_input(psa_algorithm_t alg, int is_hash,
         return PSA_ERROR_INVALID_ARGUMENT;
     }
     hash_alg = PSA_ALG_GET_HASH(alg);
-    switch (hash_alg) {
-        case PSA_ALG_SHA_256: *hash_type = WC_HASH_TYPE_SHA256; break;
-        case PSA_ALG_SHA_512_256: *hash_type = WC_HASH_TYPE_SHA512_256; break;
-        case PSA_ALG_SHA_384: *hash_type = WC_HASH_TYPE_SHA384; break;
-        case PSA_ALG_SHA_512: *hash_type = WC_HASH_TYPE_SHA512; break;
-        case PSA_ALG_SHA3_256: *hash_type = WC_HASH_TYPE_SHA3_256; break;
-        case PSA_ALG_SHA3_384: *hash_type = WC_HASH_TYPE_SHA3_384; break;
-        case PSA_ALG_SHA3_512: *hash_type = WC_HASH_TYPE_SHA3_512; break;
-        case PSA_ALG_SHAKE128_256: *hash_type = WC_HASH_TYPE_SHAKE128; break;
-        case PSA_ALG_SHAKE256_512: *hash_type = WC_HASH_TYPE_SHAKE256; break;
-        case PSA_ALG_ANY_HASH: return PSA_ERROR_INVALID_ARGUMENT;
-        default: return PSA_ERROR_NOT_SUPPORTED;
+    *hash_type = slhdsa_hash_type(hash_alg);
+    if (*hash_type == WC_HASH_TYPE_NONE) {
+        return PSA_ERROR_NOT_SUPPORTED;
     }
     digest_length = PSA_HASH_LENGTH(hash_alg);
     if (digest_length * 4u < bits || (is_hash && *length != digest_length)) {
@@ -255,7 +331,7 @@ psa_status_t wolfpsa_slhdsa_sign(const psa_key_attributes_t *attributes,
     SlhDsaKey *key;
     enum wc_HashType hash_type;
     uint8_t digest[64];
-    uint8_t random[32];
+    uint8_t random[WOLFPSA_SLHDSA_MAX_N];
     word32 length;
     int ret;
     psa_status_t status;
