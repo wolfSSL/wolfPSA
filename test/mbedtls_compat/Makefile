@@ -198,7 +198,7 @@ IXWEBSOCKET := $(BUILD_DIR)/ixwebsocket
 IXWEBSOCKET_SRC := $(IXWEBSOCKET)/src
 IXWEBSOCKET_STAMP := $(IXWEBSOCKET_SRC)-$(IXWEBSOCKET_REF)
 IXWEBSOCKET_BUILDS := $(addprefix $(IXWEBSOCKET)/,mbedtls4 mbedtls3)
-IXWEBSOCKET_CACHES := $(addsuffix /CMakeCache.txt,$(IXWEBSOCKET_BUILDS))
+IXWEBSOCKET_CONFIGS := $(addsuffix /configured,$(IXWEBSOCKET_BUILDS))
 IXWEBSOCKET_TESTS := $(addsuffix /test/IXSocketTLSServerTest, \
 	$(IXWEBSOCKET_BUILDS))
 IXWEBSOCKET_OPTS := -DCMAKE_BUILD_TYPE=Debug -DUSE_TLS=ON -DUSE_MBED_TLS=ON \
@@ -488,14 +488,14 @@ $(IXWEBSOCKET_STAMP):
 	touch $@
 
 # Configured again for a new library, whose options can change LAYER_FLAGS
-$(IXWEBSOCKET)/mbedtls3/CMakeCache.txt: LAYER_FLAGS += -DWOLFPSA_MBEDTLS_3
-$(IXWEBSOCKET_CACHES): %/CMakeCache.txt: $(IXWEBSOCKET_STAMP) $(WOLFPSA_LIB) \
+$(IXWEBSOCKET)/mbedtls3/configured: LAYER_FLAGS += -DWOLFPSA_MBEDTLS_3
+$(IXWEBSOCKET_CONFIGS): %/configured: $(IXWEBSOCKET_STAMP) $(WOLFPSA_LIB) \
 		Makefile
 	$(call cmake_config,$(IXWEBSOCKET_SRC),$(IXWEBSOCKET_OPTS) \
 		$(call cmake_layer,C) $(call cmake_layer,CXX))
 
 # CMake tracks the sources and libwolfpsa.a
-$(IXWEBSOCKET_TESTS): %/test/IXSocketTLSServerTest: %/CMakeCache.txt FORCE
+$(IXWEBSOCKET_TESTS): %/test/IXSocketTLSServerTest: %/configured FORCE
 	+cmake --build $*
 
 # configure refuses a clone that is configured in place. autogen.sh only adds
