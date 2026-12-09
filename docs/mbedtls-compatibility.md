@@ -512,8 +512,9 @@ X.509:
   that does not parse returns the high-level error alone, such as
   `MBEDTLS_ERR_X509_INVALID_FORMAT`, without Mbed TLS's low-level part.
   Empty lines after the last PEM CRL are skipped, where Mbed TLS returns
-  `MBEDTLS_ERR_PEM_NO_HEADER_FOOTER_PRESENT`. A failed parse leaves the
-  list as it was, without the empty node that Mbed TLS adds.
+  `MBEDTLS_ERR_PEM_NO_HEADER_FOOTER_PRESENT`. A CRL that does not parse is
+  not added, where Mbed TLS adds an empty node to the list. As in Mbed TLS,
+  the CRLs of earlier PEM blocks stay in the list.
 - `mbedtls_x509_crt_info` prints each IPv6 group as one 16-bit value, such
   as `2001:DB8:0:0:0:0:0:1`. Mbed TLS prints the two bytes of a group
   without padding, as `201:DB8:00:00:00:00:00:01`.
