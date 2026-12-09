@@ -25,6 +25,12 @@
 
 #include <psa/crypto.h>
 #include <mbedtls/pk.h>
+#include <wolfssl/wolfcrypt/settings.h>
+
+#if defined(WOLFSSL_HAVE_MLDSA) && !defined(WOLFSSL_MLDSA_NO_ASN1) && \
+    !defined(WOLFSSL_NO_ML_DSA_44)
+    #define TEST_MLDSA
+#endif /* WOLFSSL_HAVE_MLDSA && !WOLFSSL_MLDSA_NO_ASN1 && ML-DSA-44 */
 
 #define CERT(name) PK_CERTS_DIR "/" name
 #define MLDSA(name) CERT("mldsa/" name)
@@ -51,9 +57,9 @@ static const ParseCase parseCases[] = {
     { CERT("server-keyEnc.pem"), ENCRYPTED },
     { CERT("server-keyPkcs8Enc.pem"), ENCRYPTED },
     { CERT("server-cert.pem"), INVALID },
-#ifdef PSA_WANT_KEY_TYPE_ML_DSA
-    { MLDSA("mldsa44_seed-only.der"), 0 },
-#endif /* PSA_WANT_KEY_TYPE_ML_DSA */
+#ifdef TEST_MLDSA
+    { MLDSA("mldsa44_priv-only.der"), 0 },
+#endif /* TEST_MLDSA */
     { CERT("missing.key"), MBEDTLS_ERR_PK_FILE_IO_ERROR },
     /* On Linux, this file reports a larger size than it reads */
     { "/sys/devices/system/cpu/online", MBEDTLS_ERR_PK_FILE_IO_ERROR }
@@ -61,9 +67,9 @@ static const ParseCase parseCases[] = {
 
 static const ParseCase publicCases[] = {
     { CERT("ecc-keyPub.der"), 0 },
-#ifdef PSA_WANT_KEY_TYPE_ML_DSA
+#ifdef TEST_MLDSA
     { MLDSA("mldsa44_pub-spki.der"), 0 },
-#endif /* PSA_WANT_KEY_TYPE_ML_DSA */
+#endif /* TEST_MLDSA */
     { CERT("ecc-keyPkcs8.der"), INVALID }
 };
 
