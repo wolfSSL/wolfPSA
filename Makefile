@@ -73,6 +73,7 @@ WOLFCRYPT_SRC := \
 	$(WOLFSSL_PATH)/wolfcrypt/src/wc_mlkem.c \
 	$(WOLFSSL_PATH)/wolfcrypt/src/wc_mlkem_poly.c \
 	$(WOLFSSL_PATH)/wolfcrypt/src/wc_port.c \
+	$(wildcard $(WOLFSSL_PATH)/wolfcrypt/src/wc_slhdsa.c) \
 	$(WOLFSSL_PATH)/wolfcrypt/src/wc_xmss.c \
 	$(WOLFSSL_PATH)/wolfcrypt/src/wc_xmss_impl.c \
 	$(WOLFSSL_PATH)/wolfcrypt/src/wolfentropy.c \
@@ -252,6 +253,7 @@ UNIT_TESTS := psa_api_test \
 	psa_random_size_test \
 	psa_rsa_pss_interop_test \
 	psa_mldsa_test \
+	psa_slhdsa_test \
 	psa_mlkem_test \
 	psa_xof_test \
 	psa_key_wrap_test \

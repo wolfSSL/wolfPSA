@@ -248,8 +248,13 @@ static int wolfpsa_sign_alg_permitted(psa_algorithm_t key_alg,
                 return 1;
             }
         }
-        if (PSA_ALG_IS_HASH_ML_DSA(alg) &&
-            PSA_ALG_IS_HASH_ML_DSA(key_alg) &&
+        if (PSA_ALG_IS_SLH_DSA(alg) && PSA_ALG_IS_SLH_DSA(key_alg)) {
+            return 1;
+        }
+        if (((PSA_ALG_IS_HASH_ML_DSA(alg) &&
+              PSA_ALG_IS_HASH_ML_DSA(key_alg)) ||
+             (PSA_ALG_IS_HASH_SLH_DSA(alg) &&
+              PSA_ALG_IS_HASH_SLH_DSA(key_alg))) &&
             PSA_ALG_GET_HASH(alg) != PSA_ALG_ANY_HASH) {
             /* A wildcard is a policy, so the request must name a hash */
             if (PSA_ALG_GET_HASH(key_alg) == PSA_ALG_ANY_HASH ||
@@ -345,6 +350,11 @@ static psa_status_t wolfpsa_check_context(psa_algorithm_t alg,
     if (PSA_ALG_IS_ML_DSA(alg) ||
         PSA_ALG_IS_HASH_ML_DSA(alg) ||
         PSA_ALG_IS_DETERMINISTIC_HASH_ML_DSA(alg)) {
+        return PSA_SUCCESS;
+    }
+#endif
+#ifdef WOLFSSL_HAVE_SLHDSA
+    if (PSA_ALG_IS_SLH_DSA(alg) || PSA_ALG_IS_HASH_SLH_DSA(alg)) {
         return PSA_SUCCESS;
     }
 #endif
@@ -506,6 +516,20 @@ static psa_status_t wolfpsa_sign_hash_worker(psa_key_id_t key,
         return status;
     }
 
+#ifdef WOLFSSL_HAVE_SLHDSA
+    if (PSA_KEY_TYPE_IS_SLH_DSA(attributes.type)) {
+#ifndef WOLFSSL_SLHDSA_VERIFY_ONLY
+        status = wolfpsa_slhdsa_sign(&attributes, key_data, key_data_length,
+            alg, context, context_length, hash, hash_length, 1,
+            signature, signature_size, signature_length);
+#else
+        status = PSA_ERROR_NOT_SUPPORTED;
+#endif
+        wolfpsa_forcezero_free_key_data(key_data, key_data_length);
+        return status;
+    }
+#endif
+
 #if defined(WOLFSSL_HAVE_MLDSA)
     if (PSA_KEY_TYPE_IS_ML_DSA(attributes.type)) {
         /* Pure ML-DSA (sign_hash is not applicable for pure ML-DSA) */
@@ -665,6 +689,16 @@ static psa_status_t wolfpsa_verify_hash_worker(psa_key_id_t key,
         wolfpsa_forcezero_free_key_data(key_data, key_data_length);
         return status;
     }
+
+#ifdef WOLFSSL_HAVE_SLHDSA
+    if (PSA_KEY_TYPE_IS_SLH_DSA(attributes.type)) {
+        status = wolfpsa_slhdsa_verify(&attributes, key_data, key_data_length,
+            alg, context, context_length, hash, hash_length, 1,
+            signature, signature_length);
+        wolfpsa_forcezero_free_key_data(key_data, key_data_length);
+        return status;
+    }
+#endif
 
 #if defined(WOLFSSL_HAVE_MLDSA)
     if (PSA_KEY_TYPE_IS_ML_DSA(attributes.type)) {
@@ -910,6 +944,20 @@ static psa_status_t wolfpsa_sign_message_worker(psa_key_id_t key,
         return PSA_ERROR_BUFFER_TOO_SMALL;
     }
 
+#ifdef WOLFSSL_HAVE_SLHDSA
+    if (PSA_KEY_TYPE_IS_SLH_DSA(attributes.type)) {
+#ifndef WOLFSSL_SLHDSA_VERIFY_ONLY
+        status = wolfpsa_slhdsa_sign(&attributes, key_data, key_data_length,
+            alg, context, context_length, input, input_length, 0,
+            signature, signature_size, signature_length);
+#else
+        status = PSA_ERROR_NOT_SUPPORTED;
+#endif
+        wolfpsa_forcezero_free_key_data(key_data, key_data_length);
+        return status;
+    }
+#endif
+
 #if defined(WOLFSSL_HAVE_MLDSA)
     if (PSA_KEY_TYPE_IS_ML_DSA(attributes.type)) {
         if (!PSA_ALG_IS_ML_DSA(alg) &&
@@ -1111,6 +1159,16 @@ static psa_status_t wolfpsa_verify_message_worker(psa_key_id_t key,
         wolfpsa_forcezero_free_key_data(key_data, key_data_length);
         return status;
     }
+
+#ifdef WOLFSSL_HAVE_SLHDSA
+    if (PSA_KEY_TYPE_IS_SLH_DSA(attributes.type)) {
+        status = wolfpsa_slhdsa_verify(&attributes, key_data, key_data_length,
+            alg, context, context_length, input, input_length, 0,
+            signature, signature_length);
+        wolfpsa_forcezero_free_key_data(key_data, key_data_length);
+        return status;
+    }
+#endif
 
 #if defined(WOLFSSL_HAVE_MLDSA)
     if (PSA_KEY_TYPE_IS_ML_DSA(attributes.type)) {

@@ -45,6 +45,7 @@
 #if defined(WOLFSSL_PSA_ENGINE)
 
 #include <psa/crypto.h>
+#include "psa_pqc_internal.h"
 #include "psa_size.h"
 #include "psa_output.h"
 #include <wolfpsa/psa_engine.h>
@@ -2223,6 +2224,23 @@ static psa_status_t wolfpsa_kdf_output_key(const psa_key_attributes_t *
     if (!ctx->can_output_key) {
         return PSA_ERROR_NOT_PERMITTED;
     }
+
+#if defined(WOLFSSL_HAVE_SLHDSA) && !defined(WOLFSSL_SLHDSA_VERIFY_ONLY)
+    if (PSA_KEY_TYPE_IS_SLH_DSA_KEY_PAIR(attributes->type)) {
+        uint8_t seed[3 * 32];
+
+        status = wolfpsa_slhdsa_check(attributes->type, attributes->bits);
+        if (status != PSA_SUCCESS) {
+            return status;
+        }
+        status = wolfpsa_kdf_output_bytes(operation, seed, 3u * key_len);
+        if (status == PSA_SUCCESS) {
+            status = wolfpsa_slhdsa_make_key(attributes, seed, key);
+        }
+        wc_ForceZero(seed, sizeof(seed));
+        return status;
+    }
+#endif
 
     if (!PSA_KEY_TYPE_IS_UNSTRUCTURED(attributes->type)) {
         return PSA_ERROR_INVALID_ARGUMENT;

@@ -131,6 +131,13 @@
 #define HAVE_ED448
 #define WOLFSSL_ED448_STREAMING_VERIFY
 #define WOLFSSL_HAVE_MLDSA
+/* Older wolfSSL releases do not ship the SLH-DSA backend. */
+#if defined(__has_include)
+    #if __has_include(<wolfssl/wolfcrypt/wc_slhdsa.h>)
+        #define WOLFSSL_HAVE_SLHDSA
+        #define WOLFSSL_SLHDSA_SHA2
+    #endif
+#endif
 #define WOLFSSL_HAVE_MLKEM
 #define WOLFSSL_HAVE_LMS
 #define WOLFSSL_LMS_VERIFY_ONLY

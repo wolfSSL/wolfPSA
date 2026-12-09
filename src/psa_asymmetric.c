@@ -295,7 +295,8 @@ psa_status_t psa_asymmetric_check_key_type_supported(psa_key_type_t type)
     if (type == PSA_KEY_TYPE_ML_KEM_KEY_PAIR ||
         type == PSA_KEY_TYPE_ML_KEM_PUBLIC_KEY ||
         type == PSA_KEY_TYPE_ML_DSA_KEY_PAIR ||
-        type == PSA_KEY_TYPE_ML_DSA_PUBLIC_KEY) {
+        type == PSA_KEY_TYPE_ML_DSA_PUBLIC_KEY ||
+        PSA_KEY_TYPE_IS_SLH_DSA(type)) {
         is_pq = 1;
     }
 #ifdef PSA_KEY_TYPE_LMS_KEY_PAIR
@@ -386,7 +387,8 @@ psa_status_t psa_asymmetric_check_key_size_valid(psa_key_type_t type, size_t bit
     if (type == PSA_KEY_TYPE_ML_KEM_KEY_PAIR ||
         type == PSA_KEY_TYPE_ML_KEM_PUBLIC_KEY ||
         type == PSA_KEY_TYPE_ML_DSA_KEY_PAIR ||
-        type == PSA_KEY_TYPE_ML_DSA_PUBLIC_KEY) {
+        type == PSA_KEY_TYPE_ML_DSA_PUBLIC_KEY ||
+        PSA_KEY_TYPE_IS_SLH_DSA(type)) {
         is_pq = 1;
     }
 #ifdef PSA_KEY_TYPE_LMS_KEY_PAIR

@@ -35,6 +35,8 @@
 
 #define PSA_HASH_LENGTH(alg)                                        \
     (                                                               \
+        (alg) == PSA_ALG_SHAKE128_256 ? 32u :                         \
+        (alg) == PSA_ALG_SHAKE256_512 ? 64u :                         \
         PSA_ALG_HMAC_GET_HASH(alg) == PSA_ALG_MD5 ? 16u :           \
         PSA_ALG_HMAC_GET_HASH(alg) == PSA_ALG_RIPEMD160 ? 20u :     \
         PSA_ALG_HMAC_GET_HASH(alg) == PSA_ALG_SHA_1 ? 20u :         \
@@ -279,9 +281,19 @@
     ((key_bits) == 448u ? 114u : PSA_ECDSA_SIGNATURE_SIZE(key_bits))
 
 
+#define PSA_SLH_DSA_SIGNATURE_SIZE(key_type, bits) \
+    ((PSA_KEY_TYPE_SLH_DSA_GET_FAMILY(key_type) == PSA_SLH_DSA_FAMILY_SHA2_S || \
+      PSA_KEY_TYPE_SLH_DSA_GET_FAMILY(key_type) == PSA_SLH_DSA_FAMILY_SHAKE_S) ? \
+     ((bits) == 128u ? 7856u : (bits) == 192u ? 16224u : (bits) == 256u ? 29792u : 0u) : \
+     (PSA_KEY_TYPE_SLH_DSA_GET_FAMILY(key_type) == PSA_SLH_DSA_FAMILY_SHA2_F || \
+      PSA_KEY_TYPE_SLH_DSA_GET_FAMILY(key_type) == PSA_SLH_DSA_FAMILY_SHAKE_F) ? \
+     ((bits) == 128u ? 17088u : (bits) == 192u ? 35664u : (bits) == 256u ? 49856u : 0u) : 0u)
+
 #define PSA_SIGN_OUTPUT_SIZE(key_type, key_bits, alg)        \
     (PSA_KEY_TYPE_IS_RSA(key_type) ? ((void) alg, PSA_BITS_TO_BYTES(key_bits)) : \
      PSA_KEY_TYPE_IS_ECC(key_type) ? PSA_VENDOR_ECC_SIGNATURE_SIZE(key_bits) : \
+     PSA_KEY_TYPE_IS_SLH_DSA(key_type) ? \
+         PSA_SLH_DSA_SIGNATURE_SIZE(key_type, key_bits) : \
      PSA_KEY_TYPE_IS_ML_DSA(key_type) ? \
          ((void) alg, \
           (key_bits) == 128u ? 2420u : \
@@ -317,6 +329,10 @@
 #if (defined(PSA_WANT_KEY_TYPE_ML_DSA)) && (4627u > PSA_SIGNATURE_MAX_SIZE)
 #undef PSA_SIGNATURE_MAX_SIZE
 #define PSA_SIGNATURE_MAX_SIZE      4627u
+#endif
+#if defined(PSA_WANT_KEY_TYPE_SLH_DSA) && (49856u > PSA_SIGNATURE_MAX_SIZE)
+#undef PSA_SIGNATURE_MAX_SIZE
+#define PSA_SIGNATURE_MAX_SIZE 49856u
 #endif
 /* Ed448 (114 bytes) and Ed25519 (64 bytes) signatures */
 #if defined(PSA_WANT_ECC_TWISTED_EDWARDS_448) && \
@@ -398,6 +414,8 @@
          PSA_BITS_TO_BYTES(key_bits) :                                                              \
      PSA_KEY_TYPE_IS_ECC_KEY_PAIR(key_type) ? PSA_KEY_EXPORT_ECC_KEY_PAIR_MAX_SIZE(key_bits) :      \
      PSA_KEY_TYPE_IS_ECC_PUBLIC_KEY(key_type) ? PSA_KEY_EXPORT_ECC_PUBLIC_KEY_MAX_SIZE(key_bits) :  \
+     PSA_KEY_TYPE_IS_SLH_DSA_KEY_PAIR(key_type) ? (key_bits) / 2u : \
+     PSA_KEY_TYPE_IS_SLH_DSA_PUBLIC_KEY(key_type) ? (key_bits) / 4u : \
      /* ML-DSA: key-pair export is the 32-byte seed; public key export by parameter set */          \
      (key_type) == PSA_KEY_TYPE_ML_DSA_KEY_PAIR ? 32u :                                             \
      (key_type) == PSA_KEY_TYPE_ML_DSA_PUBLIC_KEY ?                                                 \
@@ -417,6 +435,7 @@
     (PSA_KEY_TYPE_IS_RSA(key_type) ? PSA_KEY_EXPORT_RSA_PUBLIC_KEY_MAX_SIZE(key_bits) : \
      PSA_KEY_TYPE_IS_ECC(key_type) ? PSA_KEY_EXPORT_ECC_PUBLIC_KEY_MAX_SIZE(key_bits) : \
      PSA_KEY_TYPE_IS_DH(key_type) ? PSA_BITS_TO_BYTES(key_bits) : \
+     PSA_KEY_TYPE_IS_SLH_DSA(key_type) ? (key_bits) / 4u : \
      /* ML-DSA: both key-pair and public-key types export the public key bytes */        \
      PSA_KEY_TYPE_IS_ML_DSA(key_type) ?                                                 \
          ((key_bits) == 128u ? 1312u :                                                  \
@@ -458,6 +477,10 @@
 #undef PSA_EXPORT_KEY_PAIR_MAX_SIZE
 #define PSA_EXPORT_KEY_PAIR_MAX_SIZE    64u
 #endif
+#if defined(PSA_WANT_KEY_TYPE_SLH_DSA) && (128u > PSA_EXPORT_KEY_PAIR_MAX_SIZE)
+#undef PSA_EXPORT_KEY_PAIR_MAX_SIZE
+#define PSA_EXPORT_KEY_PAIR_MAX_SIZE 128u
+#endif
 #if defined(PSA_WANT_KEY_TYPE_ML_DSA) && (32u > PSA_EXPORT_KEY_PAIR_MAX_SIZE)
 #undef PSA_EXPORT_KEY_PAIR_MAX_SIZE
 #define PSA_EXPORT_KEY_PAIR_MAX_SIZE    32u
@@ -488,6 +511,10 @@
     PSA_KEY_EXPORT_FFDH_PUBLIC_KEY_MAX_SIZE(PSA_VENDOR_FFDH_MAX_KEY_BITS)
 #endif
 /* ML-DSA-87 public key (2592 bytes) dominates all classical public key sizes */
+#if defined(PSA_WANT_KEY_TYPE_SLH_DSA) && (64u > PSA_EXPORT_PUBLIC_KEY_MAX_SIZE)
+#undef PSA_EXPORT_PUBLIC_KEY_MAX_SIZE
+#define PSA_EXPORT_PUBLIC_KEY_MAX_SIZE 64u
+#endif
 #if defined(PSA_WANT_KEY_TYPE_ML_DSA) && (2592u > PSA_EXPORT_PUBLIC_KEY_MAX_SIZE)
 #undef PSA_EXPORT_PUBLIC_KEY_MAX_SIZE
 #define PSA_EXPORT_PUBLIC_KEY_MAX_SIZE    2592u

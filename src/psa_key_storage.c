@@ -674,6 +674,19 @@ static psa_status_t wolfpsa_infer_key_bits(psa_key_attributes_t* attr,
         return PSA_SUCCESS;
     }
 
+    if (PSA_KEY_TYPE_IS_SLH_DSA(attr->type)) {
+        size_t component_count = PSA_KEY_TYPE_IS_SLH_DSA_KEY_PAIR(attr->type)
+                               ? 4u : 2u;
+
+        if (data_length != component_count * 16u &&
+            data_length != component_count * 24u &&
+            data_length != component_count * 32u) {
+            return PSA_ERROR_INVALID_ARGUMENT;
+        }
+        attr->bits = (psa_key_bits_t)(8u * data_length / component_count);
+        return PSA_SUCCESS;
+    }
+
     /* ML-DSA: key pairs store a 32-byte seed — ambiguous across parameter sets,
      * caller must set bits explicitly. Public keys have unambiguous sizes. */
     if (PSA_KEY_TYPE_IS_ML_DSA(attr->type)) {
@@ -1157,6 +1170,9 @@ static int wolfpsa_import_family_off(psa_key_type_t type)
 #ifdef NO_RSA
     off |= PSA_KEY_TYPE_IS_RSA(type) ? 1 : 0;
 #endif
+#ifndef WOLFSSL_HAVE_SLHDSA
+    off |= PSA_KEY_TYPE_IS_SLH_DSA(type) ? 1 : 0;
+#endif
 #ifndef WOLFSSL_HAVE_MLDSA
     off |= PSA_KEY_TYPE_IS_ML_DSA(type) ? 1 : 0;
 #endif
@@ -1346,6 +1362,17 @@ psa_status_t psa_import_key(
             return PSA_ERROR_INVALID_ARGUMENT;
         }
     }
+#ifdef WOLFSSL_HAVE_SLHDSA
+    else if (PSA_KEY_TYPE_IS_SLH_DSA(attr.type)) {
+        status = wolfpsa_slhdsa_check(attr.type, attr.bits);
+        if (status != PSA_SUCCESS) {
+            return status;
+        }
+        if (data_length != PSA_EXPORT_KEY_OUTPUT_SIZE(attr.type, attr.bits)) {
+            return PSA_ERROR_INVALID_ARGUMENT;
+        }
+    }
+#endif
 #ifdef WOLFSSL_HAVE_MLDSA
     else if (PSA_KEY_TYPE_IS_ML_DSA(attr.type)) {
         if (attr.type == PSA_KEY_TYPE_ML_DSA_KEY_PAIR) {
@@ -1917,6 +1944,12 @@ psa_status_t psa_generate_key(
 #endif
     }
 
+#if defined(WOLFSSL_HAVE_SLHDSA) && !defined(WOLFSSL_SLHDSA_VERIFY_ONLY)
+    if (PSA_KEY_TYPE_IS_SLH_DSA_KEY_PAIR(key_type)) {
+        return wolfpsa_slhdsa_make_key(attributes, NULL, key_id);
+    }
+#endif
+
 #if defined(WOLFSSL_HAVE_MLDSA)
     if (key_type == PSA_KEY_TYPE_ML_DSA_KEY_PAIR) {
         uint8_t seed[WOLFPSA_MLDSA_SEED_SIZE];
@@ -2121,6 +2154,7 @@ psa_status_t psa_export_public_key(
     if (!PSA_KEY_TYPE_IS_RSA(attributes.type) &&
         !PSA_KEY_TYPE_IS_ECC(attributes.type) &&
         !PSA_KEY_TYPE_IS_ML_DSA(attributes.type) &&
+        !PSA_KEY_TYPE_IS_SLH_DSA(attributes.type) &&
         !PSA_KEY_TYPE_IS_ML_KEM(attributes.type) &&
         attributes.type != PSA_KEY_TYPE_LMS_PUBLIC_KEY &&
         attributes.type != PSA_KEY_TYPE_HSS_PUBLIC_KEY &&
@@ -2304,6 +2338,30 @@ psa_status_t psa_export_public_key(
     else {
         /* PQC key types — reached when neither RSA nor ECC matched the type
          * gate above. */
+#ifdef WOLFSSL_HAVE_SLHDSA
+        if (PSA_KEY_TYPE_IS_SLH_DSA(attributes.type)) {
+            /* The public encoding is the final two components of a pair. */
+            size_t public_size = PSA_EXPORT_PUBLIC_KEY_OUTPUT_SIZE(
+                attributes.type, attributes.bits);
+
+            status = wolfpsa_slhdsa_check(attributes.type, attributes.bits);
+            if (status == PSA_SUCCESS) {
+                if (key_data_length != PSA_EXPORT_KEY_OUTPUT_SIZE(
+                        attributes.type, attributes.bits)) {
+                    status = PSA_ERROR_DATA_INVALID;
+                }
+                else if (data_size < public_size) {
+                    status = PSA_ERROR_BUFFER_TOO_SMALL;
+                }
+                else {
+                    XMEMCPY(data, key_data + key_data_length - public_size,
+                            public_size);
+                    *data_length = public_size;
+                }
+            }
+        }
+        else
+#endif
 #if defined(WOLFSSL_HAVE_MLDSA)
         if (PSA_KEY_TYPE_IS_ML_DSA(attributes.type)) {
             if (attributes.type == PSA_KEY_TYPE_ML_DSA_PUBLIC_KEY) {

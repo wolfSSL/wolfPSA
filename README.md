@@ -19,7 +19,12 @@ PSA Crypto engine for PSA clients such as wolfSSL compiled with
 
 - The Mbed TLS 4.x TLS, X.509, PEM and network API, when built with
   `MBEDTLS_COMPAT=1`. See [Mbed TLS compatibility](#mbed-tls-compatibility).
-- PSA Crypto API implemented in C.
+- Implements the PSA Crypto API 1.4 specification and selected algorithms from
+  its PQC extension. SLH-DSA supports SHA2 and SHAKE parameter sets, hedged and
+  deterministic signatures, and prehashed signatures. The default Make build
+  enables SLH-DSA when the wolfCrypt backend is available. Custom wolfCrypt
+  configurations enable it with `WOLFSSL_HAVE_SLHDSA` and add
+  `WOLFSSL_SLHDSA_SHA2` for the SHA2 parameter sets.
 - wolfCrypt as the backend crypto provider.
 - The default make target creates a static library (`libwolfpsa.a`) built directly
   from wolfPSA sources plus the required wolfCrypt objects.

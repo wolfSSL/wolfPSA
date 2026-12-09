@@ -20,6 +20,7 @@
  */
 
 /* Internal interfaces between the PQC backends (psa_mldsa.c, psa_mlkem.c,
+ * psa_slhdsa.c,
  * psa_lms_xmss.c) and the PSA front-end dispatch (psa_asymmetric_api.c,
  * psa_key_storage.c, psa_kem.c). Not part of the public API.
  *
@@ -74,5 +75,22 @@ psa_status_t wolfpsa_lms_verify(const uint8_t *pub, size_t pub_len,
         const uint8_t *msg, size_t msg_len, const uint8_t *sig, size_t sig_len);
 psa_status_t wolfpsa_xmss_verify(const uint8_t *pub, size_t pub_len,
         const uint8_t *msg, size_t msg_len, const uint8_t *sig, size_t sig_len);
+
+#ifdef WOLFSSL_HAVE_SLHDSA
+psa_status_t wolfpsa_slhdsa_check(psa_key_type_t type, size_t bits);
+#ifndef WOLFSSL_SLHDSA_VERIFY_ONLY
+psa_status_t wolfpsa_slhdsa_make_key(const psa_key_attributes_t *attributes,
+    const uint8_t *seed, psa_key_id_t *id);
+psa_status_t wolfpsa_slhdsa_sign(const psa_key_attributes_t *attributes,
+    const uint8_t *key_data, size_t key_length, psa_algorithm_t alg,
+    const uint8_t *context, size_t context_length, const uint8_t *input,
+    size_t input_length, int is_hash, uint8_t *sig, size_t sig_size,
+    size_t *sig_length);
+#endif
+psa_status_t wolfpsa_slhdsa_verify(const psa_key_attributes_t *attributes,
+    const uint8_t *key_data, size_t key_length, psa_algorithm_t alg,
+    const uint8_t *context, size_t context_length, const uint8_t *input,
+    size_t input_length, int is_hash, const uint8_t *sig, size_t sig_length);
+#endif
 
 #endif /* PSA_PQC_INTERNAL_H */
