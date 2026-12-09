@@ -199,8 +199,9 @@ LAYER_DEPS = $(filter-out $(WOLFPSA_LIB),$(LAYER_LIBS))
 cmake_layer = -DCMAKE_$(1)_FLAGS="$(LAYER_FLAGS)" \
 	-DCMAKE_$(1)_STANDARD_LIBRARIES="$(LAYER_DEPS)"
 
-# $(call cmake_config,src,options) configures the build of $@, CMakeCache.txt,
-# which CMake writes on failure and leaves alone when nothing changed
+# $(call cmake_config,src,options) configures the build in $(@D), and touches
+# $@, its stamp. A stamp, not CMakeCache.txt: CMake writes the cache even
+# when configure fails, and configures again when the cache is touched.
 define cmake_config
 cmake -S $(1) -B $(@D) $(2) || { rm -f $@; exit 1; }
 touch $@
@@ -402,12 +403,12 @@ $(LIBGIT2_MBEDTLS): $(WOLFPSA_LIB)
 	ln -sf $< $@
 
 # Configured again for a new library, whose options can change LAYER_FLAGS
-$(LIBGIT2_BUILD)/CMakeCache.txt: LAYER_FLAGS += -DWOLFPSA_MBEDTLS_3
-$(LIBGIT2_BUILD)/CMakeCache.txt: $(LIBGIT2_STAMP) $(LIBGIT2_MBEDTLS) Makefile
+$(LIBGIT2_BUILD)/configured: LAYER_FLAGS += -DWOLFPSA_MBEDTLS_3
+$(LIBGIT2_BUILD)/configured: $(LIBGIT2_STAMP) $(LIBGIT2_MBEDTLS) Makefile
 	$(call cmake_config,$(LIBGIT2_SRC),$(LIBGIT2_OPTS) $(call cmake_layer,C))
 
 # CMake tracks the sources, not the library it links with -l
-$(LIBGIT2_TESTS): $(LIBGIT2_BUILD)/CMakeCache.txt FORCE
+$(LIBGIT2_TESTS): $(LIBGIT2_BUILD)/configured FORCE
 	rm -f $@
 	+cmake --build $(LIBGIT2_BUILD) --target libgit2_tests
 
