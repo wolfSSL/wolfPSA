@@ -610,9 +610,11 @@ clone over HTTPS from GitHub, GitLab, Azure DevOps and googlesource, check
 bad certificates at badssl.com and custom CA files at test.libgit2.org.
 Before the tests, `test/mbedtls_compat/libgit2/run.sh` checks each server in
 `servers.txt` with curl, on the system's TLS library, and skips the test
-suites of a server curl cannot reach, so that a server that is down does
-not fail the run. It needs cmake, curl and openssl, and network access to
-fetch libgit2 at `LIBGIT2_REF` in `test/mbedtls_compat/Makefile`.
+suites of a server curl cannot connect to, so that a server that is down
+does not fail the run. It fails when no server is reachable. As in
+libgit2's CI, each run is tried up to 5 times. It needs cmake, curl and
+openssl, and network access to fetch libgit2 at `LIBGIT2_REF` in
+`test/mbedtls_compat/Makefile`.
 
 Notes:
 

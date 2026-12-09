@@ -199,6 +199,13 @@ LAYER_DEPS = $(filter-out $(WOLFPSA_LIB),$(LAYER_LIBS))
 cmake_layer = -DCMAKE_$(1)_FLAGS="$(LAYER_FLAGS)" \
 	-DCMAKE_$(1)_STANDARD_LIBRARIES="$(LAYER_DEPS)"
 
+# $(call cmake_config,src,options) configures the build of $@, CMakeCache.txt,
+# which CMake writes on failure and leaves alone when nothing changed
+define cmake_config
+cmake -S $(1) -B $(@D) $(2) || { rm -f $@; exit 1; }
+touch $@
+endef
+
 # Used by programs.sh
 export BUILD_DIR WOLFSSL_PATH WOLFSSL_SERVER WOLFSSL_CLIENT MBEDTLS_PATH \
 	MBEDTLS_THREADING_C WOLFPSA_PATH
@@ -397,7 +404,7 @@ $(LIBGIT2_MBEDTLS): $(WOLFPSA_LIB)
 # Configured again for a new library, whose options can change LAYER_FLAGS
 $(LIBGIT2_BUILD)/CMakeCache.txt: LAYER_FLAGS += -DWOLFPSA_MBEDTLS_3
 $(LIBGIT2_BUILD)/CMakeCache.txt: $(LIBGIT2_STAMP) $(LIBGIT2_MBEDTLS) Makefile
-	cmake -S $(LIBGIT2_SRC) -B $(@D) $(LIBGIT2_OPTS) $(call cmake_layer,C)
+	$(call cmake_config,$(LIBGIT2_SRC),$(LIBGIT2_OPTS) $(call cmake_layer,C))
 
 # CMake tracks the sources, not the library it links with -l
 $(LIBGIT2_TESTS): $(LIBGIT2_BUILD)/CMakeCache.txt FORCE
