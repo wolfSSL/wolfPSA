@@ -698,13 +698,14 @@ int wc_psa_get_ecc_curve_id(psa_key_type_t type, size_t bits)
     return ECC_CURVE_INVALID;
 }
 
-/* Get the PSA key size of a wolfCrypt ECC curve ID, 0 if PSA has no curve */
-size_t wc_psa_get_ecc_curve_bits(int curve_id)
+/* PSA key size and family of a wolfCrypt curve ID, 0 if PSA has no curve */
+size_t wc_psa_get_ecc_curve_bits(int curve_id, psa_ecc_family_t* family)
 {
     size_t i;
 
     for (i = 0; i < XELEM_CNT(psa_ecc_curves); i++) {
         if (psa_ecc_curves[i].curve_id == curve_id) {
+            *family = psa_ecc_curves[i].family;
             return psa_ecc_curves[i].bits;
         }
     }

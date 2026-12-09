@@ -799,6 +799,7 @@ static int PkSetup(void)
             0 &&
         mbedtls_pk_ec(pk) != NULL && mbedtls_pk_rsa(pk) == NULL &&
         mbedtls_pk_get_bitlen(&pk) == 0 && !PkCanSign(&pk) &&
+        mbedtls_pk_get_key_type(&pk) == PSA_KEY_TYPE_NONE &&
         mbedtls_pk_setup(&pk, mbedtls_pk_info_from_type(MBEDTLS_PK_RSA)) ==
             MBEDTLS_ERR_PK_BAD_INPUT_DATA &&
         mbedtls_pk_parse_public_keyfile(&pk, "ec_256_pub.der") ==
@@ -1030,9 +1031,11 @@ static int RsaGen1024(mbedtls_pk_context* pk)
 static const struct {
     mbedtls_pk_type_t type;
     int (*gen)(mbedtls_pk_context* pk);
+    psa_key_type_t keyType;
 } gens[] = {
-    { MBEDTLS_PK_ECKEY, EcpGenP256 },
-    { MBEDTLS_PK_RSA, RsaGen1024 }
+    { MBEDTLS_PK_ECKEY, EcpGenP256,
+        PSA_KEY_TYPE_ECC_KEY_PAIR(PSA_ECC_FAMILY_SECP_R1) },
+    { MBEDTLS_PK_RSA, RsaGen1024, PSA_KEY_TYPE_RSA_KEY_PAIR }
 };
 
 /* Before psa_crypto_init(): a key, or no key in builds that need init */
@@ -1397,7 +1400,8 @@ static int GenKeyWrite(void)
 
     for (i = 0; ok && i < ARRAY_LEN(gens); i++) {
         mbedtls_pk_init(&back);
-        ok = PkSetupEmpty(&pk, gens[i].type) && gens[i].gen(&pk) == 0;
+        ok = PkSetupEmpty(&pk, gens[i].type) && gens[i].gen(&pk) == 0 &&
+            mbedtls_pk_get_key_type(&pk) == gens[i].keyType;
         len = ok ? mbedtls_pk_write_key_der(&pk, der, sizeof(der)) : -1;
         ok = len > 0 && (size_t)len == pk.der_len &&
             memcmp(der + sizeof(der) - len, pk.der, pk.der_len) == 0 &&

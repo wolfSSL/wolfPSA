@@ -174,12 +174,12 @@ Mbed TLS 3.6, with `WOLFPSA_MBEDTLS_3`:
 TF-PSA-Crypto, in every build:
 
 - `mbedtls_pk_*`: init, free, parse_key, parse_keyfile, parse_public_key,
-  parse_public_keyfile, get_bitlen, can_do_psa. Private keys are RSA, EC
-  and ML-DSA, PEM or DER, traditional or PKCS #8. Public keys are RSA, EC,
-  X25519, X448 and ML-DSA, PEM or DER, SubjectPublicKeyInfo or, for RSA,
-  PKCS #1. EC keys are on the curves the PSA engine has. PEM needs
-  wolfCrypt's `WOLFSSL_PEM_TO_DER` and certificate code: with `NO_CERTS`,
-  keys are DER.
+  parse_public_keyfile, get_bitlen, get_key_type, can_do_psa. Private keys
+  are RSA, EC and ML-DSA, PEM or DER, traditional or PKCS #8. Public keys
+  are RSA, EC, X25519, X448 and ML-DSA, PEM or DER, SubjectPublicKeyInfo
+  or, for RSA, PKCS #1. EC keys are on the curves the PSA engine has. PEM
+  needs wolfCrypt's `WOLFSSL_PEM_TO_DER` and certificate code: with
+  `NO_CERTS`, keys are DER.
 - ML-DSA keys need wolfCrypt's `WOLFSSL_HAVE_MLDSA`, without
   `WOLFSSL_MLDSA_NO_ASN1` or `NO_ASN`. Private keys are PKCS #8 with the
   seed, the expanded key or both, or with the expanded key and then the
@@ -187,8 +187,13 @@ TF-PSA-Crypto, in every build:
   parser: with `WOLFSSL_ASN_ORIGINAL`, keys with one return
   `MBEDTLS_ERR_PK_KEY_INVALID_FORMAT`. Public keys are SubjectPublicKeyInfo.
   `mbedtls_pk_get_bitlen` returns the security strength, 128, 192 or 256, as
-  `psa_get_key_bits` does. `mbedtls_pk_can_do_psa` returns 0 for them, and
-  the write functions return `MBEDTLS_ERR_PK_FEATURE_UNAVAILABLE`.
+  `psa_get_key_bits` does. `mbedtls_pk_get_key_type` returns
+  `PSA_KEY_TYPE_ML_DSA_KEY_PAIR` or `PSA_KEY_TYPE_ML_DSA_PUBLIC_KEY`.
+  `mbedtls_pk_can_do_psa` returns 0 for them. `mbedtls_pk_write_pubkey_der`
+  and `mbedtls_pk_write_pubkey_pem` write the SubjectPublicKeyInfo of a
+  public key or a certificate's `pk` as it was parsed. The other write
+  functions, and all of them for a private key, return
+  `MBEDTLS_ERR_PK_FEATURE_UNAVAILABLE`.
 - `mbedtls_pk_write_*`: key_der, pubkey_der, key_pem, pubkey_pem, with
   `MBEDTLS_PK_WRITE_C`. As in Mbed TLS, private keys are written as PKCS #1
   or SEC1, also when parsed from PKCS #8, and public keys as
