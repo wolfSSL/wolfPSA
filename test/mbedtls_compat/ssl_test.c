@@ -96,10 +96,12 @@
 #define RSA4096_CA_FILE "test-int-ca.crt"
 #define RSA4096_LEAF_FILE "server7.crt"
 #define RSA4096_LEAF_KEY_FILE "server7.key"
+/* ML-DSA signatures exist only in TLS 1.3 */
 #if defined(WOLFSSL_HAVE_MLDSA) && !defined(WOLFSSL_MLDSA_NO_ASN1) && \
-    !defined(WOLFSSL_NO_ML_DSA_44) && !defined(WOLFSSL_NO_ML_DSA_65)
+    !defined(WOLFSSL_NO_ML_DSA_44) && !defined(WOLFSSL_NO_ML_DSA_65) && \
+    defined(MBEDTLS_SSL_PROTO_TLS1_3)
     #define TEST_MLDSA
-#endif /* WOLFSSL_HAVE_MLDSA && !WOLFSSL_MLDSA_NO_ASN1 && ML-DSA-44 and 65 */
+#endif /* ML-DSA-44 and 65 with ASN.1, and MBEDTLS_SSL_PROTO_TLS1_3 */
 /* Self-signed, with the seed and the expanded key */
 #define MLDSA_FILE WOLFSSL_CERTS_DIR "/mldsa/mldsa65-cert.pem"
 #define MLDSA_KEY_FILE WOLFSSL_CERTS_DIR "/mldsa/mldsa65-key.pem"
