@@ -216,7 +216,7 @@ static int wolfpsa_key_agreement_alg_permitted(psa_algorithm_t key_alg,
  *    interchangeable for VERIFY usages the same way: FIPS 204
  *    verification is family-independent, so the dispatch (and this
  *    function) accepts either family when the hash matches. */
-static int wolfpsa_sign_alg_permitted(psa_algorithm_t key_alg,
+int wolfpsa_sign_alg_permitted(psa_algorithm_t key_alg,
                                       psa_algorithm_t alg,
                                       psa_key_usage_t requested_usage)
 {

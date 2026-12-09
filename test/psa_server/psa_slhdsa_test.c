@@ -98,6 +98,10 @@ static int test_parameter_set(psa_slh_dsa_family_t family, size_t bits,
           context, sizeof(context), signature, sizeof(signature), &sig_len) ==
           PSA_SUCCESS);
     CHECK(sig_len == expected_sig);
+    CHECK(psa_check_key_usage(pub, alg, PSA_KEY_USAGE_VERIFY_MESSAGE) ==
+          PSA_SUCCESS);
+    CHECK(psa_check_key_usage(key, hedged, PSA_KEY_USAGE_SIGN_MESSAGE) ==
+          PSA_ERROR_NOT_PERMITTED);
     CHECK(psa_verify_message_with_context(pub, alg, message, sizeof(message),
           context, sizeof(context), signature, sig_len) == PSA_SUCCESS);
     CHECK(psa_verify_message(pub, hedged, message, sizeof(message),
@@ -194,7 +198,42 @@ static int test_derive(void)
 #endif
 #endif
 
-int main(void)
+#ifdef PSA_WANT_KEY_TYPE_SLH_DSA
+/* Raw public key followed by a deterministic SHAKE-128s signature.
+ * Generated with wolfCrypt using SK.seed = 01 00...00 and zero SK.prf and
+ * PK.seed, over message below with an empty context. */
+static int test_verify_fixture(const char *path)
+{
+    static const uint8_t input[] = "wolfPSA SLH-DSA verify-only fixture";
+    psa_key_attributes_t a = PSA_KEY_ATTRIBUTES_INIT;
+    psa_key_id_t key;
+    uint8_t public_key[32];
+    FILE *fixture = fopen(path, "rb");
+
+    CHECK(fixture != NULL);
+    CHECK(fread(public_key, 1, sizeof(public_key), fixture) == sizeof(public_key));
+    CHECK(fread(signature, 1, 7856, fixture) == 7856);
+    CHECK(fgetc(fixture) == EOF);
+    CHECK(fclose(fixture) == 0);
+
+    psa_set_key_type(&a, PSA_KEY_TYPE_SLH_DSA_PUBLIC_KEY(PSA_SLH_DSA_FAMILY_SHAKE_S));
+    psa_set_key_algorithm(&a, PSA_ALG_DETERMINISTIC_SLH_DSA);
+    psa_set_key_usage_flags(&a, PSA_KEY_USAGE_VERIFY_MESSAGE);
+    CHECK(psa_import_key(&a, public_key, sizeof(public_key), &key) == PSA_SUCCESS);
+    CHECK(psa_check_key_usage(key, PSA_ALG_SLH_DSA,
+                             PSA_KEY_USAGE_VERIFY_MESSAGE) == PSA_SUCCESS);
+    CHECK(psa_verify_message(key, PSA_ALG_SLH_DSA, input, sizeof(input) - 1,
+                             signature, 7856) == PSA_SUCCESS);
+    signature[0] ^= 1;
+    CHECK(psa_verify_message(key, PSA_ALG_SLH_DSA, input, sizeof(input) - 1,
+                             signature, 7856) == PSA_ERROR_INVALID_SIGNATURE);
+    CHECK(psa_destroy_key(key) == PSA_SUCCESS);
+    puts("SLH-DSA verification fixture passed");
+    return 0;
+}
+#endif
+
+int main(int argc, char **argv)
 {
 #ifdef PSA_WANT_KEY_TYPE_SLH_DSA
     static const struct {
@@ -220,6 +259,10 @@ int main(void)
     size_t tested = 0;
 
     CHECK(psa_crypto_init() == PSA_SUCCESS);
+    if (argc == 2) {
+        return test_verify_fixture(argv[1]);
+    }
+    CHECK(argc == 1);
     for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
         int result = test_parameter_set(cases[i].family, cases[i].bits,
                                         cases[i].hash, cases[i].size);
@@ -233,6 +276,8 @@ int main(void)
     }
     printf("SLH-DSA tested %zu parameter sets\n", tested);
 #else
+    (void)argv;
+    CHECK(argc == 1);
     puts("SKIP: SLH-DSA backend is disabled");
 #endif
     return 0;

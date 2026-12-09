@@ -2784,7 +2784,18 @@ psa_status_t psa_check_key_usage(psa_key_id_t key,
         return PSA_ERROR_NOT_PERMITTED;
     }
 
-    if (alg != PSA_ALG_NONE && !wolfpsa_key_permits_alg(&attributes, alg)) {
+    if (PSA_KEY_TYPE_IS_SLH_DSA(attributes.type) &&
+        (PSA_ALG_IS_SLH_DSA(alg) || PSA_ALG_IS_HASH_SLH_DSA(alg))) {
+        if (!wolfpsa_sign_alg_permitted(psa_get_key_algorithm(&attributes),
+                                        alg, usage) &&
+            !wolfpsa_sign_alg_permitted(
+                psa_get_key_enrollment_algorithm(&attributes), alg, usage)) {
+            psa_reset_key_attributes(&attributes);
+            return PSA_ERROR_NOT_PERMITTED;
+        }
+    }
+    else if (alg != PSA_ALG_NONE &&
+             !wolfpsa_key_permits_alg(&attributes, alg)) {
         psa_reset_key_attributes(&attributes);
         return PSA_ERROR_NOT_PERMITTED;
     }
