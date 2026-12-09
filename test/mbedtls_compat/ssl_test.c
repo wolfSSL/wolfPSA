@@ -5503,25 +5503,37 @@ static int SuitesPsk(void)
     return ok;
 }
 
+/* The key size that a part of a suite's name gives */
+static const struct {
+    const char* part;
+    size_t bits;
+} suiteKeyBits[] = {
+    { "-128-", 128 },
+    { "-256-", 256 },
+    { "-CHACHA20-", 256 },
+    { "-SM4-", 128 },
+    { "-NULL-", 0 }
+};
+
 /* Each listed suite's key size, as its name gives it, and an unknown one */
 static int SuitesKeyBits(void)
 {
+    const size_t n = sizeof(suiteKeyBits) / sizeof(suiteKeyBits[0]);
     const int* ids = mbedtls_ssl_list_ciphersuites();
     const mbedtls_ssl_ciphersuite_t* info;
     mbedtls_ssl_ciphersuite_t unknown;
     const char* name;
-    size_t want;
     size_t i;
+    size_t j;
     int ok = mbedtls_ssl_ciphersuite_get_cipher_key_bitlen(NULL) == 0;
 
     for (i = 0; ok && ids[i] != 0; i++) {
         info = mbedtls_ssl_ciphersuite_from_id(ids[i]);
         name = mbedtls_ssl_ciphersuite_get_name(info);
-        want = (strstr(name, "-128-") != NULL) ? 128 :
-            (strstr(name, "-256-") != NULL ||
-                strstr(name, "-CHACHA20-") != NULL) ? 256 : 0;
-        ok = want != 0 &&
-            mbedtls_ssl_ciphersuite_get_cipher_key_bitlen(info) == want;
+        for (j = 0; j < n && strstr(name, suiteKeyBits[j].part) == NULL; j++) {
+        }
+        ok = j < n && mbedtls_ssl_ciphersuite_get_cipher_key_bitlen(info) ==
+            suiteKeyBits[j].bits;
         if (!ok) {
             printf("%s: %zu bits\n", name,
                 mbedtls_ssl_ciphersuite_get_cipher_key_bitlen(info));

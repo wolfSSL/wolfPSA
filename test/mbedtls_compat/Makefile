@@ -218,7 +218,8 @@ OPENLDAP := $(CURDIR)/openldap
 OPENLDAP_SRC := $(BUILD_DIR)/openldap-src
 OPENLDAP_STAMP := $(OPENLDAP_SRC).stamp
 OPENLDAP_BUILD := $(BUILD_DIR)/openldap
-OPENLDAP_SLAPD := $(OPENLDAP_BUILD)/servers/slapd/slapd
+# Made once build.sh has built it all. build.sh removes the directory first.
+OPENLDAP_DONE := $(OPENLDAP_BUILD)/build.done
 
 # $(call run_suite,title,check.py options) runs the suite $< from the clone's
 # tests/, for the .data's ../framework/data_files paths. check.py compares
@@ -320,7 +321,7 @@ ixwebsocket: $(IXWEBSOCKET_TESTS)
 	[ $$fails -eq 0 ]
 
 # OpenLDAP's TLS tests on localhost; the key pins need openssl
-openldap: $(OPENLDAP_SLAPD)
+openldap: $(OPENLDAP_DONE)
 	sh $(OPENLDAP)/run.sh $(OPENLDAP_BUILD)
 
 # Saves the clone's changes to mbedtls.patch, below its license lines. A
@@ -516,7 +517,7 @@ $(OPENLDAP_STAMP): $(OPENLDAP)/fetch.sh $(wildcard $(OPENLDAP)/*.patch)
 	touch $@
 
 # slapd's threads share a TLS config. A new libwolfpsa.a builds it all again.
-$(OPENLDAP_SLAPD): $(OPENLDAP_STAMP) $(OPENLDAP)/build.sh $(WOLFPSA_LIB)
+$(OPENLDAP_DONE): $(OPENLDAP_STAMP) $(OPENLDAP)/build.sh $(WOLFPSA_LIB)
 	@if [ "$(MBEDTLS_THREADING_C)" != 1 ]; then \
 		echo "Run with MBEDTLS_THREADING_C=1 for slapd's threads"; exit 1; \
 	fi
@@ -524,6 +525,7 @@ $(OPENLDAP_SLAPD): $(OPENLDAP_STAMP) $(OPENLDAP)/build.sh $(WOLFPSA_LIB)
 		CFLAGS="-g $(CFLAGS) $(SANITIZE_FLAGS)" LDFLAGS="$(WOLFPSA_LDFLAGS)" \
 		sh $(OPENLDAP)/build.sh $(OPENLDAP_SRC) $(OPENLDAP_BUILD) \
 		$(WOLFPSA_LIB)
+	touch $@
 
 # configure refuses a clone that is configured in place. autogen.sh only adds
 # files git ignores.
