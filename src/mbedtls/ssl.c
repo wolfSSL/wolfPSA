@@ -434,20 +434,32 @@ static int MbedPeerCertSet(mbedtls_ssl_context* ssl,
     return ret;
 }
 
-/* The profile's flags for crt's key. Only RSA keys are checked. */
+/* The allowed_pks id of each key type the profile checks */
+static const struct {
+    int pkType;
+    int id;
+} mbedProfilePks[] = {
+    { PK_TYPE_RSA_PUBLIC, MBED_PK_ID_RSA },
+    { PK_TYPE_MLDSA_PUBLIC, MBED_PK_ID_ML_DSA }
+};
+
+/* The profile's flags for crt's key. Only RSA and ML-DSA keys are checked. */
 static uint32_t MbedKeyFlags(const mbedtls_x509_crt_profile* profile,
     const mbedtls_x509_crt* crt)
 {
     uint32_t flags = 0;
+    size_t i;
 
-    if (crt != NULL && crt->pk.type == PK_TYPE_RSA_PUBLIC) {
-        if ((profile->allowed_pks &
-                MBEDTLS_X509_ID_FLAG(MBED_PK_ID_RSA)) == 0) {
+    for (i = 0; crt != NULL && i < XELEM_CNT(mbedProfilePks); i++) {
+        if (crt->pk.type == mbedProfilePks[i].pkType &&
+                (profile->allowed_pks &
+                    MBEDTLS_X509_ID_FLAG(mbedProfilePks[i].id)) == 0) {
             flags |= MBEDTLS_X509_BADCERT_BAD_PK;
         }
-        if (mbedtls_pk_get_bitlen(&crt->pk) < profile->rsa_min_bitlen) {
-            flags |= MBEDTLS_X509_BADCERT_BAD_KEY;
-        }
+    }
+    if (crt != NULL && crt->pk.type == PK_TYPE_RSA_PUBLIC &&
+            mbedtls_pk_get_bitlen(&crt->pk) < profile->rsa_min_bitlen) {
+        flags |= MBEDTLS_X509_BADCERT_BAD_KEY;
     }
     return flags;
 }

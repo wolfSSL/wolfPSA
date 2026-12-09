@@ -1097,6 +1097,7 @@ int mbedtls_oid_get_oid_by_ec_grp(mbedtls_ecp_group_id grp_id,
 }
 
 wc_static_assert(MBED_PK_ID_RSA == MBEDTLS_PK_RSA);
+wc_static_assert(MBED_PK_ID_ML_DSA == MBEDTLS_PK_ML_DSA);
 
 /* Mbed TLS's predefined profiles, for 4.x too: the pk and curve ids are 3.6
  * names */

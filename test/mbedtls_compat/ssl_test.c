@@ -96,12 +96,12 @@
 #define RSA4096_CA_FILE "test-int-ca.crt"
 #define RSA4096_LEAF_FILE "server7.crt"
 #define RSA4096_LEAF_KEY_FILE "server7.key"
-/* ML-DSA signatures exist only in TLS 1.3 */
+/* ML-DSA is TLS 1.3 only, and the server key's seed needs ASN template */
 #if defined(WOLFSSL_HAVE_MLDSA) && !defined(WOLFSSL_MLDSA_NO_ASN1) && \
     !defined(WOLFSSL_NO_ML_DSA_44) && !defined(WOLFSSL_NO_ML_DSA_65) && \
-    defined(MBEDTLS_SSL_PROTO_TLS1_3)
+    defined(MBEDTLS_SSL_PROTO_TLS1_3) && defined(WOLFSSL_ASN_TEMPLATE)
     #define TEST_MLDSA
-#endif /* ML-DSA-44 and 65 with ASN.1, and MBEDTLS_SSL_PROTO_TLS1_3 */
+#endif /* ML-DSA-44 and 65 with ASN.1, TLS 1.3 and the template parser */
 /* Self-signed, with the seed and the expanded key */
 #define MLDSA_FILE WOLFSSL_CERTS_DIR "/mldsa/mldsa65-cert.pem"
 #define MLDSA_KEY_FILE WOLFSSL_CERTS_DIR "/mldsa/mldsa65-key.pem"
@@ -686,8 +686,9 @@ static int Rsa4096Ca(void)
 #endif /* TEST_RSA_4096 */
 
 #ifdef TEST_MLDSA
-/* The server and the client authenticate with ML-DSA keys */
-static int MlDsa(void)
+/* Mutual ML-DSA authentication, flag from the client's profile */
+static int MlDsaProfile(const mbedtls_x509_crt_profile* profile,
+    uint32_t flag)
 {
     mbedtls_x509_crt srvCrt;
     mbedtls_pk_context srvKey;
@@ -712,11 +713,17 @@ static int MlDsa(void)
         mbedtls_ssl_conf_own_cert(&cli.conf, &cliCrt, &cliKey) == 0 &&
         mbedtls_ssl_session_reset(&cli.ssl) == 0 &&
         PeerNewCerts(&srv, MBEDTLS_SSL_IS_SERVER,
-            MBEDTLS_SSL_VERIFY_REQUIRED, &srvCerts, 0, NULL) == 0 &&
-        Handshake(&s) == 0 && s == 0;
+            MBEDTLS_SSL_VERIFY_REQUIRED, &srvCerts, 0, NULL) == 0;
     if (ok) {
+        mbedtls_ssl_conf_cert_profile(&cli.conf, profile);
+        ok = Handshake(&s) ==
+            ((flag == 0) ? 0 : MBEDTLS_ERR_X509_CERT_VERIFY_FAILED) &&
+            mbedtls_ssl_get_verify_result(&cli.ssl) == flag;
+    }
+    if (ok && flag == 0) {
         peer = mbedtls_ssl_get_peer_cert(&cli.ssl);
-        ok = peer != NULL && mbedtls_pk_get_bitlen(&peer->pk) == 192;
+        ok = s == 0 && peer != NULL &&
+            mbedtls_pk_get_bitlen(&peer->pk) == 192;
         peer = mbedtls_ssl_get_peer_cert(&srv.ssl);
         ok = ok && peer != NULL && mbedtls_pk_get_bitlen(&peer->pk) == 128;
     }
@@ -727,6 +734,14 @@ static int MlDsa(void)
     mbedtls_pk_free(&srvKey);
     mbedtls_x509_crt_free(&srvCrt);
     return ok;
+}
+
+/* The default profile allows ML-DSA keys, suiteb does not */
+static int MlDsa(void)
+{
+    return MlDsaProfile(&mbedtls_x509_crt_profile_default, 0) &&
+        MlDsaProfile(&mbedtls_x509_crt_profile_suiteb,
+            MBEDTLS_X509_BADCERT_BAD_PK);
 }
 #endif /* TEST_MLDSA */
 
@@ -2747,8 +2762,7 @@ static int AuthmodeAfterSetup(void)
     return ok;
 }
 
-/* An application's profile, by value. Only RSA keys are checked, and the
- * chain has none. */
+/* An application's profile, by value. The chain has no key it checks. */
 static int OwnCertProfile(void)
 {
     mbedtls_x509_crt_profile profile = mbedtls_x509_crt_profile_none;
@@ -4705,7 +4719,7 @@ static const struct {
     { "server certificate replaced after setup", ServerCertReplaced },
     { "cipher suites set after setup", SuitesAfterSetup },
     { "authmode set after setup", AuthmodeAfterSetup },
-    { "own cert profile, only RSA keys checked", OwnCertProfile },
+    { "own cert profile, no checked key in the chain", OwnCertProfile },
     { "cert profile, RSA key that signed the chain", CertProfileChain },
     { "cert profile, the peer's own RSA key", CertProfileOwnKey },
     { "cert profile, the default's RSA minimum", CertProfileDefault },

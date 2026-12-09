@@ -68,6 +68,12 @@
 #else
     #define MLDSA_87 INVALID, 0
 #endif /* !WOLFSSL_NO_ML_DSA_87 */
+/* wolfCrypt reads an ML-DSA seed with its template parser only */
+#ifdef WOLFSSL_ASN_TEMPLATE
+    #define SEED(key) key
+#else
+    #define SEED(key) INVALID, 0
+#endif /* WOLFSSL_ASN_TEMPLATE */
 
 typedef struct {
     const char* file;
@@ -100,16 +106,16 @@ static const ParseCase keyCases[] = {
     { "server5.crt", INVALID, 0 },
 #ifdef TEST_MLDSA
     /* PKCS #8 with the seed, the expanded key or both */
-    { MLDSA("mldsa44_seed-only.der"), MLDSA_44 },
+    { MLDSA("mldsa44_seed-only.der"), SEED(MLDSA_44) },
     { MLDSA("mldsa44_priv-only.der"), MLDSA_44 },
-    { MLDSA("mldsa44_seed-priv.der"), MLDSA_44 },
-    { MLDSA("mldsa65_seed-only.der"), MLDSA_65 },
+    { MLDSA("mldsa44_seed-priv.der"), SEED(MLDSA_44) },
+    { MLDSA("mldsa65_seed-only.der"), SEED(MLDSA_65) },
     { MLDSA("mldsa65_priv-only.der"), MLDSA_65 },
-    { MLDSA("mldsa65_seed-priv.der"), MLDSA_65 },
-    { MLDSA("mldsa87_seed-only.der"), MLDSA_87 },
+    { MLDSA("mldsa65_seed-priv.der"), SEED(MLDSA_65) },
+    { MLDSA("mldsa87_seed-only.der"), SEED(MLDSA_87) },
     { MLDSA("mldsa87_priv-only.der"), MLDSA_87 },
-    { MLDSA("mldsa87_seed-priv.der"), MLDSA_87 },
-    { MLDSA("mldsa65-key.pem"), MLDSA_65 },
+    { MLDSA("mldsa87_seed-priv.der"), SEED(MLDSA_87) },
+    { MLDSA("mldsa65-key.pem"), SEED(MLDSA_65) },
     /* liboqs's form: the expanded key, then the public key */
     { MLDSA("mldsa44_oqskeypair.der"), MLDSA_44 },
     /* The seed or the expanded key bare in the OCTET STRING */
@@ -155,6 +161,7 @@ static const ParseCase publicCases[] = {
     { MLDSA("mldsa87_pub-spki.der"), MLDSA_87 },
     /* Without SubjectPublicKeyInfo */
     { MLDSA("bench_mldsa_44_pubkey.der"), INVALID, 0 },
+    /* A private key */
     { MLDSA("mldsa44_seed-priv.der"), INVALID, 0 },
 #endif /* TEST_MLDSA */
     { "missing.pem", MBEDTLS_ERR_PK_FILE_IO_ERROR, 0 }
@@ -305,6 +312,11 @@ static void MlDsaDer(void)
     spki[len] = 0;
     Check(len > 0 && mbedtls_pk_parse_public_key(&pk, spki, len + 1) ==
         INVALID, "ML-DSA public key DER and a NUL");
+    mbedtls_pk_free(&pk);
+    /* The SEQUENCE ends a byte early: the low byte of its length */
+    spki[3]--;
+    Check(len > 0 && mbedtls_pk_parse_public_key(&pk, spki, len) == INVALID,
+        "ML-DSA public key with a short SEQUENCE");
     mbedtls_pk_free(&pk);
 }
 #endif /* TEST_MLDSA && !WOLFSSL_NO_ML_DSA_44 */

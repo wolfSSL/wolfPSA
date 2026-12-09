@@ -292,6 +292,23 @@ static int PkX448Decode(mbedtls_pk_context* ctx, int pub)
 #endif /* HAVE_CURVE448 && HAVE_CURVE448_KEY_IMPORT */
 
 #ifdef PK_MLDSA
+/* Whether all of der is an ML-DSA SubjectPublicKeyInfo if pub, else PKCS #8 */
+static int PkIsMlDsa(const byte* der, word32 len, int pub)
+{
+    word32 idx = 0;
+    word32 oid = 0;
+    int seqLen = 0;
+    int version = 0;
+
+    if (GetSequence(der, &idx, &seqLen, len) < 0 ||
+            idx + (word32)seqLen != len ||
+            (!pub && GetMyVersion(der, &idx, &version, len) < 0) ||
+            GetAlgoId(der, &idx, &oid, oidKeyType, len) < 0) {
+        return 0;
+    }
+    return oid == ML_DSA_44k || oid == ML_DSA_65k || oid == ML_DSA_87k;
+}
+
 /* A private key may have the seed, the expanded key or both */
 static int PkMlDsaDecode(mbedtls_pk_context* ctx, int pub)
 {
@@ -302,19 +319,29 @@ static int PkMlDsaDecode(mbedtls_pk_context* ctx, int pub)
     byte level = 0;
     int ret;
 
-    mldsa = wc_MlDsaKey_New(NULL, INVALID_DEVID);
+    if (!PkIsMlDsa(der, len, pub)) {
+        return MBEDTLS_ERR_PK_KEY_INVALID_FORMAT;
+    }
+    mldsa = wc_MlDsaKey_New(NULL, wolfPSA_GetDefaultDevID());
     if (mldsa == NULL) {
         return PSA_ERROR_INSUFFICIENT_MEMORY;
     }
-    ret = pub ? wc_MlDsaKey_PublicKeyDecode(mldsa, der, len, &idx) :
-        wc_MlDsaKey_PrivateKeyDecode(mldsa, der, len, &idx);
+    if (pub) {
+        ret = wc_MlDsaKey_PublicKeyDecode(mldsa, der, len, &idx);
+    }
+    else {
+        PRIVATE_KEY_UNLOCK();
+        ret = wc_MlDsaKey_PrivateKeyDecode(mldsa, der, len, &idx);
+        PRIVATE_KEY_LOCK();
+    }
     if (ret == 0) {
         ret = wc_MlDsaKey_GetParams(mldsa, &level);
     }
-    /* wolfCrypt checks that a public key fills der, idx can stop short */
+    /* A public key fills der, as checked above, but idx can stop short */
     ret = PkDecodeRet(ret, pub ? len : idx, len);
     if (ret == 0) {
         ctx->bits = wolfpsa_mldsa_level_to_bits(level);
+        ret = (ctx->bits == 0) ? MBEDTLS_ERR_PK_KEY_INVALID_FORMAT : 0;
     }
     wc_MlDsaKey_Delete(mldsa, &mldsa);
     return ret;
