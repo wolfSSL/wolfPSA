@@ -164,22 +164,31 @@ LIBGIT2_OPTS := -DCMAKE_BUILD_TYPE=Debug -DBUILD_SHARED_LIBS=OFF \
 	-DMBEDCRYPTO_LIBRARY=$(LIBGIT2_LIB)/libmbedcrypto.a
 
 # curl's test suite on its Mbed TLS backend, with curl's optional libraries
-# off
+# off. No default CAs: the tests use their own, and curl would load the
+# system's on every connection.
 CURL_URL := https://github.com/curl/curl.git
 CURL_REF := curl-8_23_0
 CURL_SRC := $(BUILD_DIR)/curl/src
 CURL_STAMP := $(CURL_SRC)-$(CURL_REF)
 CURL_BUILD := $(BUILD_DIR)/curl/build
 CURL_OPTS := -DCMAKE_BUILD_TYPE=Debug -DENABLE_DEBUG=ON \
-	-DENABLE_CURLDEBUG=ON -DBUILD_SHARED_LIBS=OFF -DCURL_USE_MBEDTLS=ON \
+	-DBUILD_SHARED_LIBS=OFF -DCURL_USE_MBEDTLS=ON \
 	-DCURL_USE_PKGCONFIG=OFF -DCURL_USE_LIBPSL=OFF -DCURL_USE_LIBSSH2=OFF \
 	-DUSE_LIBIDN2=OFF -DUSE_NGHTTP2=OFF -DCURL_ZLIB=OFF -DCURL_BROTLI=OFF \
 	-DCURL_ZSTD=OFF -DCURL_DISABLE_LDAP=ON \
+	-DCURL_CA_BUNDLE=none -DCURL_CA_PATH=none \
 	-DMBEDTLS_INCLUDE_DIR=$(WOLFPSA_PATH)/wolfpsa/mbedtls_compat \
 	-DMBEDTLS_LIBRARY=$(WOLFPSA_LIB) -DMBEDX509_LIBRARY=$(WOLFPSA_LIB) \
 	-DMBEDCRYPTO_LIBRARY=$(WOLFPSA_LIB)
 # runtests.pl options: no valgrind, and not test 313, which needs a CRL
 CURL_TFLAGS := -n !313
+
+# Without stunnel, curl's tests skip TLS and still pass
+ifneq ($(filter curl,$(MAKECMDGOALS)),)
+ifeq ($(shell command -v stunnel4 || command -v stunnel),)
+$(error curl's TLS tests need stunnel)
+endif
+endif
 
 # $(call run_suite,title,check.py options) runs the suite $< from the clone's
 # tests/, for the .data's ../framework/data_files paths. check.py compares
@@ -267,7 +276,7 @@ freertos: $(FREERTOS_DEMO) $(FREERTOS_CERTS)
 libgit2: $(LIBGIT2_TESTS)
 	sh $(CURDIR)/libgit2/run.sh $<
 
-# curl's test-ci target, needs perl and stunnel
+# curl's test-ci target, needs perl, openssl and stunnel
 curl: $(CURL_BUILD)/src/curl
 	TFLAGS='$(CURL_TFLAGS)' cmake --build $(CURL_BUILD) --target test-ci
 
@@ -436,7 +445,7 @@ $(CURL_STAMP):
 
 # Configured again for a new library, whose options can change LAYER_FLAGS
 $(CURL_BUILD)/CMakeCache.txt: $(CURL_STAMP) $(WOLFPSA_LIB) Makefile
-	cmake -S $(CURL_SRC) -B $(@D) $(CURL_OPTS) $(call cmake_layer,C)
+	$(call cmake_config,$(CURL_SRC),$(CURL_OPTS) $(call cmake_layer,C))
 
 # CMake tracks the sources and libwolfpsa.a
 $(CURL_BUILD)/src/curl: $(CURL_BUILD)/CMakeCache.txt FORCE

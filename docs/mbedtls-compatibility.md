@@ -650,11 +650,12 @@ openssl, and network access to fetch libgit2 at `LIBGIT2_REF` in
 `test/mbedtls_compat/Makefile`.
 
 `mbedtls-compat-curl`, also not part of `mbedtls-compat-test`, builds curl
-with its Mbed TLS backend on `libwolfpsa.a`, and curl's other optional
-libraries off. It runs curl's test suite as curl's CI does, except for test
-313, which needs CRLs. It needs cmake, perl and stunnel, and network access
-to fetch curl at `CURL_REF` in `test/mbedtls_compat/Makefile`. CI builds the
-library with `MBEDTLS_THREADING_C=1`.
+with its Mbed TLS backend on `libwolfpsa.a`, curl's other optional libraries
+off, and no default CA file or directory, as the tests use their own. It
+runs curl's test suite as curl's CI does, except for test 313, which needs
+CRLs. It needs cmake, perl, openssl and stunnel, and network access to fetch
+curl at `CURL_REF` in `test/mbedtls_compat/Makefile`. CI builds the library
+with `MBEDTLS_THREADING_C=1`, which curl's tests do not need.
 
 Notes:
 
