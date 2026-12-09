@@ -40,6 +40,11 @@ CFLAGS += --coverage
 LDFLAGS += --coverage
 endif
 
+# For psa_cxx_headers_test, the options CFLAGS has above
+CXXFLAGS ?= -O2
+CXXFLAGS += $(WARNFLAGS) $(DEBUG_FLAGS) $(SANITIZE_FLAGS) \
+	$(if $(filter 1,$(COV)),--coverage)
+
 # The ECC curve, GCM short tag, RSA-4096 and pk tests read the
 # library's feature macros (they include <user_settings.h> and branch on
 # HAVE_ECC_KOBLITZ / HAVE_ECC_BRAINPOOL / WOLFSSL_MIN_AUTH_TAG_SZ /
@@ -399,6 +404,14 @@ $(PROBE_LIB): FORCE
 psa_import_key_probe_test: require-wolfssl-lib psa_server/psa_import_key_probe_test.o $(PROBE_LIB)
 	$(CC) $(CFLAGS) -o $@ psa_server/psa_import_key_probe_test.o $(PROBE_LIB) \
 		$(LDFLAGS) -lwolfssl -lpthread -lm $(RPATH_WOLFSSL)
+
+# The public headers in C++, with only their include paths. Its store backend
+# is C++ too, so it links PROBE_LIB.
+BINARIES += psa_cxx_headers_test
+psa_cxx_headers_test: psa_server/psa_cxx_headers_test.cpp $(PROBE_LIB)
+	$(CXX) $(CXXFLAGS) -I$(WOLFPSA_PATH)/wolfpsa \
+		-I$(WOLFPSA_BUILD_DIR)/include -o $@ $< $(PROBE_LIB) $(LDFLAGS) \
+		-lpthread -lm
 
 # Links the static library: it calls the internal wolfPSA_Store_* backend
 # API, which the shared library does not export.

@@ -206,6 +206,13 @@ IXWEBSOCKET_OPTS := -DCMAKE_BUILD_TYPE=Debug -DUSE_TLS=ON -DUSE_MBED_TLS=ON \
 	-DMBEDTLS_INCLUDE_DIRS=$(WOLFPSA_PATH)/wolfpsa/mbedtls_compat \
 	-DMBEDTLS_LIBRARIES=$(WOLFPSA_LIB)
 
+# IXWebSocket's tests run TLS servers in threads
+ifneq ($(filter ixwebsocket,$(MAKECMDGOALS)),)
+ifneq ($(MBEDTLS_THREADING_C),1)
+$(error IXWebSocket's tests need MBEDTLS_THREADING_C=1)
+endif
+endif
+
 # $(call run_suite,title,check.py options) runs the suite $< from the clone's
 # tests/, for the .data's ../framework/data_files paths. check.py compares
 # each case with cases.txt, and the exit status with the outcomes.
@@ -484,8 +491,8 @@ $(IXWEBSOCKET_STAMP):
 $(IXWEBSOCKET)/mbedtls3/CMakeCache.txt: LAYER_FLAGS += -DWOLFPSA_MBEDTLS_3
 $(IXWEBSOCKET_CACHES): %/CMakeCache.txt: $(IXWEBSOCKET_STAMP) $(WOLFPSA_LIB) \
 		Makefile
-	cmake -S $(IXWEBSOCKET_SRC) -B $* $(IXWEBSOCKET_OPTS) \
-		$(call cmake_layer,C) $(call cmake_layer,CXX)
+	$(call cmake_config,$(IXWEBSOCKET_SRC),$(IXWEBSOCKET_OPTS) \
+		$(call cmake_layer,C) $(call cmake_layer,CXX))
 
 # CMake tracks the sources and libwolfpsa.a
 $(IXWEBSOCKET_TESTS): %/test/IXSocketTLSServerTest: %/CMakeCache.txt FORCE

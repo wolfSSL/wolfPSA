@@ -65,6 +65,7 @@ test/psa_xof_no_backend_test
 test/psa_xof_output_wrap_test
 test/psa_xof_set_context_test
 test/psa_import_key_probe_test
+test/psa_cxx_headers_test
 
 
 # Local-only editor/agent context (not part of the module)

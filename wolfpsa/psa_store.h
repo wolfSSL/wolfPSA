@@ -24,6 +24,10 @@
 
 #include <stddef.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif /* __cplusplus */
+
 #define WOLFPSA_STORE_KEY            0x00
 
 /* Shared return codes for the wolfPSA_Store_* backend interface below.
@@ -110,5 +114,9 @@ int wolfPSA_Store_Read(void* store, unsigned char* buffer, int len);
  * @return  -ve to indicate failure.
  */
 int wolfPSA_Store_Write(void* store, unsigned char* buffer, int len);
+
+#ifdef __cplusplus
+}
+#endif /* __cplusplus */
 
 #endif /* WOLFPSA_STORE_H */
