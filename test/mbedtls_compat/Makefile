@@ -444,11 +444,11 @@ $(CURL_STAMP):
 	touch $@
 
 # Configured again for a new library, whose options can change LAYER_FLAGS
-$(CURL_BUILD)/CMakeCache.txt: $(CURL_STAMP) $(WOLFPSA_LIB) Makefile
+$(CURL_BUILD)/configured: $(CURL_STAMP) $(WOLFPSA_LIB) Makefile
 	$(call cmake_config,$(CURL_SRC),$(CURL_OPTS) $(call cmake_layer,C))
 
 # CMake tracks the sources and libwolfpsa.a
-$(CURL_BUILD)/src/curl: $(CURL_BUILD)/CMakeCache.txt FORCE
+$(CURL_BUILD)/src/curl: $(CURL_BUILD)/configured FORCE
 	+cmake --build $(CURL_BUILD) --target all testdeps
 
 # configure refuses a clone that is configured in place. autogen.sh only adds
