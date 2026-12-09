@@ -28,9 +28,9 @@ jobs:
           - name: sha384
             modifiers: "-WOLFSSL_SHA384"
           - name: sha512-family
-            modifiers: "-WOLFSSL_SHA512 -WOLFSSL_SHA384 -HAVE_ED25519 -WOLFSSL_ED25519_STREAMING_VERIFY -HAVE_ED448 -WOLFSSL_ED448_STREAMING_VERIFY +NO_SHA512"
+            modifiers: "-WOLFSSL_SHA512 -WOLFSSL_SHA384 -HAVE_ED25519 -WOLFSSL_ED25519_STREAMING_VERIFY -HAVE_ED448 -WOLFSSL_ED448_STREAMING_VERIFY -WOLFSSL_SLHDSA_SHA2 +NO_SHA512"
           - name: sha3-ed448
-            modifiers: "-WOLFSSL_SHA3 -WOLFSSL_SHAKE128 -WOLFSSL_SHAKE256 -WOLFSSL_HAVE_SLHDSA -WOLFSSL_HAVE_MLDSA -WOLFSSL_HAVE_MLKEM -HAVE_ED448 -WOLFSSL_ED448_STREAMING_VERIFY"
+            modifiers: "-WOLFSSL_SHA3 -WOLFSSL_SHAKE128 -WOLFSSL_SHAKE256 -WOLFSSL_HAVE_SLHDSA -WOLFSSL_SLHDSA_SHA2 -WOLFSSL_HAVE_MLDSA -WOLFSSL_HAVE_MLKEM -HAVE_ED448 -WOLFSSL_ED448_STREAMING_VERIFY"
           - name: des3
             modifiers: "-WOLFSSL_DES3 -WOLFSSL_DES_ECB +NO_DES3"
           - name: aes-gcm
@@ -68,7 +68,7 @@ jobs:
           - name: ed448
             modifiers: "-HAVE_ED448 -WOLFSSL_ED448_STREAMING_VERIFY"
           - name: slhdsa-off
-            modifiers: "-WOLFSSL_HAVE_SLHDSA"
+            modifiers: "-WOLFSSL_HAVE_SLHDSA -WOLFSSL_SLHDSA_SHA2"
           - name: slhdsa-verify-only
             modifiers: "+WOLFSSL_SLHDSA_VERIFY_ONLY"
           - name: mldsa
