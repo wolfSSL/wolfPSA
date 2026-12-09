@@ -127,6 +127,14 @@ int mbedtls_ssl_flush_output(mbedtls_ssl_context* ssl);
 #define LONG_WAIT_MS 1000
 /* A record header and the start of its data */
 #define PARTIAL_RECORD_SZ 8
+/* The start of a HelloRetryRequest's random, RFC 8446 4.1.3 */
+#define HRR_RANDOM "\xCF\x21\xAD\x74\xE5\x9A\x61\x11"
+/* wolfSSL's first key share is X25519MLKEM768 */
+#if defined(MBEDTLS_SSL_PROTO_TLS1_3) && defined(WOLFSSL_HAVE_MLKEM) && \
+    defined(WOLFSSL_PQC_HYBRIDS) && !defined(WOLFSSL_NO_ML_KEM_768) && \
+    defined(HAVE_CURVE25519) && !defined(WOLFSSL_KEY_SHARE_DEFAULT_GROUP)
+    #define TEST_HYBRID_KEY_SHARE
+#endif /* TLS 1.3, ML-KEM hybrids, X25519 and the default key share */
 /* A wait, and a signal during it, in ms */
 #define SIGNAL_WAIT_MS 300
 #define SIGNAL_AT_MS 200
@@ -2553,9 +2561,6 @@ static int AlpnTls13(void)
 }
 
 #if defined(PSA_WANT_ECC_SECP_R1_256) && defined(PSA_WANT_ECC_SECP_R1_384)
-/* The start of a HelloRetryRequest's random, RFC 8446 4.1.3 */
-#define HRR_RANDOM "\xCF\x21\xAD\x74\xE5\x9A\x61\x11"
-
 /* The server picks again from the ClientHello after a HelloRetryRequest */
 static int AlpnRetry(void)
 {
@@ -3088,6 +3093,31 @@ static int VersionRanges(void)
 }
 #undef V12
 #undef V13
+
+#ifdef TEST_HYBRID_KEY_SHARE
+static int GroupIs(const Peer* p, const char* want)
+{
+    const char* name = wolfSSL_get_curve_name(p->ssl.ssl);
+
+    return name != NULL && strcmp(name, want) == 0;
+}
+
+/* The client's first key share is a hybrid, which the server takes */
+static int HybridKeyShare(void)
+{
+    int s;
+    int ok = PeersVersion(MBEDTLS_SSL_VERSION_TLS1_3) &&
+        mbedtls_ssl_handshake(&cli.ssl) == MBEDTLS_ERR_SSL_WANT_READ &&
+        mbedtls_ssl_handshake(&srv.ssl) == MBEDTLS_ERR_SSL_WANT_READ &&
+        !PipeHas(&toClient, HRR_RANDOM) &&
+        Handshake(&s) == 0 && s == 0 &&
+        GroupIs(&cli, "X25519MLKEM768") && GroupIs(&srv, "X25519MLKEM768");
+
+    PeerFree(&cli);
+    PeerFree(&srv);
+    return ok;
+}
+#endif /* TEST_HYBRID_KEY_SHARE */
 
 /* VERIFY_NONE needs no host name */
 static int AuthmodeNoneAfterSetup(void)
@@ -4991,6 +5021,9 @@ static const struct {
     { "bad version range at setup", VersionsAtSetup },
     { "bad version range set after setup", VersionsAfterSetup },
     { "version ranges", VersionRanges },
+#ifdef TEST_HYBRID_KEY_SHARE
+    { "hybrid key share, TLS 1.3", HybridKeyShare },
+#endif /* TEST_HYBRID_KEY_SHARE */
     { "VERIFY_NONE set after setup, no host name", AuthmodeNoneAfterSetup },
     { "session resumed, REQUIRED", ResumeRequired },
     { "session resumed, OPTIONAL", ResumeOptional },

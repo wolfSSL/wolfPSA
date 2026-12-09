@@ -49,6 +49,8 @@ C=client-tls-mbedtls
 LO=127.0.0.1
 TLS13="-p 11111 -d -v 4"
 TLS12="-p 11111 -d -v 3"
+# The server's only group
+HYBRID="$TLS13 --pqc SecP256r1MLKEM768"
 GOT="tls_get() returned"
 P=programs/ssl
 X=programs/x509
@@ -113,6 +115,7 @@ TLS 1.3|$C|$LO|$TLS13||0|$GOT 0
 TLS 1.2|$C|$LO|$TLS12||0|$GOT 0
 TLS 1.3 non-blocking|$C|-N $LO|$TLS13||0|$GOT 0
 TLS 1.2 non-blocking|$C|-N $LO|$TLS12||0|$GOT 0
+TLS 1.3, SecP256r1MLKEM768 only|$C|$LO|$HYBRID||0|$GOT 0
 DER CA file|$C|-A certs/ca-cert.der $LO|$TLS13||0|$GOT 0
 CA bundle, expired CA first|$C|-A $BUNDLE $LO|$TLS13||0|$GOT 0
 wrong host, VERIFY_FAILED|$C|-S wrong.example.org $LO|$TLS13||1|$GOT -9984
