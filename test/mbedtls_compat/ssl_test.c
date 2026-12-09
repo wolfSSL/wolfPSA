@@ -59,6 +59,8 @@ int mbedtls_ssl_ciphersuite_uses_psk(const mbedtls_ssl_ciphersuite_t* info);
 int mbedtls_ssl_flush_output(mbedtls_ssl_context* ssl);
 
 #define CA_FILE   "test-ca2.crt"
+/* A CRL of CA_FILE's CA */
+#define CRL_FILE  "crl-ec-sha256.pem"
 /* A CA_FILE that is not valid until 2029, then CA_FILE */
 #define FUTURE_CA_FILE "test-ca2_cat-future-present.crt"
 #define CERT_FILE "server5.crt"
@@ -197,6 +199,7 @@ typedef struct {
 } Verify;
 
 static mbedtls_x509_crt ca;
+static mbedtls_x509_crl crl;
 static mbedtls_x509_crt cert;
 static mbedtls_pk_context key;
 static mbedtls_x509_crt root;
@@ -4723,10 +4726,10 @@ static int EndpointSame(void)
     return ok;
 }
 
-/* Not read: any CRL is refused */
+/* A CRL is refused */
 static void ConfCrl(mbedtls_ssl_config* conf)
 {
-    mbedtls_ssl_conf_ca_chain(conf, &ca, (mbedtls_x509_crl*)&ca);
+    mbedtls_ssl_conf_ca_chain(conf, &ca, &crl);
 }
 
 static void ConfCa(mbedtls_ssl_config* conf)
@@ -4801,6 +4804,73 @@ static int HandshakeConfError(void)
 {
     return ConfError(ConfCrl, MBEDTLS_ERR_SSL_FEATURE_UNAVAILABLE,
         mbedtls_ssl_handshake, NULL);
+}
+
+/* As curl and nng pass it: a CRL from mbedtls_x509_crl_init() alone is none */
+static int EmptyCrl(void)
+{
+    mbedtls_x509_crl empty;
+    int s = 0;
+    int ok;
+
+    mbedtls_x509_crl_init(&empty);
+    ok = PeerNew(&cli, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_VERIFY_REQUIRED, 1,
+            HOST_NAME) == 0 &&
+        PeerNew(&srv, MBEDTLS_SSL_IS_SERVER, MBEDTLS_SSL_VERIFY_NONE, 0,
+            NULL) == 0;
+    if (ok) {
+        mbedtls_ssl_conf_ca_chain(&cli.conf, &ca, &empty);
+        ok = Handshake(&s) == 0 && s == 0;
+    }
+    PeerFree(&srv);
+    PeerFree(&cli);
+    return ok;
+}
+
+/* A CRL parsed into the list after mbedtls_ssl_conf_ca_chain(), before
+ * mbedtls_ssl_setup(), is refused too */
+static int CrlParsedBeforeSetup(void)
+{
+    mbedtls_x509_crl later;
+    int ok;
+
+    mbedtls_x509_crl_init(&later);
+    PeerInit(&cli, MBEDTLS_SSL_IS_CLIENT);
+    ok = mbedtls_ssl_config_defaults(&cli.conf, MBEDTLS_SSL_IS_CLIENT,
+        MBEDTLS_SSL_TRANSPORT_STREAM, MBEDTLS_SSL_PRESET_DEFAULT) == 0;
+    if (ok) {
+        mbedtls_ssl_conf_ca_chain(&cli.conf, &ca, &later);
+        ok = mbedtls_x509_crl_parse_file(&later, CRL_FILE) == 0 &&
+            mbedtls_ssl_setup(&cli.ssl, &cli.conf) ==
+                MBEDTLS_ERR_SSL_FEATURE_UNAVAILABLE;
+    }
+    PeerFree(&cli);
+    mbedtls_x509_crl_free(&later);
+    return ok;
+}
+
+/* And one parsed into it after mbedtls_ssl_setup(), at the handshake */
+static int CrlParsedBeforeHandshake(void)
+{
+    mbedtls_x509_crl later;
+    int s = 0;
+    int ok;
+
+    mbedtls_x509_crl_init(&later);
+    ok = PeerNew(&cli, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_VERIFY_REQUIRED, 1,
+            HOST_NAME) == 0 &&
+        PeerNew(&srv, MBEDTLS_SSL_IS_SERVER, MBEDTLS_SSL_VERIFY_NONE, 0,
+            NULL) == 0;
+    if (ok) {
+        mbedtls_ssl_conf_ca_chain(&cli.conf, &ca, &later);
+        ok = mbedtls_ssl_session_reset(&cli.ssl) == 0 &&
+            mbedtls_x509_crl_parse_file(&later, CRL_FILE) == 0 &&
+            Handshake(&s) == MBEDTLS_ERR_SSL_FEATURE_UNAVAILABLE;
+    }
+    PeerFree(&srv);
+    PeerFree(&cli);
+    mbedtls_x509_crl_free(&later);
+    return ok;
 }
 
 static int CrlCleared(void)
@@ -5947,6 +6017,9 @@ static const struct {
     { "session reset after a conf error", ResetConfError },
     { "handshake after a conf error", HandshakeConfError },
     { "CRL error cleared by a new CA list", CrlCleared },
+    { "empty CRL, as from mbedtls_x509_crl_init", EmptyCrl },
+    { "CRL parsed before setup", CrlParsedBeforeSetup },
+    { "CRL parsed before the handshake", CrlParsedBeforeHandshake },
     { "authmode error cleared by a new authmode", AuthmodeCleared },
     { "server without a certificate", ServerNoCert },
     { "CRL set before config_defaults", CrlBeforeDefaults },
@@ -5997,6 +6070,7 @@ int main(void)
     int fails = 0;
 
     mbedtls_x509_crt_init(&ca);
+    mbedtls_x509_crl_init(&crl);
     mbedtls_x509_crt_init(&cert);
     mbedtls_pk_init(&key);
     mbedtls_x509_crt_init(&root);
@@ -6010,6 +6084,7 @@ int main(void)
     mbedtls_pk_init(&singleLabelKey);
     if (psa_crypto_init() != PSA_SUCCESS ||
             mbedtls_x509_crt_parse_file(&ca, CA_FILE) != 0 ||
+            mbedtls_x509_crl_parse_file(&crl, CRL_FILE) != 0 ||
             mbedtls_x509_crt_parse_file(&cert, CERT_FILE) != 0 ||
             mbedtls_pk_parse_keyfile(&key, KEY_FILE, NULL) != 0 ||
             mbedtls_x509_crt_parse_file(&root, ROOT_FILE) != 0 ||
@@ -6049,6 +6124,7 @@ int main(void)
     mbedtls_x509_crt_free(&root);
     mbedtls_pk_free(&key);
     mbedtls_x509_crt_free(&cert);
+    mbedtls_x509_crl_free(&crl);
     mbedtls_x509_crt_free(&ca);
     mbedtls_psa_crypto_free();
     return (fails == 0) ? 0 : 1;

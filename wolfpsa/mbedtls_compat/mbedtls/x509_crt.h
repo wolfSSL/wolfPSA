@@ -24,6 +24,7 @@
 
 #include "mbedtls/private_access.h"
 #include "mbedtls/x509.h"
+#include "mbedtls/x509_crl.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -74,8 +75,6 @@ typedef struct mbedtls_x509_crt {
 
     struct mbedtls_x509_crt* next;
 } mbedtls_x509_crt;
-
-typedef struct mbedtls_x509_crl mbedtls_x509_crl;
 
 /* X509_CRT_ERROR_INFO(code, name, text) for each verify flag */
 #define MBEDTLS_X509_CRT_ERROR_INFO_LIST \
@@ -179,6 +178,10 @@ int mbedtls_x509_crt_check_key_usage(const mbedtls_x509_crt* crt,
     unsigned int usage);
 int mbedtls_x509_crt_check_extended_key_usage(const mbedtls_x509_crt* crt,
     const char* usage_oid, size_t usage_len);
+#if defined(MBEDTLS_X509_CRL_PARSE_C)
+int mbedtls_x509_crt_is_revoked(const mbedtls_x509_crt* crt,
+    const mbedtls_x509_crl* crl);
+#endif /* MBEDTLS_X509_CRL_PARSE_C */
 #if !defined(MBEDTLS_X509_REMOVE_INFO)
 int mbedtls_x509_crt_info(char* buf, size_t size, const char* prefix,
     const mbedtls_x509_crt* crt);

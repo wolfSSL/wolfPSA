@@ -126,6 +126,8 @@ IP address host|$C|-S $LO $LO|$TLS13||0|$GOT 0
 wrong IP address host, VERIFY_FAILED|$C|-S 127.0.0.2 $LO|$TLS13||1|$GOT -9984
 IPv6 address host, VERIFY_FAILED|$C|-S ::1 $LO|$TLS13||1|$GOT -9984
 load_roots|$X/load_roots|iterations=10 $ROOTS|||0|10 iterations ->
+crl_app|$X/crl_app|filename=$DATA/crl.pem|||0|serial number: 03 revocation
+crl_app, INVALID_FORMAT|$X/crl_app|filename=$DATA/server5.crt|||1|returned -8576
 pem2der|$U/pem2der|$PEM2DER|||0|DER file ... ok
 key_ladder_demo generate|$K|generate $KL_KEY|||0|
 key_ladder_demo wrap|$K|$KL_WRAP|||0|

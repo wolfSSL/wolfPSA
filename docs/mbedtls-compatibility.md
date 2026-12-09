@@ -44,7 +44,8 @@ of the TF-PSA-Crypto parts that every build has. See
   key share first, define `WOLFSSL_KEY_SHARE_DEFAULT_GROUP`, for example as
   `WOLFSSL_ECC_SECP256R1`.
 - The X.509 API needs wolfCrypt's certificate parsing: without it (`NO_ASN`
-  or `NO_CERTS`), `MBEDTLS_X509_CRT_PARSE_C` is not defined.
+  or `NO_CERTS`), `MBEDTLS_X509_CRT_PARSE_C` and `MBEDTLS_X509_CRL_PARSE_C`
+  are not defined.
 - `mbedtls_ssl_session_save` and `mbedtls_ssl_session_load` need
   `HAVE_EXT_CACHE`, which wolfPSA's `user_settings.h` defines. Without it,
   they return `MBEDTLS_ERR_SSL_FEATURE_UNAVAILABLE`. As TLS 1.3 resumes only
@@ -156,7 +157,8 @@ X.509:
 
 - `mbedtls_x509_crt_*`: init, free, parse, parse_der, parse_der_nocopy,
   parse_file, parse_path, info, verify_info, get_ca_istrue, check_key_usage,
-  check_extended_key_usage, has_ext_type
+  check_extended_key_usage, has_ext_type, is_revoked
+- `mbedtls_x509_crl_*`: init, free, parse, parse_der, parse_file, info
 - `mbedtls_x509_*`: dn_gets, dn_get_next, serial_gets, time_is_past,
   time_is_future
 - `mbedtls_x509_crt_profile`, with its fields and `MBEDTLS_X509_ID_FLAG`,
@@ -293,7 +295,7 @@ X.509:
 
 - `mbedtls_x509_crt_verify` and `mbedtls_x509_crt_verify_with_profile`
 - `mbedtls_x509_parse_subject_alt_name`
-- CRL and CSR parsing (`mbedtls/x509_crl.h`, `mbedtls/x509_csr.h`)
+- CSR parsing (`mbedtls/x509_csr.h`)
 - Certificate and CSR writing (`mbedtls_x509write_crt_*`,
   `mbedtls_x509write_csr_*`)
 
@@ -466,7 +468,8 @@ Certificate verification:
   while RSA keys are limited to 3072 bits.
 - `mbedtls_ssl_conf_ca_chain` refuses a CRL: `mbedtls_ssl_setup` and the
   handshake then return `MBEDTLS_ERR_SSL_FEATURE_UNAVAILABLE` until a CA
-  list without one is set.
+  list without one is set. A CRL list from `mbedtls_x509_crl_init` alone has
+  no CRL, and is taken until a CRL is parsed into it.
 - `mbedtls_ssl_conf_ca_chain` leaves out a CA that wolfSSL does not load,
   such as an expired one. A peer certificate from that CA then fails as
   `NOT_TRUSTED`, where Mbed TLS reports `EXPIRED`.
@@ -501,8 +504,16 @@ X.509:
   `mbedtls_x509_crt_info` shows `ML-DSA key size`. A certificate that
   wolfCrypt rejects returns `MBEDTLS_ERR_X509_INVALID_FORMAT`, where
   Mbed TLS often returns a more specific error.
-- `mbedtls_x509_crt_info` does not name the hash of an RSASSA-PSS
-  signature, as Mbed TLS without `MBEDTLS_X509_RSASSA_PSS_SUPPORT`.
+- `mbedtls_x509_crt_info` and `mbedtls_x509_crl_info` do not name the hash
+  of an RSASSA-PSS signature, as Mbed TLS without
+  `MBEDTLS_X509_RSASSA_PSS_SUPPORT`. A CRL's RSASSA-PSS parameters are not
+  checked.
+- `mbedtls_x509_crl` has the public fields, and `sig_oid2` and `sig`. A CRL
+  that does not parse returns the high-level error alone, such as
+  `MBEDTLS_ERR_X509_INVALID_FORMAT`, without Mbed TLS's low-level part.
+  Empty lines after the last PEM CRL are skipped, where Mbed TLS returns
+  `MBEDTLS_ERR_PEM_NO_HEADER_FOOTER_PRESENT`. A failed parse leaves the
+  list as it was, without the empty node that Mbed TLS adds.
 - `mbedtls_x509_crt_info` prints each IPv6 group as one 16-bit value, such
   as `2001:DB8:0:0:0:0:0:1`. Mbed TLS prints the two bytes of a group
   without padding, as `201:DB8:00:00:00:00:00:01`.
@@ -663,20 +674,21 @@ runs these against `libwolfpsa.a`. Each is also a target of its own;
 - `mbedtls-compat-unit`: `test/mbedtls_compat/error_test.c` checks
   `mbedtls_strerror`. `x509_crt_test.c`, `pk_test.c` and `pem_test.c` parse
   Mbed TLS's test certificates and keys. `pk_test.c` also writes keys, with
-  the cases of Mbed TLS's pkwrite suite. `x509_crt_test.c` also runs the
-  `x509_cert_info` cases of Mbed TLS's x509parse suite. `ssl_test.c` checks
-  return codes, verify results and the verify callbacks, client and server
-  in one process. `timing_test.c` checks the timers and `mbedtls_ms_time`,
-  and `version_test.c` the version macros and functions.
+  the cases of Mbed TLS's pkwrite suite. `x509_crt_test.c` also parses CRLs,
+  and runs the `x509_cert_info` and CRL cases of Mbed TLS's x509parse suite.
+  `ssl_test.c` checks return codes, verify results and the verify callbacks,
+  client and server in one process. `timing_test.c` checks the timers and
+  `mbedtls_ms_time`, and `version_test.c` the version macros and functions.
   `mbedtls3_test.c` checks the Mbed TLS 3.6 API, built with
   `WOLFPSA_MBEDTLS_3`.
 - `mbedtls-compat-programs`: the Mbed TLS migration guide client
   (`test/mbedtls_compat/client-tls-mbedtls.c`) and Mbed TLS's sample
   programs, built unchanged. The clients run against the wolfSSL example
   server and the servers against the wolfSSL example client and
-  `ssl_client1`. `load_roots` needs neither. With `MBEDTLS_THREADING_C=1`,
-  `ssl_pthread_server` serves clients at the same time. `udp_proxy`
-  forwards DTLS between the wolfSSL example client and server.
+  `ssl_client1`. `load_roots` and `crl_app` need neither. With
+  `MBEDTLS_THREADING_C=1`, `ssl_pthread_server` serves clients at the same
+  time. `udp_proxy` forwards DTLS between the wolfSSL example client and
+  server.
 - `mbedtls-compat-suite`: Mbed TLS's TLS unit tests, the cases that test
   the public API (below).
 

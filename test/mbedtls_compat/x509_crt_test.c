@@ -19,11 +19,11 @@
  * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1335, USA
  */
 
-/* Certificate parsing through the Mbed TLS 4.x API, one node per
- * certificate. The cases of mbedtls_x509_crt_parse_file and
+/* Certificate and CRL parsing through the Mbed TLS 4.x API, one node per
+ * certificate or CRL. The cases of mbedtls_x509_crt_parse_file and
  * mbedtls_x509_crt_parse_path come from Mbed TLS's
- * tests/suites/test_suite_x509parse.data. Run from framework/data_files in
- * an Mbed TLS checkout. */
+ * tests/suites/test_suite_x509parse.data, and the info and CRL cases are
+ * read from it. Run from framework/data_files in an Mbed TLS checkout. */
 
 #include <limits.h>
 #include <stdio.h>
@@ -38,6 +38,7 @@
 
 #include <psa/crypto.h>
 #include <mbedtls/oid.h>
+#include <mbedtls/pem.h>
 #include <mbedtls/x509_crt.h>
 #include <wolfssl/wolfcrypt/settings.h>
 #include <wolfssl/wolfcrypt/memory.h>
@@ -208,20 +209,27 @@ static int ParseBundle(mbedtls_x509_crt* chain, const char* parts)
         strlen(buf) + 1);
 }
 
+/* Writes the len bytes at buf to path */
+static int WriteFile(const char* path, const unsigned char* buf, size_t len)
+{
+    FILE* f = fopen(path, "wb");
+    int ok = f != NULL && fwrite(buf, 1, len, f) == len;
+
+    if (f != NULL && fclose(f) != 0) {
+        ok = 0;
+    }
+    return ok;
+}
+
 /* Writes the DER of the certificate in file to path */
 static int WriteDer(const char* file, const char* path)
 {
     mbedtls_x509_crt crt;
-    FILE* f;
     int ok;
 
     mbedtls_x509_crt_init(&crt);
-    f = fopen(path, "wb");
-    ok = f != NULL && mbedtls_x509_crt_parse_file(&crt, file) == 0 &&
-        fwrite(crt.raw.p, 1, crt.raw.len, f) == crt.raw.len;
-    if (f != NULL && fclose(f) != 0) {
-        ok = 0;
-    }
+    ok = mbedtls_x509_crt_parse_file(&crt, file) == 0 &&
+        WriteFile(path, crt.raw.p, crt.raw.len);
     mbedtls_x509_crt_free(&crt);
     return ok;
 }
@@ -1137,10 +1145,19 @@ static int TimeThreads(void)
 #endif /* MBEDTLS_THREADING_C && !NO_ASN_TIME */
 
 #if !defined(MBEDTLS_X509_REMOVE_INFO)
-/* Mbed TLS's test data, from framework/data_files */
+/* Mbed TLS's test data, from framework/data_files, and its cases */
 #define X509PARSE_DATA "../../tests/suites/test_suite_x509parse.data"
 #define CERT_INFO "x509_cert_info:\"../framework/data_files/"
+#define CRL_INFO "mbedtls_x509_crl_info:\"../framework/data_files/"
+#define CRL_PARSE "mbedtls_x509_crl_parse:\"../framework/data_files/"
+#define CRL_HEX "x509parse_crl:\""
 #define INFO_PREFIX "  | "
+
+/* mbedtls_x509_crt_info() or mbedtls_x509_crl_info() */
+typedef int (*Info)(char* buf, size_t size, const char* prefix,
+    const void* obj);
+/* A case of the test data: its name, and its line after the function */
+typedef int (*DataCase)(const char* name, char* line);
 
 /* Removes the .data escapes from s, in place */
 static void Unescape(char* s)
@@ -1175,9 +1192,22 @@ static void Prefixed(char* out, size_t size, const char* want)
     out[j] = '\0';
 }
 
+static int CertInfoOf(char* buf, size_t size, const char* prefix,
+    const void* crt)
+{
+    return mbedtls_x509_crt_info(buf, size, prefix,
+        (const mbedtls_x509_crt*)crt);
+}
+
+static int CrlInfoOf(char* buf, size_t size, const char* prefix,
+    const void* crl)
+{
+    return mbedtls_x509_crl_info(buf, size, prefix,
+        (const mbedtls_x509_crl*)crl);
+}
+
 /* Each size up to the text's fails, then the text fits */
-static int InfoSizes(const mbedtls_x509_crt* crt, const char* file,
-    size_t len)
+static int InfoSizes(Info info, const void* obj, const char* what, size_t len)
 {
     char* buf;
     size_t size;
@@ -1187,73 +1217,70 @@ static int InfoSizes(const mbedtls_x509_crt* crt, const char* file,
             ret == MBEDTLS_ERR_X509_BUFFER_TOO_SMALL; size++) {
         buf = (char*)malloc(size);
         if (buf == NULL) {
-            printf("FAIL: %s: malloc\n", file);
+            printf("FAIL: %s: malloc\n", what);
             return 1;
         }
-        ret = mbedtls_x509_crt_info(buf, size, "", crt);
+        ret = info(buf, size, "", obj);
         free(buf);
     }
     if (size != len + 2 || ret != (int)len) {
-        printf("FAIL: %s: size %zu returned %d\n", file, size - 1, ret);
+        printf("FAIL: %s: size %zu returned %d\n", what, size - 1, ret);
         return 1;
     }
     return 0;
 }
 
-/* One x509_cert_info case, with no prefix, then a prefix and each size */
-static int CertInfoCase(char* line)
+/* The info of obj is text, with no prefix, then a prefix and each size */
+static int InfoText(Info info, const void* obj, const char* what,
+    const char* text)
 {
     char buf[2000];
     char want[2400];
-    char* file = line + sizeof(CERT_INFO) - 1;
-    char* text = strstr(file, "\":\"");
-    char* end = strrchr(line, '"');
-    mbedtls_x509_crt crt;
-    int fails = 0;
+    int fails;
     int ret;
+
+    ret = info(buf, sizeof(buf), "", obj);
+    if (ret < 0) {
+        buf[0] = '\0';
+    }
+    fails = ExpectStr(what, buf, text);
+    fails += Expect(what, ret, (int)strlen(text));
+    Prefixed(want, sizeof(want), text);
+    ret = info(buf, sizeof(buf), INFO_PREFIX, obj);
+    if (ret < 0) {
+        buf[0] = '\0';
+    }
+    fails += ExpectStr(what, buf, want);
+    return fails + InfoSizes(info, obj, what, strlen(text));
+}
+
+/* Splits line, "a":"b" and the rest, at the quotes. Returns b unescaped, or
+ * NULL. *rest, if rest is set, gets what follows b. */
+static char* SplitCase(char* line, char** rest)
+{
+    char* text = strstr(line, "\":\"");
+    char* end = strrchr(line, '"');
 
     if (text == NULL || end < text + 2) {
         printf("FAIL: cannot read %s", line);
-        return 1;
+        return NULL;
     }
     *text = '\0';
-    text += 3;
     *end = '\0';
-    Unescape(text);
-
-    mbedtls_x509_crt_init(&crt);
-    ret = mbedtls_x509_crt_parse_file(&crt, file);
-    if (ret == 0) {
-        ret = mbedtls_x509_crt_info(buf, sizeof(buf), "", &crt);
+    if (rest != NULL) {
+        *rest = end + 1;
     }
-    else if (ret > 0) {
-        /* Some of the file's certificates did not parse */
-        ret = ERR;
-    }
-    if (ret < 0) {
-        printf("FAIL: %s: returned %d\n", file, ret);
-        fails++;
-    }
-    else {
-        fails += ExpectStr(file, buf, text);
-        fails += Expect(file, ret, (int)strlen(text));
-        Prefixed(want, sizeof(want), text);
-        ret = mbedtls_x509_crt_info(buf, sizeof(buf), INFO_PREFIX, &crt);
-        if (ret < 0) {
-            buf[0] = '\0';
-        }
-        fails += ExpectStr(file, buf, want);
-        fails += InfoSizes(&crt, file, strlen(text));
-    }
-    mbedtls_x509_crt_free(&crt);
-    return fails;
+    Unescape(text + 3);
+    return text + 3;
 }
 
-/* Mbed TLS's x509_cert_info cases, read from its test data */
-static int CertInfo(void)
+/* Runs each case of function in the test data, but those that need
+ * RSASSA-PSS hashes. Returns the number that failed. */
+static int DataCases(const char* function, DataCase run)
 {
     char line[4096];
-    char buf[64];
+    char name[256] = "";
+    const size_t len = strlen(function);
     FILE* f;
     int skip = 0;
     int cases = 0;
@@ -1268,28 +1295,174 @@ static int CertInfo(void)
         if (strncmp(line, "depends_on:", 11) == 0) {
             /* Without it, no hash after RSASSA-PSS */
             skip = strstr(line, "MBEDTLS_X509_RSASSA_PSS_SUPPORT") != NULL;
+            continue;
+        }
+        if (!skip && strncmp(line, function, len) == 0) {
+            fails += run(name, line + len);
+            cases++;
         }
         else {
-            if (!skip && strncmp(line, CERT_INFO, sizeof(CERT_INFO) - 1) == 0) {
-                fails += CertInfoCase(line);
-                cases++;
-            }
-            skip = 0;
+            (void)snprintf(name, sizeof(name), "%.*s",
+                (int)strcspn(line, "\n"), line);
         }
+        skip = 0;
     }
     (void)fclose(f);
     if (cases == 0) {
-        printf("FAIL: no x509_cert_info cases in %s\n", X509PARSE_DATA);
+        printf("FAIL: no %s cases in %s\n", function, X509PARSE_DATA);
         fails++;
     }
-    printf("%s: %d x509_cert_info cases\n", fails == 0 ? "PASS" : "FAIL",
-        cases);
+    printf("%s: %d %.*s cases\n", fails == 0 ? "PASS" : "FAIL", cases,
+        (int)strcspn(function, ":"), function);
+    return fails;
+}
+
+static int CertInfoCase(const char* name, char* line)
+{
+    char* text = SplitCase(line, NULL);
+    mbedtls_x509_crt crt;
+    int fails = 1;
+
+    mbedtls_x509_crt_init(&crt);
+    /* Above 0 when some of the file's certificates did not parse */
+    if (text != NULL && mbedtls_x509_crt_parse_file(&crt, line) == 0) {
+        fails = InfoText(CertInfoOf, &crt, name, text);
+    }
+    else if (text != NULL) {
+        printf("FAIL: %s: parsing %s\n", name, line);
+    }
+    mbedtls_x509_crt_free(&crt);
+    return fails;
+}
+
+/* Mbed TLS's x509_cert_info cases, read from its test data */
+static int CertInfo(void)
+{
+    char buf[64];
+    int fails = DataCases(CERT_INFO, CertInfoCase);
 
     if (mbedtls_x509_crt_info(buf, sizeof(buf), "", NULL) < 0) {
         buf[0] = '\0';
     }
     fails += ExpectStr("no certificate", buf,
         "\nCertificate is uninitialised!\n");
+    return fails;
+}
+
+#define ERR_NAME(e) { #e, e }
+/* The high-level codes in the results of the CRL cases */
+static const struct {
+    const char* name;
+    int value;
+} highErrs[] = {
+    ERR_NAME(MBEDTLS_ERR_X509_INVALID_FORMAT),
+    ERR_NAME(MBEDTLS_ERR_X509_INVALID_VERSION),
+    ERR_NAME(MBEDTLS_ERR_X509_INVALID_SERIAL),
+    ERR_NAME(MBEDTLS_ERR_X509_INVALID_ALG),
+    ERR_NAME(MBEDTLS_ERR_X509_INVALID_NAME),
+    ERR_NAME(MBEDTLS_ERR_X509_INVALID_DATE),
+    ERR_NAME(MBEDTLS_ERR_X509_INVALID_SIGNATURE),
+    ERR_NAME(MBEDTLS_ERR_X509_INVALID_EXTENSIONS),
+    ERR_NAME(MBEDTLS_ERR_X509_UNKNOWN_VERSION),
+    ERR_NAME(MBEDTLS_ERR_X509_UNKNOWN_SIG_ALG),
+    ERR_NAME(MBEDTLS_ERR_X509_SIG_MISMATCH),
+    ERR_NAME(MBEDTLS_ERR_PEM_NO_HEADER_FOOTER_PRESENT)
+};
+
+/* A case's result as the layer returns it: 0, the high-level code, or ERR
+ * when Mbed TLS returns only a low-level one */
+static int HighErr(const char* result)
+{
+    size_t i;
+
+    for (i = 0; i < sizeof(highErrs) / sizeof(highErrs[0]); i++) {
+        if (strstr(result, highErrs[i].name) != NULL) {
+            return highErrs[i].value;
+        }
+    }
+    return (result[0] == '0') ? 0 : ERR;
+}
+
+/* Returns 1 when ret is not want, or not an error when want is ERR */
+static int ExpectErr(const char* what, int ret, int want)
+{
+    if (want == ERR ? ret < 0 : ret == want) {
+        return 0;
+    }
+    printf("FAIL: %s: returned %d, expected %d\n", what, ret, want);
+    return 1;
+}
+
+static int CrlInfoCase(const char* name, char* line)
+{
+    char* text = SplitCase(line, NULL);
+    mbedtls_x509_crl crl;
+    int fails = 1;
+
+    mbedtls_x509_crl_init(&crl);
+    if (text != NULL) {
+        fails = ExpectErr(name, mbedtls_x509_crl_parse_file(&crl, line), 0);
+    }
+    if (fails == 0) {
+        fails = InfoText(CrlInfoOf, &crl, name, text);
+    }
+    mbedtls_x509_crl_free(&crl);
+    return fails;
+}
+
+/* A file, then the result */
+static int CrlParseCase(const char* name, char* line)
+{
+    char* end = strchr(line, '"');
+    mbedtls_x509_crl crl;
+    int ret;
+
+    if (end == NULL) {
+        printf("FAIL: cannot read %s", line);
+        return 1;
+    }
+    *end = '\0';
+    mbedtls_x509_crl_init(&crl);
+    ret = mbedtls_x509_crl_parse_file(&crl, line);
+    mbedtls_x509_crl_free(&crl);
+    return ExpectErr(name, ret, HighErr(end + 2));
+}
+
+/* DER in hex, the info, then the result */
+static int CrlHexCase(const char* name, char* line)
+{
+    unsigned char der[1024];
+    char* rest = NULL;
+    char* text = SplitCase(line, &rest);
+    mbedtls_x509_crl crl;
+    int want;
+    int fails;
+
+    if (text == NULL) {
+        return 1;
+    }
+    want = HighErr(rest + 1);
+    mbedtls_x509_crl_init(&crl);
+    fails = ExpectErr(name, mbedtls_x509_crl_parse(&crl, der,
+        FromHex(line, der, sizeof(der))), want);
+    if (fails == 0 && want == 0) {
+        fails = InfoText(CrlInfoOf, &crl, name, text);
+    }
+    mbedtls_x509_crl_free(&crl);
+    return fails;
+}
+
+/* Mbed TLS's CRL cases, read from its test data */
+static int CrlData(void)
+{
+    char buf[64];
+    int fails = DataCases(CRL_INFO, CrlInfoCase);
+
+    fails += DataCases(CRL_PARSE, CrlParseCase);
+    fails += DataCases(CRL_HEX, CrlHexCase);
+    fails += Expect("info, no CRL",
+        mbedtls_x509_crl_info(buf, sizeof(buf), "", NULL),
+        MBEDTLS_ERR_X509_BAD_INPUT_DATA);
     return fails;
 }
 
@@ -1558,6 +1731,276 @@ static int FailEachAlloc(void)
     return fails;
 }
 
+/* crl.pem, of test-ca.crt, revokes serials 01, server1.crt's, and 03 */
+#define CRL_FILE "crl.pem"
+
+/* The CRLs in chain, or -1 when an empty node follows the first */
+static int CountCrls(const mbedtls_x509_crl* chain)
+{
+    const mbedtls_x509_crl* cur;
+    int crls = 0;
+    int nodes = 0;
+
+    for (cur = chain; cur != NULL; cur = cur->next) {
+        nodes++;
+        if (cur->version != 0) {
+            crls++;
+        }
+    }
+    return (crls == nodes || (crls == 0 && nodes == 1)) ? crls : -1;
+}
+
+/* Bad arguments, empty data, and a DER file */
+static int CrlInput(void)
+{
+    static const unsigned char byte[1] = { 0x30 };
+    char path[] = "/tmp/x509_crl_test.XXXXXX";
+    mbedtls_x509_crl crl;
+    mbedtls_x509_crl der;
+    int fd;
+    int fails;
+
+    mbedtls_x509_crl_init(NULL);
+    mbedtls_x509_crl_free(NULL);
+    mbedtls_x509_crl_init(&crl);
+    mbedtls_x509_crl_init(&der);
+    fails = Expect("CRL, no chain", mbedtls_x509_crl_parse_der(NULL, byte, 1),
+        MBEDTLS_ERR_X509_BAD_INPUT_DATA);
+    fails += Expect("CRL, no data", mbedtls_x509_crl_parse_der(&crl, NULL, 1),
+        MBEDTLS_ERR_X509_BAD_INPUT_DATA);
+    fails += Expect("CRL, empty", mbedtls_x509_crl_parse_der(&crl, byte, 0),
+        MBEDTLS_ERR_X509_INVALID_FORMAT);
+    fails += Expect("CRL PEM, no chain", mbedtls_x509_crl_parse(NULL, byte, 1),
+        MBEDTLS_ERR_X509_BAD_INPUT_DATA);
+    fails += Expect("CRL file, no path", mbedtls_x509_crl_parse_file(&crl,
+        NULL), MBEDTLS_ERR_X509_BAD_INPUT_DATA);
+    fails += Expect("CRL file missing", mbedtls_x509_crl_parse_file(&crl,
+        "missing.pem"), MBEDTLS_ERR_PK_FILE_IO_ERROR);
+    fd = mkstemp(path);
+    if (fd >= 0) {
+        (void)close(fd);
+    }
+    fails += Expect("DER CRL file", fd >= 0 &&
+        mbedtls_x509_crl_parse_file(&crl, CRL_FILE) == 0 &&
+        WriteFile(path, crl.raw.p, crl.raw.len) &&
+        mbedtls_x509_crl_parse_file(&der, path) == 0 &&
+        der.raw.len == crl.raw.len &&
+        memcmp(der.raw.p, crl.raw.p, crl.raw.len) == 0, 1);
+    (void)remove(path);
+    mbedtls_x509_crl_free(&der);
+    mbedtls_x509_crl_free(&crl);
+    return fails;
+}
+
+/* Fields of a v1 and a v2 CRL that mbedtls_x509_crl_info() does not show */
+static int CrlFields(void)
+{
+    const mbedtls_x509_crl_entry* e;
+    mbedtls_x509_crl v1;
+    mbedtls_x509_crl v2;
+    int fails;
+
+    mbedtls_x509_crl_init(&v1);
+    mbedtls_x509_crl_init(&v2);
+    fails = Expect("v1 and v2 CRL",
+        mbedtls_x509_crl_parse_file(&v1, CRL_FILE) == 0 &&
+        mbedtls_x509_crl_parse_file(&v2, "crl-ec-sha256.pem") == 0, 1);
+    if (fails == 0) {
+        e = &v1.entry;
+        /* Inside raw, after its 4 byte header, up to the signature's
+         * algorithm */
+        fails += Expect("v1 CRL, TBS", v1.tbs.p == v1.raw.p + 4 &&
+            v1.tbs.p[0] == 0x30 && v1.tbs.p[v1.tbs.len] == 0x30, 1);
+        fails += Expect("v1 CRL, both algorithms",
+            v1.sig_oid.len == v1.MBEDTLS_PRIVATE(sig_oid2).len &&
+            memcmp(v1.sig_oid.p, v1.MBEDTLS_PRIVATE(sig_oid2).p,
+            v1.sig_oid.len) == 0, 1);
+        fails += Expect("v1 CRL, RSA-2048 signature",
+            (int)v1.MBEDTLS_PRIVATE(sig).len, 256);
+        fails += Expect("v1 CRL, entries", e->serial.len == 1 &&
+            e->serial.p[0] == 1 && e->next != NULL &&
+            e->next->serial.p[0] == 3 && e->next->next == NULL, 1);
+        fails += Expect("v1 CRL, no extensions", (int)v1.crl_ext.len, 0);
+        fails += Expect("v2 CRL, extensions", v2.crl_ext.tag == 0xA0 &&
+            v2.crl_ext.len > 0 && v2.crl_ext.p[0] == 0x30, 1);
+    }
+    mbedtls_x509_crl_free(&v2);
+    mbedtls_x509_crl_free(&v1);
+    return fails;
+}
+
+/* CRLs in one PEM file, and failures that leave the chain as it was */
+static int CrlChains(void)
+{
+    static const char notBase64[] =
+        "-----BEGIN X509 CRL-----\n!!!!\n-----END X509 CRL-----\n";
+    char buf[2 * sizeof(pem)];
+    char dn[128];
+    mbedtls_x509_crl crl;
+    int fails;
+
+    mbedtls_x509_crl_init(&crl);
+    fails = Expect("crl_cat_ec-rsa.pem",
+        mbedtls_x509_crl_parse_file(&crl, "crl_cat_ec-rsa.pem"), 0);
+    fails += Expect("two CRLs", CountCrls(&crl), 2);
+    dn[0] = '\0';
+    if (crl.next != NULL) {
+        (void)mbedtls_x509_dn_gets(dn, sizeof(dn), &crl.next->issuer);
+    }
+    fails += ExpectStr("second CRL, issuer", dn, TEST_CA);
+    /* As Mbed TLS, a first block that does not decode is read as DER */
+    fails += Expect("bad first PEM block", mbedtls_x509_crl_parse_file(&crl,
+        "crl_cat_rsabadpem-ec.pem"), MBEDTLS_ERR_X509_INVALID_FORMAT);
+    fails += Expect("DER that does not parse", mbedtls_x509_crl_parse_der(&crl,
+        (const unsigned char*)"\x30\x00", 2), MBEDTLS_ERR_X509_INVALID_FORMAT);
+    fails += Expect("CRLs after failures", CountCrls(&crl), 2);
+    if (LoadPem(CRL_FILE)) {
+        fails += Expect("PEM without the NUL", mbedtls_x509_crl_parse(&crl,
+            (const unsigned char*)pem, strlen(pem)),
+            MBEDTLS_ERR_X509_INVALID_FORMAT);
+        (void)snprintf(buf, sizeof(buf), "%s%s", pem, notBase64);
+        fails += Expect("bad PEM block after a CRL",
+            mbedtls_x509_crl_parse(&crl, (const unsigned char*)buf,
+            strlen(buf) + 1), MBEDTLS_ERR_PEM_INVALID_DATA);
+        (void)snprintf(buf, sizeof(buf), "%stext\n", pem);
+        fails += Expect("text after a CRL",
+            mbedtls_x509_crl_parse(&crl, (const unsigned char*)buf,
+            strlen(buf) + 1), MBEDTLS_ERR_PEM_NO_HEADER_FOOTER_PRESENT);
+        /* wolfSSL skips line ends after a block. Mbed TLS:
+         * MBEDTLS_ERR_PEM_NO_HEADER_FOOTER_PRESENT */
+        (void)snprintf(buf, sizeof(buf), "%s\r\n\n", pem);
+        fails += Expect("empty lines after a CRL",
+            mbedtls_x509_crl_parse(&crl, (const unsigned char*)buf,
+            strlen(buf) + 1), 0);
+        /* The CRL before each failure is kept, as in Mbed TLS */
+        fails += Expect("CRLs kept", CountCrls(&crl), 5);
+    }
+    else {
+        printf("FAIL: reading %s\n", CRL_FILE);
+        fails++;
+    }
+    mbedtls_x509_crl_free(&crl);
+    return fails;
+}
+
+/* The x509parse_crl case "TBSCertList, sig present", changed */
+static const struct {
+    const char* name;
+    const char* hex;
+    int ret;
+} crlEncodings[] = {
+    { "CRL, empty serial",
+        "305a3045020100300d06092a864886f70d01010e0500300f310d300b06035504"
+        "03130441424344170c303930313031303030303030301230108200170c303831"
+        "323331323335393539300d06092a864886f70d01010e050003020001",
+        MBEDTLS_ERR_X509_INVALID_SERIAL },
+    { "CRL, other outer parameters",
+        "305c3047020100300d06092a864886f70d01010e0500300f310d300b06035504"
+        "03130441424344170c303930313031303030303030301430128202abcd170c30"
+        "3831323331323335393539300d06092a864886f70d01010e040003020001",
+        MBEDTLS_ERR_X509_SIG_MISMATCH },
+    { "CRL, NULL outer parameters only",
+        "305a3045020100300b06092a864886f70d01010e300f310d300b060355040313"
+        "0441424344170c303930313031303030303030301430128202abcd170c303831"
+        "323331323335393539300d06092a864886f70d01010e050003020001",
+        0 },
+    { "CRL, NULL inner parameters only",
+        "305a3047020100300d06092a864886f70d01010e0500300f310d300b06035504"
+        "03130441424344170c303930313031303030303030301430128202abcd170c30"
+        "3831323331323335393539300b06092a864886f70d01010e03020001",
+        0 }
+};
+
+/* Each of crlEncodings, added to a list that a failure leaves as it was */
+static int CrlEncodings(void)
+{
+    unsigned char der[128];
+    mbedtls_x509_crl crl;
+    size_t i;
+    int fails;
+
+    mbedtls_x509_crl_init(&crl);
+    fails = Expect(CRL_FILE, mbedtls_x509_crl_parse_file(&crl, CRL_FILE), 0);
+    for (i = 0; i < sizeof(crlEncodings) / sizeof(crlEncodings[0]); i++) {
+        fails += Expect(crlEncodings[i].name, mbedtls_x509_crl_parse_der(&crl,
+            der, FromHex(crlEncodings[i].hex, der, sizeof(der))),
+            crlEncodings[i].ret);
+    }
+    fails += Expect("CRLs after the encodings", CountCrls(&crl), 3);
+    fails += Expect("first CRL kept", crl.version, 1);
+    mbedtls_x509_crl_free(&crl);
+    return fails;
+}
+
+/* As Mbed TLS, mbedtls_x509_crt_is_revoked() ignores the revocation date */
+static int CrlRevoked(void)
+{
+    mbedtls_x509_crl crl;
+    mbedtls_x509_crl future;
+    mbedtls_x509_crt server1;
+    mbedtls_x509_crt server2;
+    int fails;
+
+    mbedtls_x509_crl_init(&crl);
+    mbedtls_x509_crl_init(&future);
+    mbedtls_x509_crt_init(&server1);
+    mbedtls_x509_crt_init(&server2);
+    fails = Expect("CRLs and certificates",
+        mbedtls_x509_crl_parse_file(&crl, CRL_FILE) == 0 &&
+        mbedtls_x509_crl_parse_file(&future,
+            "crl-futureRevocationDate.pem") == 0 &&
+        mbedtls_x509_crt_parse_file(&server1, "server1.crt") == 0 &&
+        mbedtls_x509_crt_parse_file(&server2, "server2.crt") == 0, 1);
+    fails += Expect("revoked", mbedtls_x509_crt_is_revoked(&server1, &crl),
+        1);
+    fails += Expect("not revoked", mbedtls_x509_crt_is_revoked(&server2,
+        &crl), 0);
+    fails += Expect("revoked from a future date",
+        mbedtls_x509_crt_is_revoked(&server1, &future), 1);
+    fails += Expect("revoked, no CRL", mbedtls_x509_crt_is_revoked(&server1,
+        NULL), 0);
+    fails += Expect("revoked, no certificate",
+        mbedtls_x509_crt_is_revoked(NULL, &crl), 0);
+    mbedtls_x509_crt_free(&server2);
+    mbedtls_x509_crt_free(&server1);
+    mbedtls_x509_crl_free(&future);
+    mbedtls_x509_crl_free(&crl);
+    return fails;
+}
+
+/* Each allocation in turn fails, leaving the chain as it was */
+static int CrlFailEachAlloc(void)
+{
+    mbedtls_x509_crl crl;
+    wolfSSL_Malloc_cb mf;
+    wolfSSL_Free_cb ff;
+    wolfSSL_Realloc_cb rf;
+    int fails = 0;
+    int ret;
+
+    mbedtls_x509_crl_init(&crl);
+    if (mbedtls_x509_crl_parse_file(&crl, CRL_FILE) != 0) {
+        printf("FAIL: reading %s\n", CRL_FILE);
+        return 1;
+    }
+    (void)wolfSSL_GetAllocators(&mf, &ff, &rf);
+    (void)wolfSSL_SetAllocators(FailAtMalloc, ff, rf);
+    for (failAt = 1, ret = -1; ret != 0 && failAt < 100; failAt++) {
+        allocs = 0;
+        ret = mbedtls_x509_crl_parse_der(&crl, crl.raw.p, crl.raw.len);
+        if (ret != 0 && (ret != MBEDTLS_ERR_X509_ALLOC_FAILED ||
+                CountCrls(&crl) != 1)) {
+            printf("FAIL: CRL allocation %d failed: returned %d\n", failAt,
+                ret);
+            fails++;
+        }
+    }
+    (void)wolfSSL_SetAllocators(mf, ff, rf);
+    fails += Expect("CRL, each allocation fails", CountCrls(&crl), 2);
+    mbedtls_x509_crl_free(&crl);
+    return fails;
+}
+
 int main(void)
 {
     mbedtls_x509_crt all;
@@ -1599,6 +2042,7 @@ int main(void)
     fails += Times();
 #if !defined(MBEDTLS_X509_REMOVE_INFO)
     fails += CertInfo();
+    fails += CrlData();
     fails += SanInfo();
     fails += VerifyInfo();
 #endif /* !MBEDTLS_X509_REMOVE_INFO */
@@ -1610,6 +2054,12 @@ int main(void)
     fails += MlDsaKeys();
 #endif /* WOLFSSL_HAVE_MLDSA && !WOLFSSL_MLDSA_NO_ASN1 */
     fails += FailEachAlloc();
+    fails += CrlInput();
+    fails += CrlFields();
+    fails += CrlChains();
+    fails += CrlEncodings();
+    fails += CrlRevoked();
+    fails += CrlFailEachAlloc();
     certs = CountCerts(&all);
     if (certs == total) {
         printf("PASS: one chain\n");
