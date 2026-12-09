@@ -287,7 +287,7 @@ psa_status_t wolfpsa_slhdsa_check_usage(const psa_key_attributes_t *attributes,
 }
 
 static psa_status_t slhdsa_prepare_input(psa_algorithm_t alg, int is_hash,
-    size_t bits, const uint8_t **input, size_t *length, uint8_t *digest,
+    const uint8_t **input, size_t *length, uint8_t *digest,
     enum wc_HashType *hash_type)
 {
     psa_algorithm_t hash_alg;
@@ -310,7 +310,7 @@ static psa_status_t slhdsa_prepare_input(psa_algorithm_t alg, int is_hash,
         return PSA_ERROR_NOT_SUPPORTED;
     }
     digest_length = PSA_HASH_LENGTH(hash_alg);
-    if (digest_length * 4u < bits || (is_hash && *length != digest_length)) {
+    if (is_hash && *length != digest_length) {
         return PSA_ERROR_INVALID_ARGUMENT;
     }
     if (is_hash) {
@@ -339,8 +339,8 @@ psa_status_t wolfpsa_slhdsa_sign(const psa_key_attributes_t *attributes,
     if (!PSA_KEY_TYPE_IS_SLH_DSA_KEY_PAIR(attributes->type)) {
         return PSA_ERROR_INVALID_ARGUMENT;
     }
-    status = slhdsa_prepare_input(alg, is_hash, attributes->bits, &input,
-                                  &input_length, digest, &hash_type);
+    status = slhdsa_prepare_input(alg, is_hash, &input, &input_length,
+                                  digest, &hash_type);
     if (status != PSA_SUCCESS) {
         return status;
     }
@@ -397,8 +397,8 @@ psa_status_t wolfpsa_slhdsa_verify(const psa_key_attributes_t *attributes,
     enum wc_HashType hash_type;
     uint8_t digest[64];
     int ret;
-    psa_status_t status = slhdsa_prepare_input(alg, is_hash, attributes->bits,
-        &input, &input_length, digest, &hash_type);
+    psa_status_t status = slhdsa_prepare_input(alg, is_hash, &input,
+        &input_length, digest, &hash_type);
 
     if (status != PSA_SUCCESS) {
         return status;
