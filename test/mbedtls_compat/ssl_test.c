@@ -124,11 +124,11 @@
 /* The start of a HelloRetryRequest's random, RFC 8446 4.1.3 */
 #define HRR_RANDOM "\xCF\x21\xAD\x74\xE5\x9A\x61\x11"
 /* wolfSSL's first key share is X25519MLKEM768 */
-#if defined(MBEDTLS_SSL_PROTO_TLS1_3) && defined(WOLFSSL_PQC_HYBRIDS) && \
-    defined(HAVE_CURVE25519) && !defined(WOLFSSL_NO_ML_KEM_768) && \
-    !defined(WOLFSSL_KEY_SHARE_DEFAULT_GROUP)
+#if defined(MBEDTLS_SSL_PROTO_TLS1_3) && defined(WOLFSSL_HAVE_MLKEM) && \
+    defined(WOLFSSL_PQC_HYBRIDS) && !defined(WOLFSSL_NO_ML_KEM_768) && \
+    defined(HAVE_CURVE25519) && !defined(WOLFSSL_KEY_SHARE_DEFAULT_GROUP)
     #define TEST_HYBRID_KEY_SHARE
-#endif /* TLS 1.3, hybrids, X25519 and the default key share */
+#endif /* TLS 1.3, ML-KEM hybrids, X25519 and the default key share */
 /* A wait, and a signal during it, in ms */
 #define SIGNAL_WAIT_MS 300
 #define SIGNAL_AT_MS 200
