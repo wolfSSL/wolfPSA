@@ -19,7 +19,8 @@
  * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1335, USA
  */
 
-/* Implements the PSA Certified Crypto API 1.4 PQC extension appendix. */
+/* Numeric assignments from the PSA Crypto API 1.4 PQC extension,
+ * also published in the PSA Crypto API 1.5 encoding appendix. */
 
 #ifndef PSA_CRYPTO_PQC_H
 #define PSA_CRYPTO_PQC_H

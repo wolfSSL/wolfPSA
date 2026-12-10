@@ -22,6 +22,7 @@
 #ifndef PSA_CRYPTO_VALUES_H
 #define PSA_CRYPTO_VALUES_H
 #include <psa/crypto_types.h>
+#include <psa/crypto-pqc.h>
 
 
 
@@ -209,7 +210,8 @@
 
 #define PSA_KEY_TYPE_ECC_PUBLIC_KEY_BASE            ((psa_key_type_t) 0x4100)
 #define PSA_KEY_TYPE_ECC_KEY_PAIR_BASE              ((psa_key_type_t) 0x7100)
-#define PSA_KEY_TYPE_ECC_CURVE_MASK                 ((psa_key_type_t) 0x00ff)
+/* Bit 7 distinguishes the SLH-DSA range from ECC. */
+#define PSA_KEY_TYPE_ECC_CURVE_MASK                 ((psa_key_type_t) 0x007f)
 
 #define PSA_KEY_TYPE_ECC_KEY_PAIR(curve)         \
     (PSA_KEY_TYPE_ECC_KEY_PAIR_BASE | (curve))
@@ -626,7 +628,8 @@
 
 #define PSA_ALG_IS_SIGN_HASH(alg)                                       \
     (PSA_ALG_IS_SIGN(alg) &&                                            \
-     (alg) != PSA_ALG_PURE_EDDSA && (alg) != PSA_ALG_EDDSA_CTX)
+     (alg) != PSA_ALG_PURE_EDDSA && (alg) != PSA_ALG_EDDSA_CTX &&         \
+     !PSA_ALG_IS_SLH_DSA(alg))
 
 
 #define PSA_ALG_IS_SIGN_MESSAGE(alg)                                    \

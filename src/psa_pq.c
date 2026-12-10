@@ -28,6 +28,7 @@
 #if defined(WOLFSSL_PSA_ENGINE)
 
 #include <psa/crypto.h>
+#include "psa_pqc_internal.h"
 #include <wolfpsa/psa_engine.h>
 #include <wolfssl/wolfcrypt/error-crypt.h>
 #include <wolfssl/wolfcrypt/types.h>
@@ -39,10 +40,14 @@
 /* Check if a key type is a post-quantum key type */
 psa_status_t psa_pq_check_key_type_supported(psa_key_type_t type)
 {
-    /* SLH-DSA is a family of values (key pair 0x7180..0x71ff, public
-     * 0x4180..0x41ff) and cannot appear as case labels.  wolfCrypt has no
-     * SLH-DSA backend, so reject the whole family here before the switch. */
     if (PSA_KEY_TYPE_IS_SLH_DSA(type)) {
+#ifdef WOLFSSL_HAVE_SLHDSA
+        if (wolfpsa_slhdsa_check(type, 128) == PSA_SUCCESS ||
+            wolfpsa_slhdsa_check(type, 192) == PSA_SUCCESS ||
+            wolfpsa_slhdsa_check(type, 256) == PSA_SUCCESS) {
+            return PSA_SUCCESS;
+        }
+#endif
         return PSA_ERROR_NOT_SUPPORTED;
     }
 
@@ -80,9 +85,12 @@ psa_status_t psa_pq_check_key_size_valid(psa_key_type_t type, size_t bits)
     /* Unused when every PQC backend is compiled out. */
     (void)bits;
 
-    /* SLH-DSA is unsupported; reject before the switch (family of values). */
     if (PSA_KEY_TYPE_IS_SLH_DSA(type)) {
+#ifdef WOLFSSL_HAVE_SLHDSA
+        return wolfpsa_slhdsa_check(type, bits);
+#else
         return PSA_ERROR_NOT_SUPPORTED;
+#endif
     }
 
     switch (type) {

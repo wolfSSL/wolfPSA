@@ -73,6 +73,7 @@ WOLFCRYPT_SRC := \
 	$(WOLFSSL_PATH)/wolfcrypt/src/wc_mlkem.c \
 	$(WOLFSSL_PATH)/wolfcrypt/src/wc_mlkem_poly.c \
 	$(WOLFSSL_PATH)/wolfcrypt/src/wc_port.c \
+	$(WOLFSSL_PATH)/wolfcrypt/src/wc_slhdsa.c \
 	$(WOLFSSL_PATH)/wolfcrypt/src/wc_xmss.c \
 	$(WOLFSSL_PATH)/wolfcrypt/src/wc_xmss_impl.c \
 	$(WOLFSSL_PATH)/wolfcrypt/src/wolfentropy.c \
@@ -252,6 +253,7 @@ UNIT_TESTS := psa_api_test \
 	psa_random_size_test \
 	psa_rsa_pss_interop_test \
 	psa_mldsa_test \
+	psa_slhdsa_test \
 	psa_mlkem_test \
 	psa_xof_test \
 	psa_key_wrap_test \
@@ -438,3 +440,17 @@ help:
 -include $(OBJ:.o=.d) $(WOLFCRYPT_OBJ:.o=.d) $(WOLFSSL_TLS_OBJ:.o=.d)
 -include $(OBJ_PIC:.o=.d) $(WOLFCRYPT_OBJ_PIC:.o=.d) \
 	$(WOLFSSL_TLS_OBJ_PIC:.o=.d)
+
+## slhdsa-verify-only-test: verify a known SLH-DSA signature in a verify-only build
+.PHONY: slhdsa-verify-only-test
+slhdsa-verify-only-test:
+	$(MAKE) BUILD_DIR=$(abspath $(BUILD_DIR)/slhdsa-verify-only) \
+		LIBNAME=$(abspath $(BUILD_DIR)/slhdsa-verify-only/libwolfpsa.a) \
+		WOLFSSL_CPPFLAGS="$(WOLFSSL_CPPFLAGS) -DWOLFSSL_SLHDSA_VERIFY_ONLY" \
+		$(abspath $(BUILD_DIR)/slhdsa-verify-only/libwolfpsa.a)
+	$(CC) $(CFLAGS) -Iwolfpsa -I$(BUILD_DIR)/slhdsa-verify-only/include \
+		test/psa_server/psa_slhdsa_test.c \
+		$(BUILD_DIR)/slhdsa-verify-only/libwolfpsa.a $(LDFLAGS) -lm \
+		-o $(BUILD_DIR)/slhdsa-verify-only/psa_slhdsa_test
+	$(BUILD_DIR)/slhdsa-verify-only/psa_slhdsa_test \
+		test/psa_server/slhdsa_shake128s_fixture.bin

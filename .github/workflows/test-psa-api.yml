@@ -116,6 +116,9 @@ jobs:
           LD_LIBRARY_PATH: ${{ github.workspace }}:${{ github.workspace }}/../wolfssl/src/.libs
         run: make unit-run ${{ matrix.make-args }}
 
+      - name: Test SLH-DSA verify-only build
+        run: make slhdsa-verify-only-test
+
       # The crypto callback reads the HMAC key out of Hmac.keyRaw, which
       # wolfCrypt borrows rather than copies. Only a sanitizer notices when
       # the operation outlives that buffer.

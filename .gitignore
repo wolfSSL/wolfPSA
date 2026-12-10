@@ -25,6 +25,7 @@ wolfcrypt-psa-benchmark
 *.log
 .codex
 test/psa_mldsa_test
+test/psa_slhdsa_test
 test/psa_mlkem_test
 test/psa_xof_test
 test/psa_key_wrap_test

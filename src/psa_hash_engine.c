@@ -28,6 +28,7 @@
 #if defined(WOLFSSL_PSA_ENGINE)
 
 #include <psa/crypto.h>
+#include "psa_hash_internal.h"
 #include "psa_trace.h"
 #include "psa_size.h"
 #include "psa_output.h"
@@ -204,6 +205,11 @@ static void psa_hash_cleanup_ctx(psa_hash_operation_ctx_t *ctx)
             wc_Sha3_512_Free(&ctx->ctx.sha3);
             break;
 #endif
+#ifdef WOLFSSL_SHAKE128
+        case PSA_ALG_SHAKE128_256:
+            wc_Shake128_Free((wc_Shake *)&ctx->ctx.sha3);
+            break;
+#endif
 #ifdef WOLFSSL_SHAKE256
         case PSA_ALG_SHAKE256_512:
             wc_Shake256_Free((wc_Shake *)&ctx->ctx.sha3);
@@ -265,6 +271,10 @@ psa_status_t psa_hash_check_alg_supported(psa_algorithm_t alg)
         case PSA_ALG_SHA3_256:
         case PSA_ALG_SHA3_384:
         case PSA_ALG_SHA3_512:
+            return PSA_SUCCESS;
+    #endif
+    #ifdef WOLFSSL_SHAKE128
+        case PSA_ALG_SHAKE128_256:
             return PSA_SUCCESS;
     #endif
     #ifdef WOLFSSL_SHAKE256
@@ -329,6 +339,10 @@ static size_t psa_hash_get_size(psa_algorithm_t alg)
             return WC_SHA3_384_DIGEST_SIZE;
         case PSA_ALG_SHA3_512:
             return WC_SHA3_512_DIGEST_SIZE;
+    #endif
+    #ifdef WOLFSSL_SHAKE128
+        case PSA_ALG_SHAKE128_256:
+            return 32u;
     #endif
     #ifdef WOLFSSL_SHAKE256
         case PSA_ALG_SHAKE256_512:
@@ -453,6 +467,12 @@ psa_status_t psa_hash_setup(psa_hash_operation_t *operation,
             ret = wc_InitSha3_512(&ctx->ctx.sha3, NULL, wolfPSA_GetDefaultDevID());
             break;
 #endif
+#ifdef WOLFSSL_SHAKE128
+        case PSA_ALG_SHAKE128_256:
+            ret = wc_InitShake128((wc_Shake *)&ctx->ctx.sha3, NULL,
+                                  wolfPSA_GetDefaultDevID());
+            break;
+#endif
 #ifdef WOLFSSL_SHAKE256
         case PSA_ALG_SHAKE256_512:
             ret = wc_InitShake256((wc_Shake *)&ctx->ctx.sha3, NULL,
@@ -568,6 +588,12 @@ psa_status_t psa_hash_update(psa_hash_operation_t *operation,
             break;
         case PSA_ALG_SHA3_512:
             ret = wc_Sha3_512_Update(&ctx->ctx.sha3, input,
+                                     (word32)input_length);
+            break;
+#endif
+#ifdef WOLFSSL_SHAKE128
+        case PSA_ALG_SHAKE128_256:
+            ret = wc_Shake128_Update((wc_Shake *)&ctx->ctx.sha3, input,
                                      (word32)input_length);
             break;
 #endif
@@ -690,6 +716,11 @@ psa_status_t psa_hash_finish(psa_hash_operation_t *operation,
             break;
         case PSA_ALG_SHA3_512:
             ret = wc_Sha3_512_Final(&ctx->ctx.sha3, hash);
+            break;
+#endif
+#ifdef WOLFSSL_SHAKE128
+        case PSA_ALG_SHAKE128_256:
+            ret = wc_Shake128_Final((wc_Shake *)&ctx->ctx.sha3, hash, 32u);
             break;
 #endif
 #ifdef WOLFSSL_SHAKE256
@@ -890,6 +921,12 @@ psa_status_t psa_hash_clone(const psa_hash_operation_t *source_operation,
             break;
         case PSA_ALG_SHA3_512:
             ret = wc_Sha3_512_Copy((wc_Sha3 *)(uintptr_t)&source_ctx->ctx.sha3,
+                                   &target_ctx->ctx.sha3);
+            break;
+#endif
+#ifdef WOLFSSL_SHAKE128
+        case PSA_ALG_SHAKE128_256:
+            ret = wc_Shake128_Copy((wc_Shake *)(uintptr_t)&source_ctx->ctx.sha3,
                                    &target_ctx->ctx.sha3);
             break;
 #endif
