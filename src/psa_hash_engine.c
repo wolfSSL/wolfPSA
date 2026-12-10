@@ -28,6 +28,7 @@
 #if defined(WOLFSSL_PSA_ENGINE)
 
 #include <psa/crypto.h>
+#include "psa_hash_internal.h"
 #include "psa_trace.h"
 #include "psa_size.h"
 #include "psa_output.h"

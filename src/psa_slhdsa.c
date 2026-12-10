@@ -32,10 +32,10 @@
 #include <wolfssl/wolfcrypt/error-crypt.h>
 #include <wolfssl/wolfcrypt/mem_track.h>
 #include <wolfssl/wolfcrypt/wc_slhdsa.h>
+#include "psa_hash_internal.h"
 #include "psa_pqc_internal.h"
+#include "psa_size.h"
 #include <psa_key_storage.h>
-
-psa_status_t psa_hash_check_alg_supported(psa_algorithm_t alg);
 
 static psa_status_t slhdsa_param(psa_key_type_t type, size_t bits,
                                  enum SlhDsaParam *param)
@@ -295,7 +295,7 @@ static psa_status_t slhdsa_prepare_input(psa_algorithm_t alg, int is_hash,
     psa_status_t status;
 
     *hash_type = WC_HASH_TYPE_NONE;
-    if (*length > UINT32_MAX) {
+    if (wolfpsa_check_word32_length(*length) != PSA_SUCCESS) {
         return PSA_ERROR_INVALID_ARGUMENT;
     }
     if (PSA_ALG_IS_SLH_DSA(alg)) {
@@ -316,7 +316,8 @@ static psa_status_t slhdsa_prepare_input(psa_algorithm_t alg, int is_hash,
     if (is_hash) {
         return PSA_SUCCESS;
     }
-    status = psa_hash_compute(hash_alg, *input, *length, digest, 64, length);
+    status = psa_hash_compute(hash_alg, *input, *length, digest,
+                              WOLFPSA_HASH_MAX_SIZE, length);
     *input = digest;
     return status;
 }
@@ -330,7 +331,7 @@ psa_status_t wolfpsa_slhdsa_sign(const psa_key_attributes_t *attributes,
 {
     SlhDsaKey *key;
     enum wc_HashType hash_type;
-    uint8_t digest[64];
+    uint8_t digest[WOLFPSA_HASH_MAX_SIZE];
     uint8_t random[WOLFPSA_SLHDSA_MAX_N];
     word32 length;
     int ret;
@@ -395,7 +396,7 @@ psa_status_t wolfpsa_slhdsa_verify(const psa_key_attributes_t *attributes,
 {
     SlhDsaKey *key;
     enum wc_HashType hash_type;
-    uint8_t digest[64];
+    uint8_t digest[WOLFPSA_HASH_MAX_SIZE];
     int ret;
     psa_status_t status = slhdsa_prepare_input(alg, is_hash, &input,
         &input_length, digest, &hash_type);
