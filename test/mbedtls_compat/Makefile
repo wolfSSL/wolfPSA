@@ -140,6 +140,29 @@ FREERTOS_INCS := $(FREERTOS) $(FREERTOS_BUILD) $(FREERTOS_KERNEL)/include \
 	$(FREERTOS_MQTT)/include $(FREERTOS_MQTT)/interface \
 	$(FREERTOS_BACKOFF)/include
 
+# libgit2's online tests on its Mbed TLS backend, with the 3.6 API. Its own
+# SHA-1 and SHA-256, no NTLM, which needs DES and MD4.
+LIBGIT2_URL := https://github.com/libgit2/libgit2.git
+LIBGIT2_REF := v1.9.7
+LIBGIT2 := $(BUILD_DIR)/libgit2
+LIBGIT2_SRC := $(LIBGIT2)/src
+LIBGIT2_STAMP := $(LIBGIT2_SRC)-$(LIBGIT2_REF)
+LIBGIT2_BUILD := $(LIBGIT2)/build
+LIBGIT2_TESTS := $(LIBGIT2_BUILD)/libgit2_tests
+# libgit2 links Mbed TLS with -L and -l: links with its library names to
+# libwolfpsa.a, in a directory without libwolfpsa.so
+LIBGIT2_LIB := $(LIBGIT2)/lib
+LIBGIT2_MBEDTLS := $(addprefix $(LIBGIT2_LIB)/lib, \
+	$(addsuffix .a,mbedtls mbedx509 mbedcrypto))
+LIBGIT2_OPTS := -DCMAKE_BUILD_TYPE=Debug -DBUILD_SHARED_LIBS=OFF \
+	-DBUILD_CLI=OFF -DUSE_HTTPS=mbedTLS -DUSE_SHA1=CollisionDetection \
+	-DUSE_SHA256=Builtin -DUSE_NTLMCLIENT=OFF -DUSE_SSH=OFF \
+	-DUSE_GSSAPI=OFF -DUSE_BUNDLED_ZLIB=ON \
+	-DMBEDTLS_INCLUDE_DIR=$(WOLFPSA_PATH)/wolfpsa/mbedtls_compat \
+	-DMBEDTLS_LIBRARY=$(LIBGIT2_LIB)/libmbedtls.a \
+	-DMBEDX509_LIBRARY=$(LIBGIT2_LIB)/libmbedx509.a \
+	-DMBEDCRYPTO_LIBRARY=$(LIBGIT2_LIB)/libmbedcrypto.a
+
 # $(call run_suite,title,check.py options) runs the suite $< from the clone's
 # tests/, for the .data's ../framework/data_files paths. check.py compares
 # each case with cases.txt, and the exit status with the outcomes.
@@ -160,6 +183,30 @@ endef
 link = $(CC) $(1) $(CPPFLAGS) $(CFLAGS) $(SANITIZE_FLAGS) $(WARNFLAGS) \
 	-o $@ $(filter %.c %.o,$^) $(LDFLAGS) $(2)
 
+# $(call clone,dir,url,ref) makes dir a shallow clone of ref. It removes the
+# files named dir-*, such as the stamp of another ref.
+define clone
+rm -rf $(1) $(1)-*
+git init -q $(1)
+git -C $(1) fetch -q --depth 1 $(2) $(3)
+git -C $(1) checkout -q FETCH_HEAD
+endef
+
+# $(call cmake_layer,lang) has the CMake options for another project's
+# sources in lang, C or CXX: the layer's headers, and the libraries
+# libwolfpsa.a needs, after it on the link line
+LAYER_DEPS = $(filter-out $(WOLFPSA_LIB),$(LAYER_LIBS))
+cmake_layer = -DCMAKE_$(1)_FLAGS="$(LAYER_FLAGS)" \
+	-DCMAKE_$(1)_STANDARD_LIBRARIES="$(LAYER_DEPS)"
+
+# $(call cmake_config,src,options) configures the build in $(@D), and touches
+# $@, its stamp. A stamp, not CMakeCache.txt: CMake writes the cache even
+# when configure fails, and configures again when the cache is touched.
+define cmake_config
+cmake -S $(1) -B $(@D) $(2) || { rm -f $@; exit 1; }
+touch $@
+endef
+
 # Used by programs.sh
 export BUILD_DIR WOLFSSL_PATH WOLFSSL_SERVER WOLFSSL_CLIENT MBEDTLS_PATH \
 	MBEDTLS_THREADING_C WOLFPSA_PATH
@@ -169,8 +216,8 @@ export ASAN_OPTIONS := $(if $(ASAN_OPTIONS),$(ASAN_OPTIONS):)$(ASAN_LINK_ORDER)
 # select.py and check.py import cases.py: no __pycache__ in the source tree
 export PYTHONDONTWRITEBYTECODE := 1
 
-.PHONY: test unit programs suite suite-ref suite-patch freertos data-check \
-	wolfssl-check FORCE
+.PHONY: test unit programs suite suite-ref suite-patch freertos libgit2 \
+	data-check wolfssl-check FORCE
 
 # Everything that tests wolfPSA
 test: unit programs suite
@@ -196,6 +243,11 @@ suite-ref: $(REF_NAME)
 # The FreeRTOS demo against mosquitto, needs openssl for the certificates
 freertos: $(FREERTOS_DEMO) $(FREERTOS_CERTS)
 	sh $(FREERTOS)/run.sh $(FREERTOS_BUILD)
+
+# libgit2's online tests, against public servers. Needs curl, which run.sh
+# uses to skip the suites whose servers are down.
+libgit2: $(LIBGIT2_TESTS)
+	sh $(CURDIR)/libgit2/run.sh $<
 
 # Saves the clone's changes to mbedtls.patch, below its license lines. A
 # clone that only unit or programs used has none.
@@ -255,10 +307,7 @@ $(CERTS) $(SUITE_CERTS):
 		$(WARNFLAGS) -c -o $@ $(filter %.c,$^)
 
 $(MBEDTLS_STAMP):
-	rm -rf $(MBEDTLS_CLONE) $(MBEDTLS_CLONE)-*
-	git init -q $(MBEDTLS_CLONE)
-	git -C $(MBEDTLS_CLONE) fetch -q --depth 1 $(MBEDTLS_URL) $(MBEDTLS_REF)
-	git -C $(MBEDTLS_CLONE) checkout -q FETCH_HEAD
+	$(call clone,$(MBEDTLS_CLONE),$(MBEDTLS_URL),$(MBEDTLS_REF))
 	git -C $(MBEDTLS_CLONE) submodule update -q --init --depth 1
 	touch $@
 
@@ -344,6 +393,24 @@ $(FREERTOS_DEMO): WARNFLAGS += -Wno-pointer-sign
 $(FREERTOS_DEMO): $(FREERTOS_SRCS) $(wildcard $(FREERTOS)/*.h) \
 		$(FREERTOS_BUILD)/ca_pem.h $(WOLFPSA_LIB)
 	$(call link,$(LAYER_FLAGS),$(LAYER_LIBS) -pthread)
+
+$(LIBGIT2_STAMP):
+	$(call clone,$(LIBGIT2_SRC),$(LIBGIT2_URL),$(LIBGIT2_REF))
+	touch $@
+
+$(LIBGIT2_MBEDTLS): $(WOLFPSA_LIB)
+	@mkdir -p $(@D)
+	ln -sf $< $@
+
+# Configured again for a new library, whose options can change LAYER_FLAGS
+$(LIBGIT2_BUILD)/configured: LAYER_FLAGS += -DWOLFPSA_MBEDTLS_3
+$(LIBGIT2_BUILD)/configured: $(LIBGIT2_STAMP) $(LIBGIT2_MBEDTLS) Makefile
+	$(call cmake_config,$(LIBGIT2_SRC),$(LIBGIT2_OPTS) $(call cmake_layer,C))
+
+# CMake tracks the sources, not the library it links with -l
+$(LIBGIT2_TESTS): $(LIBGIT2_BUILD)/configured FORCE
+	rm -f $@
+	+cmake --build $(LIBGIT2_BUILD) --target libgit2_tests
 
 # configure refuses a clone that is configured in place. autogen.sh only adds
 # files git ignores.

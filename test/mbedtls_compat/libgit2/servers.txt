@@ -1,0 +1,15 @@
+# The servers of libgit2's online test suites: <suite> <URL>. run.sh skips
+# a suite when curl cannot connect to one of its URLs.
+online::badssl      https://expired.badssl.com/
+online::badssl      https://wrong.host.badssl.com/
+online::badssl      https://self-signed.badssl.com/
+online::clone       https://github.com/libgit2/TestGitRepository
+online::clone       https://gitlab.com/
+online::clone       https://dev.azure.com/libgit2/test/_git/test
+online::clone       https://chromium.googlesource.com/external/github.com/sergi/go-diff
+online::customcert  https://test.libgit2.org:1443/
+online::customcert  https://test.libgit2.org:2443/
+online::fetch       https://github.com/libgit2/TestGitRepository
+online::fetchhead   https://github.com/libgit2/TestGitRepository
+online::remotes     https://github.com/libgit2/TestGitRepository
+online::shallow     https://github.com/libgit2/TestGitRepository
