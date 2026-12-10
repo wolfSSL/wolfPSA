@@ -72,7 +72,8 @@ static int Version(void)
 {
     return MBEDTLS_VERSION_MAJOR == 3 &&
         MBEDTLS_VERSION_NUMBER == 0x03060800 &&
-        strcmp(MBEDTLS_VERSION_STRING, "3.6.8") == 0;
+        strcmp(MBEDTLS_VERSION_STRING, "3.6.8") == 0 &&
+        strcmp(MBEDTLS_VERSION_STRING_FULL, "Mbed TLS 3.6.8") == 0;
 }
 
 #ifndef MBEDTLS_DEPRECATED_REMOVED

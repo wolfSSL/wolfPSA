@@ -28,8 +28,9 @@
 #include "tf-psa-crypto/build_info.h"
 
 /* Mbed TLS API version reported by wolfPSA. Applications enable 3.6 with
- * WOLFPSA_MBEDTLS_3 (eg. in CFLAGS). The default is first, for build scripts
- * such as curl's that read the first version string in this file. */
+ * WOLFPSA_MBEDTLS_3 (eg. in CFLAGS). Only the default has a literal
+ * MBEDTLS_VERSION_STRING: build scripts such as curl's read each one in this
+ * file. */
 #ifndef WOLFPSA_MBEDTLS_3
 #define MBEDTLS_VERSION_MAJOR  4
 #define MBEDTLS_VERSION_MINOR  2
@@ -42,8 +43,9 @@
 #define MBEDTLS_VERSION_MINOR  6
 #define MBEDTLS_VERSION_PATCH  8
 #define MBEDTLS_VERSION_NUMBER         0x03060800
-#define MBEDTLS_VERSION_STRING         "3.6.8"
-#define MBEDTLS_VERSION_STRING_FULL    "Mbed TLS 3.6.8"
+#define WOLFPSA_MBEDTLS_3_VERSION      "3.6.8"
+#define MBEDTLS_VERSION_STRING         WOLFPSA_MBEDTLS_3_VERSION
+#define MBEDTLS_VERSION_STRING_FULL    "Mbed TLS " WOLFPSA_MBEDTLS_3_VERSION
 #endif /* !WOLFPSA_MBEDTLS_3 */
 
 /* MBEDTLS_X509_CRT_PARSE_C and MBEDTLS_SSL_* are in the generated config */
