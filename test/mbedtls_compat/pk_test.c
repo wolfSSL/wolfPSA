@@ -367,6 +367,29 @@ static void MlDsaDer(void)
         "ML-DSA public key with a short SEQUENCE");
     mbedtls_pk_free(&pk);
 }
+
+#if defined(MBEDTLS_PK_WRITE_C) && defined(MBEDTLS_BASE64_C)
+/* An ML-DSA public key written as PEM parses back to the same key */
+static void MlDsaPem(void)
+{
+    unsigned char spki[2048];
+    unsigned char pem[4096];
+    size_t len = ReadFile(MLDSA_PUB, spki, sizeof(spki));
+    mbedtls_pk_context pk;
+    int ok;
+
+    mbedtls_pk_init(&pk);
+    ok = len > 0 && mbedtls_pk_parse_public_key(&pk, spki, len) == 0 &&
+        mbedtls_pk_write_pubkey_pem(&pk, pem, sizeof(pem)) == 0;
+    mbedtls_pk_free(&pk);
+    Check(ok && mbedtls_pk_parse_public_key(&pk, pem,
+            strlen((const char*)pem) + 1) == 0 &&
+        mbedtls_pk_get_key_type(&pk) == PSA_KEY_TYPE_ML_DSA_PUBLIC_KEY &&
+        pk.pub_len == len && memcmp(pk.pub, spki, len) == 0,
+        "ML-DSA public key PEM");
+    mbedtls_pk_free(&pk);
+}
+#endif /* MBEDTLS_PK_WRITE_C && MBEDTLS_BASE64_C */
 #endif /* TEST_MLDSA && !WOLFSSL_NO_ML_DSA_44 */
 
 /* The context has PKCS #8 DER from PKCS #8 PEM, and SubjectPublicKeyInfo
@@ -731,6 +754,9 @@ int main(void)
 #if defined(TEST_MLDSA) && !defined(WOLFSSL_NO_ML_DSA_44)
     MlDsaUnused();
     MlDsaDer();
+#if defined(MBEDTLS_PK_WRITE_C) && defined(MBEDTLS_BASE64_C)
+    MlDsaPem();
+#endif /* MBEDTLS_PK_WRITE_C && MBEDTLS_BASE64_C */
 #endif /* TEST_MLDSA && !WOLFSSL_NO_ML_DSA_44 */
     KeyDer();
     BadInput();
