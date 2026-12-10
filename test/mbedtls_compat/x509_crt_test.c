@@ -1380,9 +1380,6 @@ static int OtherKeys(void)
 #ifdef HAVE_ED448
         WOLFSSL_CERTS_DIR "/ed448/server-ed448.der",
 #endif /* HAVE_ED448 */
-#ifdef WOLFSSL_HAVE_MLDSA
-        WOLFSSL_CERTS_DIR "/mldsa/mldsa44-cert.der",
-#endif /* WOLFSSL_HAVE_MLDSA */
 #ifdef WC_RSA_PSS
         WOLFSSL_CERTS_DIR "/rsapss/server-rsapss.der",
 #endif /* WC_RSA_PSS */
@@ -1424,6 +1421,57 @@ static int OtherKeys(void)
     }
     return fails;
 }
+
+#if defined(WOLFSSL_HAVE_MLDSA) && !defined(WOLFSSL_MLDSA_NO_ASN1)
+/* An ML-DSA certificate's key is in pk */
+static int MlDsaKeys(void)
+{
+    static const struct {
+        const char* file;
+        int bits;
+    } certs[] = {
+#ifndef WOLFSSL_NO_ML_DSA_44
+        { WOLFSSL_CERTS_DIR "/mldsa/mldsa44-cert.der", 128 },
+#endif /* !WOLFSSL_NO_ML_DSA_44 */
+#ifndef WOLFSSL_NO_ML_DSA_65
+        { WOLFSSL_CERTS_DIR "/mldsa/mldsa65-cert.der", 192 },
+#endif /* !WOLFSSL_NO_ML_DSA_65 */
+#ifndef WOLFSSL_NO_ML_DSA_87
+        { WOLFSSL_CERTS_DIR "/mldsa/mldsa87-cert.der", 256 },
+#endif /* !WOLFSSL_NO_ML_DSA_87 */
+        { NULL, 0 }
+    };
+    mbedtls_x509_crt crt;
+    size_t i;
+    int fails = 0;
+    int ret;
+#if !defined(MBEDTLS_X509_REMOVE_INFO)
+    char buf[2000];
+    char want[64];
+#endif /* !MBEDTLS_X509_REMOVE_INFO */
+
+    for (i = 0; certs[i].file != NULL; i++) {
+        mbedtls_x509_crt_init(&crt);
+        ret = mbedtls_x509_crt_parse_file(&crt, certs[i].file);
+        fails += Expect(certs[i].file, ret, 0);
+        fails += Expect("bits", (int)mbedtls_pk_get_bitlen(&crt.pk),
+            certs[i].bits);
+#if !defined(MBEDTLS_X509_REMOVE_INFO)
+        (void)snprintf(want, sizeof(want), "\nML-DSA key size   : %d bits\n",
+            certs[i].bits);
+        if (ret == 0) {
+            ret = mbedtls_x509_crt_info(buf, sizeof(buf), "", &crt);
+        }
+        if (ret < 0 || strstr(buf, want) == NULL) {
+            printf("FAIL: %s: info\n", certs[i].file);
+            fails++;
+        }
+#endif /* !MBEDTLS_X509_REMOVE_INFO */
+        mbedtls_x509_crt_free(&crt);
+    }
+    return fails;
+}
+#endif /* WOLFSSL_HAVE_MLDSA && !WOLFSSL_MLDSA_NO_ASN1 */
 
 static int allocs;
 static int failAt;
@@ -1532,6 +1580,9 @@ int main(void)
     fails += TimeThreads();
 #endif /* MBEDTLS_THREADING_C && !NO_ASN_TIME */
     fails += OtherKeys();
+#if defined(WOLFSSL_HAVE_MLDSA) && !defined(WOLFSSL_MLDSA_NO_ASN1)
+    fails += MlDsaKeys();
+#endif /* WOLFSSL_HAVE_MLDSA && !WOLFSSL_MLDSA_NO_ASN1 */
     fails += FailEachAlloc();
     certs = CountCerts(&all);
     if (certs == total) {

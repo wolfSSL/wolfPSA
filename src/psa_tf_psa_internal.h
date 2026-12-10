@@ -34,7 +34,9 @@ enum {
     PK_TYPE_ECC = 2,
     PK_TYPE_RSA_PUBLIC = 3,
     PK_TYPE_ECC_PUBLIC = 4,
-    PK_TYPE_MONTGOMERY_PUBLIC = 5
+    PK_TYPE_MONTGOMERY_PUBLIC = 5,
+    PK_TYPE_MLDSA = 6,
+    PK_TYPE_MLDSA_PUBLIC = 7
 };
 
 /* MEMORY_E becomes PSA_ERROR_INSUFFICIENT_MEMORY, other errors become err */

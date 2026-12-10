@@ -25,17 +25,26 @@
 
 #include <psa/crypto.h>
 #include <mbedtls/pk.h>
+#include <wolfssl/wolfcrypt/settings.h>
+
+#if defined(WOLFSSL_HAVE_MLDSA) && !defined(WOLFSSL_MLDSA_NO_ASN1) && \
+    !defined(WOLFSSL_NO_ML_DSA_44)
+    #define TEST_MLDSA
+#endif /* WOLFSSL_HAVE_MLDSA && !WOLFSSL_MLDSA_NO_ASN1 && ML-DSA-44 */
 
 #define CERT(name) PK_CERTS_DIR "/" name
+#define MLDSA(name) CERT("mldsa/" name)
 #define RSA_KEY CERT("server-key.pem")
 #define EC_KEY CERT("ecc-key.pem")
 #define INVALID MBEDTLS_ERR_PK_KEY_INVALID_FORMAT
 #define ENCRYPTED MBEDTLS_ERR_PK_FEATURE_UNAVAILABLE
 
-static const struct {
+typedef struct {
     const char* file;
     int ret;
-} parseCases[] = {
+} ParseCase;
+
+static const ParseCase parseCases[] = {
     { RSA_KEY, 0 },
     { CERT("server-key.der"), 0 },
     { CERT("server-keyPkcs8.pem"), 0 },
@@ -48,9 +57,20 @@ static const struct {
     { CERT("server-keyEnc.pem"), ENCRYPTED },
     { CERT("server-keyPkcs8Enc.pem"), ENCRYPTED },
     { CERT("server-cert.pem"), INVALID },
+#ifdef TEST_MLDSA
+    { MLDSA("mldsa44_priv-only.der"), 0 },
+#endif /* TEST_MLDSA */
     { CERT("missing.key"), MBEDTLS_ERR_PK_FILE_IO_ERROR },
     /* On Linux, this file reports a larger size than it reads */
     { "/sys/devices/system/cpu/online", MBEDTLS_ERR_PK_FILE_IO_ERROR }
+};
+
+static const ParseCase publicCases[] = {
+    { CERT("ecc-keyPub.der"), 0 },
+#ifdef TEST_MLDSA
+    { MLDSA("mldsa44_pub-spki.der"), 0 },
+#endif /* TEST_MLDSA */
+    { CERT("ecc-keyPkcs8.der"), INVALID }
 };
 
 static const struct {
@@ -91,15 +111,18 @@ static void Check(int ok, const char* name)
     }
 }
 
-static void Parse(void)
+/* Private keys, or with pub public keys */
+static void Parse(const ParseCase* cases, size_t count, int pub)
 {
     mbedtls_pk_context pk;
     size_t i;
+    int ret;
 
-    for (i = 0; i < sizeof(parseCases) / sizeof(parseCases[0]); i++) {
+    for (i = 0; i < count; i++) {
         mbedtls_pk_init(&pk);
-        Check(mbedtls_pk_parse_keyfile(&pk, parseCases[i].file, NULL) ==
-            parseCases[i].ret, parseCases[i].file);
+        ret = pub ? mbedtls_pk_parse_public_keyfile(&pk, cases[i].file) :
+            mbedtls_pk_parse_keyfile(&pk, cases[i].file, NULL);
+        Check(ret == cases[i].ret, cases[i].file);
         mbedtls_pk_free(&pk);
     }
 }
@@ -176,7 +199,8 @@ int main(void)
         printf("FAIL: psa_crypto_init\n");
         return 1;
     }
-    Parse();
+    Parse(parseCases, sizeof(parseCases) / sizeof(parseCases[0]), 0);
+    Parse(publicCases, sizeof(publicCases) / sizeof(publicCases[0]), 1);
     CanDo();
     TrailingData();
     BadInput();

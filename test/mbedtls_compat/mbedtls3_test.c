@@ -765,6 +765,7 @@ static int PkInfo(void)
         { MBEDTLS_PK_ECDSA, 0 },
         { MBEDTLS_PK_RSA_ALT, 0 },
         { MBEDTLS_PK_RSASSA_PSS, 0 },
+        { MBEDTLS_PK_ML_DSA, 0 },
         { MBEDTLS_PK_OPAQUE, 0 }
     };
     mbedtls_pk_context pk;
@@ -821,6 +822,13 @@ static int PkParsedKeys(void)
         { "server5.crt", 1, MBEDTLS_PK_ECKEY, 0 },
         { "rsa_pkcs8_2048_public.der", 0, MBEDTLS_PK_RSA, 256 },
         { "ec_256_pub.der", 0, MBEDTLS_PK_ECKEY, 0 },
+#if defined(WOLFSSL_HAVE_MLDSA) && !defined(WOLFSSL_MLDSA_NO_ASN1) && \
+    !defined(WOLFSSL_NO_ML_DSA_44)
+        { WOLFSSL_CERTS_DIR "/mldsa/mldsa44-cert.der", 1, MBEDTLS_PK_ML_DSA,
+            0 },
+        { WOLFSSL_CERTS_DIR "/mldsa/mldsa44_pub-spki.der", 0,
+            MBEDTLS_PK_ML_DSA, 0 },
+#endif /* WOLFSSL_HAVE_MLDSA && !WOLFSSL_MLDSA_NO_ASN1 && ML-DSA-44 */
         { "ec_x25519_pub.der", 0, MBEDTLS_PK_ECKEY, 0 }
     };
     mbedtls_x509_crt crt;
