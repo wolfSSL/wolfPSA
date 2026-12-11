@@ -349,6 +349,7 @@ __WPSA_EMIT__MBEDTLS_PEM_PARSE_C
 #endif /* WOLFPSA_MBEDTLS_COMPAT && Base64 && PEM keys */
 #if defined(WOLFPSA_MBEDTLS_COMPAT) && !defined(NO_ASN) && !defined(NO_CERTS)
 __WPSA_EMIT__MBEDTLS_X509_CRT_PARSE_C
+__WPSA_EMIT__MBEDTLS_X509_CRL_PARSE_C
 #if !defined(WOLFCRYPT_ONLY) && defined(HAVE_SNI)
 /* USE_WOLFSSL_IO, when wolfSSL has socket I/O */
 #include <wolfssl/wolfio.h>

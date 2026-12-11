@@ -65,6 +65,7 @@ ifeq ($(MBEDTLS_THREADING_C),1)
 PROGRAMS += $(BUILD_DIR)/programs/ssl/ssl_pthread_server
 endif
 PROGRAMS += $(BUILD_DIR)/programs/x509/load_roots \
+	$(BUILD_DIR)/programs/x509/crl_app \
 	$(BUILD_DIR)/programs/util/pem2der \
 	$(BUILD_DIR)/tf-psa-crypto/programs/psa/key_ladder_demo \
 	$(BUILD_DIR)/programs/test/udp_proxy
@@ -356,6 +357,10 @@ $(CLIENT): client-tls-mbedtls.c
 $(UNIT): $(BUILD_DIR)/%: %.c
 $(PROGRAMS): $(BUILD_DIR)/%: $(MBEDTLS_PATH)/%.c
 $(PROGRAMS): override CPPFLAGS += -I$(MBEDTLS_PATH)/tests/include
+# crl_app checks for these, which wolfPSA does not define. It calls no bignum
+# or RSA function.
+$(BUILD_DIR)/programs/x509/crl_app: override CPPFLAGS += -DMBEDTLS_BIGNUM_C \
+	-DMBEDTLS_RSA_C
 $(addprefix $(BUILD_DIR)/programs/ssl/,ssl_client1 ssl_server \
 	ssl_fork_server ssl_pthread_server): $(CERTS)
 $(CLIENT) $(UNIT) $(PROGRAMS): $(WOLFPSA_LIB)

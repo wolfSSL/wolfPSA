@@ -220,6 +220,18 @@ enum {
 wc_static_assert(MBED_CONF_ERR_KINDS ==
     XELEM_CNT(((mbedtls_ssl_config*)0)->err));
 
+/* Whether the list has a CRL. As Mbed TLS, nodes with version 0 return 0. */
+static int MbedHasCrl(const mbedtls_x509_crl* crl)
+{
+    for (; crl != NULL; crl = crl->next) {
+        if (crl->version != 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* The first conf error, else FEATURE_UNAVAILABLE if the CRL list has one now */
 static int MbedConfErr(const mbedtls_ssl_config* conf)
 {
     size_t i;
@@ -229,7 +241,7 @@ static int MbedConfErr(const mbedtls_ssl_config* conf)
             return conf->err[i];
         }
     }
-    return 0;
+    return MbedHasCrl(conf->ca_crl) ? MBEDTLS_ERR_SSL_FEATURE_UNAVAILABLE : 0;
 }
 
 /* The BIO call's result for wolfSSL. Keeps an error for MbedSslErr(). */
@@ -698,7 +710,7 @@ static void MbedConfCAs(mbedtls_ssl_config* conf)
     const mbedtls_x509_crt* crt;
     DecodedCert* cert = NULL;
     size_t n = 0;
-    int ret = (conf->ca_crl == NULL) ? 0 : MBEDTLS_ERR_SSL_FEATURE_UNAVAILABLE;
+    int ret;
 
     XFREE(conf->ca_ids, NULL, DYNAMIC_TYPE_TMP_BUFFER);
     conf->ca_ids = NULL;
@@ -706,10 +718,8 @@ static void MbedConfCAs(mbedtls_ssl_config* conf)
     for (crt = conf->ca_chain; crt != NULL; crt = crt->next) {
         n++;
     }
-    if (ret == 0) {
-        ret = MbedRet(wolfSSL_CTX_UnloadCAs(conf->ctx),
-            MBEDTLS_ERR_SSL_BAD_INPUT_DATA);
-    }
+    ret = MbedRet(wolfSSL_CTX_UnloadCAs(conf->ctx),
+        MBEDTLS_ERR_SSL_BAD_INPUT_DATA);
     if (ret == 0 && n > 0) {
         conf->ca_ids = (MbedCaId*)XMALLOC(n * sizeof(*conf->ca_ids), NULL,
             DYNAMIC_TYPE_TMP_BUFFER);
@@ -2015,7 +2025,8 @@ static int MbedSslStart(mbedtls_ssl_context* ssl)
     }
     if (ssl->state == MBEDTLS_SSL_HELLO_REQUEST &&
             (ssl->conf_changes != ssl->conf->changes ||
-            ssl->hostname_changed || MbedOwnCertAdded(ssl))) {
+            ssl->hostname_changed || MbedOwnCertAdded(ssl) ||
+            MbedHasCrl(ssl->conf->ca_crl))) {
         ret = MbedSslNew(ssl);
     }
     /* A name set during the handshake applies from the next reset */

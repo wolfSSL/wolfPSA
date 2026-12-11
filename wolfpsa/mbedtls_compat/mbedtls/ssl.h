@@ -297,7 +297,7 @@ typedef struct mbedtls_ssl_config {
     mbedtls_x509_crt* ca_chain; /* the application's */
     struct wolfPSA_MbedCaId* ca_ids; /* per CA of ca_chain */
     size_t ca_count; /* of ca_ids */
-    mbedtls_x509_crl* ca_crl; /* not supported, an error when set */
+    mbedtls_x509_crl* ca_crl; /* not supported, an error when it has one */
     mbedtls_x509_crt* own_cert; /* the application's, loaded per connection */
     mbedtls_pk_context* own_key;
     const mbedtls_x509_crt_profile* cert_profile; /* NULL for the default */

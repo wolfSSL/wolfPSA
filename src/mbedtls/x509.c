@@ -38,6 +38,7 @@
 #include <wolfssl/wolfcrypt/logging.h>
 #include <wolfpsa/psa_engine.h>
 #include <mbedtls/oid.h>
+#include <mbedtls/pem.h>
 #include <mbedtls/x509_crt.h>
 #include "psa_tf_psa_internal.h"
 #include "mbedtls_compat_internal.h"
@@ -516,35 +517,56 @@ static int MbedAuthKeyIdParse(unsigned char* der, word32 idx, word32 end,
     return ret;
 }
 
+/* Parses the extension at *idx into its OID, critical flag and end.
+ * Leaves *idx at the start of the extension value. */
+static int MbedExtNext(unsigned char* der, word32* idx, word32 end,
+    mbedtls_x509_buf* oid, int* critical, word32* extEnd)
+{
+    const int err = MBEDTLS_ERR_X509_INVALID_EXTENSIONS;
+    mbedtls_x509_buf item;
+    int ret;
+
+    *critical = 0;
+    ret = MbedDerTag(der, idx, end, ASN_SEQUENCE | ASN_CONSTRUCTED, 0, err,
+        &item);
+    if (ret == 0) {
+        *extEnd = *idx + (word32)item.len;
+        ret = MbedDerTag(der, idx, *extEnd, ASN_OBJECT_ID, 0, err, oid);
+    }
+    if (ret == 0) {
+        *idx += (word32)oid->len;
+        if (*idx < *extEnd && der[*idx] == ASN_BOOLEAN) {
+            ret = MbedDerTag(der, idx, *extEnd, ASN_BOOLEAN, 0, err, &item);
+            if (ret == 0 && item.len != 1) {
+                ret = err;
+            }
+            *critical = (ret == 0 && item.p[0] != 0);
+            *idx += (word32)item.len;
+        }
+    }
+    if (ret == 0) {
+        ret = MbedDerTag(der, idx, *extEnd, ASN_OCTET_STRING, 1, err, &item);
+    }
+    return ret;
+}
+
 /* Extensions at idx. Scalar values come from wolfCrypt's decode. */
 static int MbedExtParse(mbedtls_x509_crt* crt, unsigned char* der,
     word32 idx, word32 end)
 {
     mbedtls_x509_buf item;
     mbedtls_x509_buf oid;
-    word32 extEnd;
+    word32 extEnd = 0;
     size_t i;
     byte tag = 0;
+    int critical;
     int type;
     int ret;
 
     ret = MbedDerItem(der, &idx, end, &item);
     end = idx + (word32)item.len;
     while (ret == 0 && idx < end) {
-        ret = MbedDerItem(der, &idx, end, &item);
-        extEnd = idx + (word32)item.len;
-        if (ret == 0) {
-            ret = MbedDerItem(der, &idx, extEnd, &oid);
-            idx += (word32)oid.len;
-        }
-        if (ret == 0 && idx < extEnd && der[idx] == ASN_BOOLEAN) {
-            ret = MbedDerItem(der, &idx, extEnd, &item);
-            idx += (word32)item.len;
-        }
-        if (ret == 0) {
-            ret = MbedDerTag(der, &idx, extEnd, ASN_OCTET_STRING, 1,
-                MBEDTLS_ERR_X509_INVALID_EXTENSIONS, &item);
-        }
+        ret = MbedExtNext(der, &idx, end, &oid, &critical, &extEnd);
         type = 0;
         for (i = 0; ret == 0 && i < sizeof(mbedExts) / sizeof(mbedExts[0]);
                 i++) {
@@ -639,6 +661,21 @@ static int MbedTimeParse(const mbedtls_x509_buf* in, mbedtls_x509_time* t)
     return MbedTimeInRange(t) ? 0 : MBEDTLS_ERR_X509_INVALID_DATE;
 }
 
+/* The time at *idx into t, moving *idx past it */
+static int MbedTimeAt(unsigned char* der, word32* idx, word32 end,
+    mbedtls_x509_time* t)
+{
+    mbedtls_x509_buf item;
+    int ret;
+
+    ret = MbedDerItem(der, idx, end, &item);
+    if (ret == 0) {
+        *idx += (word32)item.len;
+        ret = MbedTimeParse(&item, t);
+    }
+    return (ret == 0) ? 0 : MBEDTLS_ERR_X509_INVALID_DATE;
+}
+
 /* Validity at *idx */
 static int MbedValidityParse(unsigned char* der, word32* idx, word32 end,
     mbedtls_x509_crt* crt)
@@ -652,17 +689,10 @@ static int MbedValidityParse(unsigned char* der, word32* idx, word32 end,
         ret = MbedDerItem(der, &i, end, &item);
     }
     if (ret == 0) {
-        ret = MbedDerItem(der, &i, *idx, &item);
+        ret = MbedTimeAt(der, &i, *idx, &crt->valid_from);
     }
     if (ret == 0) {
-        ret = MbedTimeParse(&item, &crt->valid_from);
-        i += (word32)item.len;
-    }
-    if (ret == 0) {
-        ret = MbedDerItem(der, &i, *idx, &item);
-    }
-    if (ret == 0) {
-        ret = MbedTimeParse(&item, &crt->valid_to);
+        ret = MbedTimeAt(der, &i, *idx, &crt->valid_to);
     }
     return ret;
 }
@@ -789,7 +819,7 @@ static int MbedCertLoad(mbedtls_x509_crt* crt, const unsigned char* buf,
 }
 
 /* The checks common to the parse functions, before any allocation */
-static int MbedParseCheck(const mbedtls_x509_crt* chain, const void* in)
+static int MbedParseCheck(const void* chain, const void* in)
 {
     if (chain == NULL || in == NULL) {
         return MBEDTLS_ERR_X509_BAD_INPUT_DATA;
@@ -826,6 +856,39 @@ void mbedtls_x509_crt_free(mbedtls_x509_crt* crt)
     }
 }
 
+#ifdef WOLFSSL_PEM_TO_DER
+/* Decodes the first PEM block of type in *buf into *der. Moves *buf and *left
+ * past the block, or sets *left to 0 when its end is not found. */
+static int MbedPemNext(const unsigned char** buf, size_t* left, int type,
+    DerBuffer** der)
+{
+    static const char eol[] = " \r\n";
+    EncryptedInfo info;
+    size_t i;
+    int ret;
+
+    *der = NULL;
+    XMEMSET(&info, 0, sizeof(info));
+    ret = wc_PemToDer(*buf, (long)*left, type, der, NULL, &info, NULL);
+    /* Set once the footer is found, also when the block does not decode */
+    if (info.consumed <= 0 || (size_t)info.consumed > *left) {
+        *left = 0;
+    }
+    else {
+        *buf += info.consumed;
+        *left -= (size_t)info.consumed;
+    }
+    /* wolfSSL skips only line ends. As Mbed TLS, also a space before them. */
+    for (i = 0; eol[i] != '\0'; i++) {
+        if (*left > 0 && **buf == (unsigned char)eol[i]) {
+            (*buf)++;
+            (*left)--;
+        }
+    }
+    return ret;
+}
+#endif /* WOLFSSL_PEM_TO_DER */
+
 /* Returns 0 if all certificates parse, the number that failed if some parse,
  * else an error. buf is DER when pem is 0 or it has no PEM header. */
 static int MbedCertParse(mbedtls_x509_crt* chain, const unsigned char* buf,
@@ -837,13 +900,10 @@ static int MbedCertParse(mbedtls_x509_crt* chain, const unsigned char* buf,
 #ifdef WOLFSSL_PEM_TO_DER
     const unsigned char* cur = buf;
     size_t left = len;
-    EncryptedInfo info;
     DerBuffer* der;
 
     while (pem && left > 0) {
-        der = NULL;
-        XMEMSET(&info, 0, sizeof(info));
-        ret = wc_PemToDer(cur, (long)left, CERT_TYPE, &der, NULL, &info, NULL);
+        ret = MbedPemNext(&cur, &left, CERT_TYPE, &der);
         if (ret == WC_NO_ERR_TRACE(ASN_NO_PEM_HEADER)) {
             break;
         }
@@ -864,12 +924,6 @@ static int MbedCertParse(mbedtls_x509_crt* chain, const unsigned char* buf,
         else {
             failed++;
         }
-        /* Set once the footer is found, also when the block does not decode */
-        if (info.consumed <= 0 || (size_t)info.consumed > left) {
-            break;
-        }
-        cur += info.consumed;
-        left -= (size_t)info.consumed;
     }
 #else
     (void)pem;
@@ -1047,6 +1101,490 @@ int mbedtls_x509_crt_parse_path(mbedtls_x509_crt* chain, const char* path)
     return ret;
 }
 #endif /* MBEDTLS_FS_IO */
+
+#if defined(MBEDTLS_X509_CRL_PARSE_C)
+/* Frees what crl owns, but not crl */
+static void MbedCrlFreeFields(mbedtls_x509_crl* crl)
+{
+    mbedtls_x509_crl_entry* cur = crl->entry.next;
+    mbedtls_x509_crl_entry* next;
+
+    while (cur != NULL) {
+        next = cur->next;
+        XFREE(cur, NULL, DYNAMIC_TYPE_X509);
+        cur = next;
+    }
+    MbedNameFree(&crl->issuer);
+    XFREE(crl->raw.p, NULL, DYNAMIC_TYPE_CRL);
+}
+
+/* The optional version at *idx: 0 for v1, 1 for v2, -1 for any other */
+static int MbedCrlVersion(unsigned char* der, word32* idx, word32 end,
+    int* version)
+{
+    mbedtls_x509_buf item;
+    size_t i;
+
+    *version = 0;
+    if (*idx >= end || der[*idx] != ASN_INTEGER) {
+        return 0;
+    }
+    if (MbedDerItem(der, idx, end, &item) != 0 || item.len == 0 ||
+            (item.p[0] & 0x80) != 0) {
+        return MBEDTLS_ERR_X509_INVALID_VERSION;
+    }
+    *idx += (word32)item.len;
+    for (i = 0; i + 1 < item.len && item.p[i] == 0; i++) {
+    }
+    *version = (i + 1 == item.len && item.p[i] <= 1) ? item.p[i] : -1;
+    return 0;
+}
+
+/* AlgorithmIdentifier at *idx: the OID, and the parameters if any */
+static int MbedAlgParse(unsigned char* der, word32* idx, word32 end,
+    mbedtls_x509_buf* oid, mbedtls_x509_buf* params)
+{
+    const int err = MBEDTLS_ERR_X509_INVALID_ALG;
+    mbedtls_x509_buf item;
+    word32 algEnd = 0;
+    int ret;
+
+    XMEMSET(params, 0, sizeof(*params));
+    ret = MbedDerTag(der, idx, end, ASN_SEQUENCE | ASN_CONSTRUCTED, 0, err,
+        &item);
+    if (ret == 0) {
+        algEnd = *idx + (word32)item.len;
+        ret = MbedDerTag(der, idx, algEnd, ASN_OBJECT_ID, 0, err, oid);
+    }
+    if (ret == 0) {
+        *idx += (word32)oid->len;
+        if (*idx < algEnd && (MbedDerItem(der, idx, algEnd, params) != 0 ||
+                *idx + params->len != algEnd)) {
+            ret = err;
+        }
+        *idx = algEnd;
+    }
+    return ret;
+}
+
+/* As Mbed TLS: a known algorithm, with parameters only for RSASSA-PSS */
+static int MbedCrlSigAlg(const mbedtls_x509_buf* oid,
+    const mbedtls_x509_buf* params)
+{
+    const MbedSigAlg* alg = MbedSigAlgFind(oid);
+
+    if (alg == NULL || (alg->pk != MBED_PK_ID_RSASSA_PSS &&
+            ((params->tag != 0 && params->tag != ASN_TAG_NULL) ||
+            params->len != 0))) {
+        return MBEDTLS_ERR_X509_UNKNOWN_SIG_ALG;
+    }
+    return 0;
+}
+
+/* One revoked certificate, from *idx to end */
+static int MbedCrlEntry(unsigned char* der, word32* idx, word32 end,
+    mbedtls_x509_crl_entry* entry)
+{
+    const int err = MBEDTLS_ERR_X509_INVALID_EXTENSIONS;
+    mbedtls_x509_buf item;
+    word32 start;
+    int ret = 0;
+
+    /* As Mbed TLS, also a serial with the tag [2] */
+    if (*idx >= end || (der[*idx] != ASN_INTEGER &&
+            der[*idx] != (ASN_CONTEXT_SPECIFIC | 2)) ||
+            MbedDerItem(der, idx, end, &entry->serial) != 0 ||
+            entry->serial.len == 0) {
+        ret = MBEDTLS_ERR_X509_INVALID_SERIAL;
+    }
+    if (ret == 0) {
+        *idx += (word32)entry->serial.len;
+        ret = MbedTimeAt(der, idx, end, &entry->revocation_date);
+    }
+    if (ret == 0 && *idx < end) {
+        /* As Mbed TLS: p at the tag, len of the content */
+        start = *idx;
+        ret = MbedDerTag(der, idx, end, ASN_SEQUENCE | ASN_CONSTRUCTED, 1, err,
+            &entry->entry_ext);
+        entry->entry_ext.p = der + start;
+    }
+    while (ret == 0 && *idx < end) {
+        ret = MbedDerTag(der, idx, end, ASN_SEQUENCE | ASN_CONSTRUCTED, 0, err,
+            &item);
+        *idx += (word32)item.len;
+    }
+    return ret;
+}
+
+/* revokedCertificates at *idx, if there, into the list at entry */
+static int MbedCrlEntries(unsigned char* der, word32* idx, word32 end,
+    mbedtls_x509_crl_entry* entry)
+{
+    mbedtls_x509_buf item;
+    word32 listEnd;
+    word32 entryEnd;
+    int ret;
+
+    if (*idx >= end || der[*idx] != (ASN_SEQUENCE | ASN_CONSTRUCTED)) {
+        return 0;
+    }
+    ret = MbedDerItem(der, idx, end, &item);
+    listEnd = *idx + (word32)item.len;
+    while (ret == 0 && *idx < listEnd) {
+        if (entry->raw.p != NULL) {
+            entry->next = (mbedtls_x509_crl_entry*)MbedEntryNew(
+                sizeof(*entry));
+            entry = entry->next;
+        }
+        if (entry == NULL) {
+            ret = MBEDTLS_ERR_X509_ALLOC_FAILED;
+        }
+        else {
+            ret = MbedDerTag(der, idx, listEnd, ASN_SEQUENCE | ASN_CONSTRUCTED,
+                0, MBEDTLS_ERR_X509_INVALID_FORMAT, &entry->raw);
+        }
+        if (ret == 0) {
+            entryEnd = *idx + (word32)entry->raw.len;
+            ret = MbedCrlEntry(der, idx, entryEnd, entry);
+        }
+    }
+    return ret;
+}
+
+/* crlExtensions at *idx. Mbed TLS reads none, and refuses a critical one. */
+static int MbedCrlExtParse(unsigned char* der, word32* idx, word32 end,
+    mbedtls_x509_buf* crlExt)
+{
+    const int err = MBEDTLS_ERR_X509_INVALID_EXTENSIONS;
+    mbedtls_x509_buf item;
+    word32 extEnd = 0;
+    word32 i = 0;
+    int critical;
+    int ret;
+
+    if (*idx >= end) {
+        return 0;
+    }
+    ret = MbedDerTag(der, idx, end, ASN_CONTEXT_SPECIFIC | ASN_CONSTRUCTED, 0,
+        MBEDTLS_ERR_X509_INVALID_FORMAT, crlExt);
+    if (ret == 0) {
+        i = *idx;
+        *idx += (word32)crlExt->len;
+        ret = MbedDerTag(der, &i, *idx, ASN_SEQUENCE | ASN_CONSTRUCTED, 1, err,
+            &item);
+    }
+    while (ret == 0 && i < *idx) {
+        ret = MbedExtNext(der, &i, *idx, &item, &critical, &extEnd);
+        if (ret == 0 && critical) {
+            ret = err;
+        }
+        i = extEnd;
+    }
+    return ret;
+}
+
+/* TBSCertList, from *idx to end */
+static int MbedCrlTbs(mbedtls_x509_crl* crl, unsigned char* der, word32* idx,
+    word32 end, mbedtls_x509_buf* params)
+{
+    int version = 0;
+    int ret;
+
+    ret = MbedCrlVersion(der, idx, end, &version);
+    if (ret == 0) {
+        ret = MbedAlgParse(der, idx, end, &crl->sig_oid, params);
+    }
+    if (ret == 0 && version < 0) {
+        ret = MBEDTLS_ERR_X509_UNKNOWN_VERSION;
+    }
+    if (ret == 0) {
+        crl->version = version + 1;
+        ret = MbedCrlSigAlg(&crl->sig_oid, params);
+    }
+    if (ret == 0 && (*idx >= end ||
+            der[*idx] != (ASN_SEQUENCE | ASN_CONSTRUCTED))) {
+        ret = MBEDTLS_ERR_X509_INVALID_FORMAT;
+    }
+    if (ret == 0) {
+        ret = MbedNameParse(der, idx, end, &crl->issuer_raw, &crl->issuer);
+    }
+    if (ret == 0 && crl->issuer.oid.p == NULL) {
+        ret = MBEDTLS_ERR_X509_INVALID_NAME;
+    }
+    if (ret == 0) {
+        ret = MbedTimeAt(der, idx, end, &crl->this_update);
+    }
+    if (ret == 0 && *idx < end && (der[*idx] == ASN_UTC_TIME ||
+            der[*idx] == ASN_GENERALIZED_TIME)) {
+        ret = MbedTimeAt(der, idx, end, &crl->next_update);
+    }
+    if (ret == 0) {
+        ret = MbedCrlEntries(der, idx, end, &crl->entry);
+    }
+    if (ret == 0 && crl->version == 2) {
+        ret = MbedCrlExtParse(der, idx, end, &crl->crl_ext);
+    }
+    if (ret == 0 && *idx != end) {
+        ret = MBEDTLS_ERR_X509_INVALID_FORMAT;
+    }
+    return ret;
+}
+
+/* Whether the algorithm after the TBS is the one in it. Absent and NULL
+ * parameters are the same, as Mbed TLS takes either. */
+static int MbedCrlSigAlgSame(const mbedtls_x509_crl* crl,
+    const mbedtls_x509_buf* params, const mbedtls_x509_buf* params2)
+{
+    const int tag = (params->tag == ASN_TAG_NULL) ? 0 : params->tag;
+    const int tag2 = (params2->tag == ASN_TAG_NULL) ? 0 : params2->tag;
+
+    return crl->sig_oid.len == crl->sig_oid2.len &&
+        XMEMCMP(crl->sig_oid.p, crl->sig_oid2.p, crl->sig_oid.len) == 0 &&
+        tag == tag2 && params->len == params2->len &&
+        (params->len == 0 ||
+        XMEMCMP(params->p, params2->p, params->len) == 0);
+}
+
+/* Sets the fields of crl from crl->raw, as Mbed TLS parses a CRL */
+static int MbedCrlFields(mbedtls_x509_crl* crl)
+{
+    unsigned char* der = crl->raw.p;
+    const word32 end = (word32)crl->raw.len;
+    mbedtls_x509_buf item;
+    mbedtls_x509_buf params;
+    mbedtls_x509_buf params2;
+    word32 idx = 0;
+    word32 tbsEnd = 0;
+    int ret;
+
+    ret = MbedDerTag(der, &idx, end, ASN_SEQUENCE | ASN_CONSTRUCTED, 1,
+        MBEDTLS_ERR_X509_INVALID_FORMAT, &item);
+    if (ret == 0) {
+        crl->tbs.p = der + idx;
+        ret = MbedDerTag(der, &idx, end, ASN_SEQUENCE | ASN_CONSTRUCTED, 0,
+            MBEDTLS_ERR_X509_INVALID_FORMAT, &item);
+    }
+    if (ret == 0) {
+        tbsEnd = idx + (word32)item.len;
+        crl->tbs.len = (size_t)(der + tbsEnd - crl->tbs.p);
+        ret = MbedCrlTbs(crl, der, &idx, tbsEnd, &params);
+    }
+    if (ret == 0) {
+        ret = MbedAlgParse(der, &idx, end, &crl->sig_oid2, &params2);
+    }
+    if (ret == 0 && !MbedCrlSigAlgSame(crl, &params, &params2)) {
+        ret = MBEDTLS_ERR_X509_SIG_MISMATCH;
+    }
+    if (ret == 0) {
+        ret = MbedDerTag(der, &idx, end, ASN_BIT_STRING, 0,
+            MBEDTLS_ERR_X509_INVALID_SIGNATURE, &crl->sig);
+    }
+    /* No unused bits, and at least one byte */
+    if (ret == 0 && (crl->sig.len < 2 || crl->sig.p[0] != 0)) {
+        ret = MBEDTLS_ERR_X509_INVALID_SIGNATURE;
+    }
+    if (ret == 0) {
+        idx += (word32)crl->sig.len;
+        crl->sig.p++;
+        crl->sig.len--;
+        if (idx != end) {
+            ret = MBEDTLS_ERR_X509_INVALID_FORMAT;
+        }
+    }
+    return ret;
+}
+
+/* Sets crl from a copy of the len bytes at buf, leaving it empty on failure */
+static int MbedCrlLoad(mbedtls_x509_crl* crl, const unsigned char* buf,
+    size_t len)
+{
+    int ret;
+
+    XMEMSET(crl, 0, sizeof(*crl));
+    crl->raw.p = (unsigned char*)XMALLOC(len, NULL, DYNAMIC_TYPE_CRL);
+    if (crl->raw.p == NULL) {
+        ret = MBEDTLS_ERR_X509_ALLOC_FAILED;
+    }
+    else {
+        XMEMCPY(crl->raw.p, buf, len);
+        crl->raw.len = len;
+        ret = MbedCrlFields(crl);
+    }
+    if (ret != 0) {
+        MbedCrlFreeFields(crl);
+        XMEMSET(crl, 0, sizeof(*crl));
+    }
+    return ret;
+}
+
+void mbedtls_x509_crl_init(mbedtls_x509_crl* crl)
+{
+    WOLFSSL_ENTER("mbedtls_x509_crl_init");
+
+    if (crl != NULL) {
+        XMEMSET(crl, 0, sizeof(*crl));
+    }
+}
+
+void mbedtls_x509_crl_free(mbedtls_x509_crl* crl)
+{
+    mbedtls_x509_crl* cur = crl;
+    mbedtls_x509_crl* next;
+
+    WOLFSSL_ENTER("mbedtls_x509_crl_free");
+
+    while (cur != NULL) {
+        next = cur->next;
+        MbedCrlFreeFields(cur);
+        if (cur != crl) {
+            XFREE(cur, NULL, DYNAMIC_TYPE_X509);
+        }
+        cur = next;
+    }
+    if (crl != NULL) {
+        XMEMSET(crl, 0, sizeof(*crl));
+    }
+}
+
+/* Adds the CRL in buf to chain. A failure leaves chain as it was. */
+int mbedtls_x509_crl_parse_der(mbedtls_x509_crl* chain,
+    const unsigned char* buf, size_t buflen)
+{
+    mbedtls_x509_crl* crl = chain;
+    mbedtls_x509_crl loaded;
+    int ret;
+
+    WOLFSSL_ENTER("mbedtls_x509_crl_parse_der");
+
+    ret = MbedParseCheck(chain, buf);
+    if (ret == 0 && (word32)buflen != buflen) {
+        ret = MBEDTLS_ERR_X509_BAD_INPUT_DATA;
+    }
+    if (ret == 0 && buflen == 0) {
+        ret = MBEDTLS_ERR_X509_INVALID_FORMAT;
+    }
+    if (ret == 0) {
+        ret = MbedCrlLoad(&loaded, buf, buflen);
+    }
+    if (ret != 0) {
+        return ret;
+    }
+
+    while (crl->version != 0 && crl->next != NULL) {
+        crl = crl->next;
+    }
+    if (crl->version != 0) {
+        crl->next = (mbedtls_x509_crl*)MbedEntryNew(sizeof(*crl));
+        if (crl->next == NULL) {
+            MbedCrlFreeFields(&loaded);
+            return MBEDTLS_ERR_X509_ALLOC_FAILED;
+        }
+        crl = crl->next;
+    }
+
+    /* The lists start in the struct and point only forward, so it copies */
+    loaded.next = crl->next;
+    *crl = loaded;
+    return 0;
+}
+
+/* As Mbed TLS: if the first pemLen bytes of buf start with a PEM CRL, all up
+ * to their end must be CRL blocks that parse. Else buf is one DER CRL. */
+static int MbedCrlParse(mbedtls_x509_crl* chain, const unsigned char* buf,
+    size_t buflen, size_t pemLen)
+{
+    int pem = 0;
+    int ret = 0;
+#ifdef WOLFSSL_PEM_TO_DER
+    const unsigned char* cur = buf;
+    DerBuffer* der;
+
+    while (ret == 0 && pemLen > 0) {
+        ret = MbedPemNext(&cur, &pemLen, CRL_TYPE, &der);
+        if (ret == 0) {
+            pem = 1;
+            ret = mbedtls_x509_crl_parse_der(chain, der->buffer, der->length);
+        }
+        else if (pem && ret == WC_NO_ERR_TRACE(ASN_NO_PEM_HEADER)) {
+            ret = MBEDTLS_ERR_PEM_NO_HEADER_FOOTER_PRESENT;
+        }
+        else if (pem || ret == WC_NO_ERR_TRACE(MEMORY_E)) {
+            ret = wolfPSA_MbedRet(ret, MBEDTLS_ERR_PEM_INVALID_DATA);
+        }
+        else {
+            pemLen = 0;
+            ret = 0;
+        }
+        wc_FreeDer(&der);
+    }
+#else
+    (void)pemLen;
+#endif /* WOLFSSL_PEM_TO_DER */
+
+    if (ret == 0 && !pem) {
+        ret = mbedtls_x509_crl_parse_der(chain, buf, buflen);
+    }
+    return ret;
+}
+
+int mbedtls_x509_crl_parse(mbedtls_x509_crl* chain, const unsigned char* buf,
+    size_t buflen)
+{
+    int ret;
+
+    WOLFSSL_ENTER("mbedtls_x509_crl_parse");
+
+    ret = MbedParseCheck(chain, buf);
+    if (ret == 0) {
+        /* As in Mbed TLS, PEM only when NUL terminated, up to the NUL */
+        ret = MbedCrlParse(chain, buf, buflen,
+            (buflen > 0 && buf[buflen - 1] == '\0') ? buflen - 1 : 0);
+    }
+    return ret;
+}
+
+#if defined(MBEDTLS_FS_IO)
+int mbedtls_x509_crl_parse_file(mbedtls_x509_crl* chain, const char* path)
+{
+    unsigned char* buf = NULL;
+    size_t len = 0;
+    int ret;
+
+    WOLFSSL_ENTER("mbedtls_x509_crl_parse_file");
+
+    ret = MbedParseCheck(chain, path);
+    if (ret == 0) {
+        ret = wolfPSA_MbedLoadFile(path, &buf, &len);
+    }
+    if (ret == 0) {
+        ret = MbedCrlParse(chain, buf, len, len);
+    }
+    wolfPSA_MbedFreeFile(buf, len);
+    return ret;
+}
+#endif /* MBEDTLS_FS_IO */
+
+int mbedtls_x509_crt_is_revoked(const mbedtls_x509_crt* crt,
+    const mbedtls_x509_crl* crl)
+{
+    const mbedtls_x509_crl_entry* cur;
+
+    WOLFSSL_ENTER("mbedtls_x509_crt_is_revoked");
+
+    if (crt == NULL || crl == NULL) {
+        return 0;
+    }
+    /* As Mbed TLS, whatever the revocation date */
+    for (cur = &crl->entry; cur != NULL && cur->serial.len != 0;
+            cur = cur->next) {
+        if (cur->serial.len == crt->serial.len &&
+                XMEMCMP(cur->serial.p, crt->serial.p, crt->serial.len) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+#endif /* MBEDTLS_X509_CRL_PARSE_C */
 
 /* Moves p and n past what XSNPRINTF wrote, as MBEDTLS_X509_SAFE_SNPRINTF */
 static int MbedAdvance(int ret, char** p, size_t* n)
@@ -1659,12 +2197,19 @@ static const char* MbedPkTypeName(const mbedtls_pk_context* pk)
     }
 }
 
+static int MbedInfoDate(char** p, size_t* n, const mbedtls_x509_time* t)
+{
+    return MbedAdvance(XSNPRINTF(*p, *n, "%04d-%02d-%02d %02d:%02d:%02d",
+        t->year, t->mon, t->day, t->hour, t->min, t->sec), p, n);
+}
+
 static int MbedInfoTime(char** p, size_t* n, const char* prefix,
     const char* label, const mbedtls_x509_time* t)
 {
-    return MbedAdvance(XSNPRINTF(*p, *n,
-        "\n%s%s: %04d-%02d-%02d %02d:%02d:%02d", prefix, label, t->year,
-        t->mon, t->day, t->hour, t->min, t->sec), p, n);
+    int ret;
+
+    ret = MbedAdvance(XSNPRINTF(*p, *n, "\n%s%s: ", prefix, label), p, n);
+    return (ret == 0) ? MbedInfoDate(p, n, t) : ret;
 }
 
 /* Mbed TLS pads the key size label to this width */
@@ -1811,6 +2356,68 @@ int mbedtls_x509_crt_verify_info(char* buf, size_t size, const char* prefix,
     }
     return (ret == 0) ? (int)(size - n) : ret;
 }
+
+#if defined(MBEDTLS_X509_CRL_PARSE_C)
+static int MbedInfoCrl(char** p, size_t* n, const char* prefix,
+    const mbedtls_x509_crl* crl)
+{
+    const MbedSigAlg* sigAlg = MbedSigAlgFind(&crl->sig_oid);
+    const mbedtls_x509_crl_entry* entry;
+    int ret;
+
+    ret = MbedAdvance(XSNPRINTF(*p, *n, "%sCRL version   : %d\n"
+        "%sissuer name   : ", prefix, crl->version, prefix), p, n);
+    if (ret == 0) {
+        ret = MbedAdvance(mbedtls_x509_dn_gets(*p, *n, &crl->issuer), p, n);
+    }
+    if (ret == 0) {
+        ret = MbedInfoTime(p, n, prefix, "this update   ", &crl->this_update);
+    }
+    if (ret == 0) {
+        ret = MbedInfoTime(p, n, prefix, "next update   ", &crl->next_update);
+    }
+    if (ret == 0) {
+        ret = MbedAdvance(XSNPRINTF(*p, *n, "\n%sRevoked certificates:",
+            prefix), p, n);
+    }
+    for (entry = &crl->entry; ret == 0 && entry != NULL &&
+            entry->raw.len != 0; entry = entry->next) {
+        ret = MbedAdvance(XSNPRINTF(*p, *n, "\n%sserial number: ", prefix),
+            p, n);
+        if (ret == 0) {
+            ret = MbedAdvance(mbedtls_x509_serial_gets(*p, *n, &entry->serial),
+                p, n);
+        }
+        if (ret == 0) {
+            ret = MbedAdvance(XSNPRINTF(*p, *n, " revocation date: "), p, n);
+        }
+        if (ret == 0) {
+            ret = MbedInfoDate(p, n, &entry->revocation_date);
+        }
+    }
+    if (ret == 0) {
+        ret = MbedAdvance(XSNPRINTF(*p, *n, "\n%ssigned using  : %s\n", prefix,
+            (sigAlg != NULL) ? sigAlg->name : "???"), p, n);
+    }
+    return ret;
+}
+
+int mbedtls_x509_crl_info(char* buf, size_t size, const char* prefix,
+    const mbedtls_x509_crl* crl)
+{
+    char* p = buf;
+    size_t n = size;
+    int ret;
+
+    if (crl == NULL) {
+        ret = MBEDTLS_ERR_X509_BAD_INPUT_DATA;
+    }
+    else {
+        ret = MbedInfoCrl(&p, &n, prefix, crl);
+    }
+    return (ret == 0) ? (int)(size - n) : ret;
+}
+#endif /* MBEDTLS_X509_CRL_PARSE_C */
 #endif /* !MBEDTLS_X509_REMOVE_INFO */
 
 #endif /* MBEDTLS_X509_CRT_PARSE_C */
