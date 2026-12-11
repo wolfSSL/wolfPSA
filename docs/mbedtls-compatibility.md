@@ -156,7 +156,6 @@ TLS:
   HelloRequest, and the server's reads then take the client's
   renegotiation. Each end refuses the peer's renegotiation with a warning
   alert and goes on, unless `mbedtls_ssl_conf_renegotiation` turns it on.
-  The config is read when the peer's renegotiation arrives.
 - Every `MBEDTLS_ERR_SSL_*` code, and `MBEDTLS_SSL_IN_CONTENT_LEN` and
   `MBEDTLS_SSL_OUT_CONTENT_LEN`, so clients compile. Most of the codes are
   not returned. A fatal alert from the peer returns
@@ -435,14 +434,28 @@ TLS:
   `MBEDTLS_SSL_HANDSHAKE_OVER` once `mbedtls_ssl_is_handshake_over` returns
   1, which can be before the last handshake message is all sent. Mbed TLS
   has a state for each handshake message.
+- `mbedtls_ssl_conf_renegotiation` applies from the next handshake, as the
+  other `mbedtls_ssl_conf_*` calls, and `mbedtls_ssl_renegotiate` needs it
+  too: without it, the call returns `MBEDTLS_ERR_SSL_FEATURE_UNAVAILABLE`.
+  Mbed TLS reads it when the peer's renegotiation arrives, and
+  `mbedtls_ssl_renegotiate` works without it.
+- A TLS 1.2 connection with renegotiation on keeps wolfSSL's handshake
+  resources once the handshake is over, for the next one: the handshake
+  hashes, the input buffer at its largest, the ephemeral keys, and a
+  server's copy of its own certificate and private key. With renegotiation
+  off, the default, they are freed. Mbed TLS frees its handshake data in
+  both cases.
 - wolfSSL renegotiates only with a peer that has RFC 5746 secure
   renegotiation. With a peer without it, `mbedtls_ssl_renegotiate` returns
   `MBEDTLS_ERR_SSL_FEATURE_UNAVAILABLE`, as in TLS 1.3. A client refuses
-  such a server's request with a warning alert, and a server ends the
-  connection on such a client's renegotiation with a fatal alert.
-  `MBEDTLS_SSL_LEGACY_ALLOW_RENEGOTIATION` only lets a client connect to a
-  TLS 1.2 server without it. Mbed TLS renegotiates with such a peer, or
-  refuses with a warning alert.
+  such a server's request with a warning alert. A server's read fails on
+  such a client's renegotiation with `MBEDTLS_ERR_SSL_INTERNAL_ERROR`, and
+  no alert is sent. `MBEDTLS_SSL_LEGACY_ALLOW_RENEGOTIATION` only lets a
+  client connect to a TLS 1.2 server without it. Mbed TLS renegotiates with
+  such a peer, or refuses with a warning alert.
+- A client's renegotiation asks for a session ticket, also with
+  `MBEDTLS_SSL_SESSION_TICKETS_DISABLED`, as wolfSSL adds the extension to
+  each renegotiation. Mbed TLS asks for none.
 - By default (`MBEDTLS_SSL_LEGACY_NO_RENEGOTIATION`), a TLS 1.2 client
   refuses a server without RFC 5746 with `MBEDTLS_ERR_SSL_HANDSHAKE_FAILURE`,
   as with `MBEDTLS_SSL_LEGACY_BREAK_HANDSHAKE`. wolfSSL checks this by

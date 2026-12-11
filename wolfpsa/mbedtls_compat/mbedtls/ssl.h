@@ -317,7 +317,7 @@ typedef struct mbedtls_ssl_config {
         size_t);
     void* p_psk;
     int renegotiation; /* enable flag, MBEDTLS_SSL_RENEGOTIATION_* */
-    int allow_legacy; /* enable flag, MBEDTLS_SSL_LEGACY_* */
+    int allow_legacy; /* MBEDTLS_SSL_LEGACY_*, for peers without RFC 5746 */
     mbedtls_ssl_user_data_t user_data;
 } mbedtls_ssl_config;
 
@@ -330,7 +330,7 @@ typedef struct mbedtls_ssl_context {
     const mbedtls_ssl_config* conf;
     struct WOLFSSL* ssl;
     unsigned int conf_changes; /* conf->changes when ssl was made */
-    /* MBEDTLS_SSL_HELLO_REQUEST, then CLIENT_HELLO until HANDSHAKE_OVER */
+    /* HELLO_REQUEST, CLIENT_HELLO in each handshake, then HANDSHAKE_OVER */
     int MBEDTLS_PRIVATE(state);
     char* hostname; /* applied again by mbedtls_ssl_session_reset() */
     int hostname_set; /* mbedtls_ssl_set_hostname() succeeded */
