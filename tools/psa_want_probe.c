@@ -378,23 +378,40 @@ __WPSA_EMIT__MBEDTLS_SSL_KEYING_MATERIAL_EXPORT
 #if defined(HAVE_ALPN)
 __WPSA_EMIT__MBEDTLS_SSL_ALPN
 #endif /* HAVE_ALPN */
-/* TLS_PSK_WITH_* suites need WOLFSSL_STATIC_PSK, ECDHE_PSK an EC group. The
- * PSK callbacks also apply to TLS 1.3, which needs WOLFSSL_DEF_PSK_CIPHER,
- * TLS_AES_128_GCM_SHA256 by default. */
-#if !defined(NO_PSK) && (!defined(WOLFSSL_TLS13) || \
-    defined(WOLFSSL_DEF_PSK_CIPHER) || (defined(HAVE_AESGCM) && \
-    defined(WOLFSSL_AES_128) && !defined(NO_SHA256)))
-#if !defined(WOLFSSL_NO_TLS12) && defined(WOLFSSL_STATIC_PSK)
-__WPSA_EMIT__MBEDTLS_KEY_EXCHANGE_PSK_ENABLED
-#endif /* !WOLFSSL_NO_TLS12 && WOLFSSL_STATIC_PSK */
-#if !defined(WOLFSSL_NO_TLS12) && (defined(HAVE_ECC) || \
-    defined(HAVE_CURVE25519) || defined(HAVE_CURVE448))
-__WPSA_EMIT__MBEDTLS_KEY_EXCHANGE_ECDHE_PSK_ENABLED
-#endif /* !WOLFSSL_NO_TLS12 && (HAVE_ECC || CURVE25519 || CURVE448) */
-#if defined(WOLFSSL_TLS13)
+/* TLS 1.3 PSK uses WOLFSSL_DEF_PSK_CIPHER, which internal.h sets by default */
+#if !defined(NO_PSK) && defined(WOLFSSL_TLS13) && \
+    defined(WOLFSSL_DEF_PSK_CIPHER)
 __WPSA_EMIT__MBEDTLS_SSL_TLS1_3_KEY_EXCHANGE_MODE_PSK_ENABLED
-#endif /* WOLFSSL_TLS13 */
-#endif /* !NO_PSK && a TLS 1.3 PSK suite */
+#endif /* !NO_PSK && WOLFSSL_TLS13 && WOLFSSL_DEF_PSK_CIPHER */
+/* BUILD_TLS_*, the suites wolfSSL offers */
+#include <wolfssl/internal.h>
+#if !defined(NO_PSK) && defined(BUILD_TLS_AES_128_GCM_SHA256)
+__WPSA_EMIT__MBEDTLS_SSL_TLS1_3_KEY_EXCHANGE_MODE_PSK_ENABLED
+#endif /* !NO_PSK && BUILD_TLS_AES_128_GCM_SHA256 */
+#if !defined(WOLFSSL_NO_TLS12)
+#if defined(BUILD_TLS_PSK_WITH_AES_128_CBC_SHA) || \
+    defined(BUILD_TLS_PSK_WITH_AES_256_CBC_SHA) || \
+    defined(BUILD_TLS_PSK_WITH_AES_128_CBC_SHA256) || \
+    defined(BUILD_TLS_PSK_WITH_AES_256_CBC_SHA384) || \
+    defined(BUILD_TLS_PSK_WITH_AES_128_GCM_SHA256) || \
+    defined(BUILD_TLS_PSK_WITH_AES_256_GCM_SHA384) || \
+    defined(BUILD_TLS_PSK_WITH_AES_128_CCM) || \
+    defined(BUILD_TLS_PSK_WITH_AES_256_CCM) || \
+    defined(BUILD_TLS_PSK_WITH_AES_128_CCM_8) || \
+    defined(BUILD_TLS_PSK_WITH_AES_256_CCM_8) || \
+    defined(BUILD_TLS_PSK_WITH_CHACHA20_POLY1305_SHA256) || \
+    defined(BUILD_TLS_PSK_WITH_NULL_SHA) || \
+    defined(BUILD_TLS_PSK_WITH_NULL_SHA256) || \
+    defined(BUILD_TLS_PSK_WITH_NULL_SHA384)
+__WPSA_EMIT__MBEDTLS_KEY_EXCHANGE_PSK_ENABLED
+#endif /* a TLS_PSK_WITH_* suite */
+#if defined(BUILD_TLS_ECDHE_PSK_WITH_AES_128_CBC_SHA256) || \
+    defined(BUILD_TLS_ECDHE_PSK_WITH_AES_128_GCM_SHA256) || \
+    defined(BUILD_TLS_ECDHE_PSK_WITH_CHACHA20_POLY1305_SHA256) || \
+    defined(BUILD_TLS_ECDHE_PSK_WITH_NULL_SHA256)
+__WPSA_EMIT__MBEDTLS_KEY_EXCHANGE_ECDHE_PSK_ENABLED
+#endif /* a TLS_ECDHE_PSK_WITH_* suite */
+#endif /* !WOLFSSL_NO_TLS12 */
 /* A TLS 1.3 ticket is signaled from wolfSSL's session cache callback */
 #if defined(HAVE_SESSION_TICKET) && defined(HAVE_EXT_CACHE) && \
     !defined(NO_SESSION_CACHE)

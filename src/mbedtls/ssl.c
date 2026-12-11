@@ -148,7 +148,11 @@ static int MbedSslCallErr(const mbedtls_ssl_context* ssl, int ret)
         { WC_NO_ERR_TRACE(SOCKET_PEER_CLOSED_E), MBEDTLS_ERR_SSL_CONN_EOF },
         { WC_NO_ERR_TRACE(UNKNOWN_ALPN_PROTOCOL_NAME_E),
             MBEDTLS_ERR_SSL_NO_APPLICATION_PROTOCOL },
-        { WC_NO_ERR_TRACE(NO_PEER_CERT), MBEDTLS_ERR_SSL_NO_CLIENT_CERTIFICATE }
+        { WC_NO_ERR_TRACE(NO_PEER_CERT),
+            MBEDTLS_ERR_SSL_NO_CLIENT_CERTIFICATE },
+        /* A server without a certificate, see MbedCertSetupCb() */
+        { WC_NO_ERR_TRACE(CLIENT_CERT_CB_ERROR),
+            MBEDTLS_ERR_SSL_HANDSHAKE_FAILURE }
     };
     int err = wolfSSL_get_error(ssl->ssl, ret);
     size_t i;
@@ -166,8 +170,7 @@ static int MbedSslCallErr(const mbedtls_ssl_context* ssl, int ret)
         return MBEDTLS_ERR_SSL_FATAL_ALERT_MESSAGE;
     }
     /* The server's PSK lookup rejected the client's identity */
-    if (err == WC_NO_ERR_TRACE(PSK_KEY_ERROR) &&
-            ssl->conf->endpoint == MBEDTLS_SSL_IS_SERVER) {
+    if (err == WC_NO_ERR_TRACE(PSK_KEY_ERROR) && ssl->psk_rejected) {
         return MBEDTLS_ERR_SSL_UNKNOWN_IDENTITY;
     }
     for (i = 0; i < XELEM_CNT(map); i++) {
@@ -730,18 +733,39 @@ static int MbedServerPsk(const mbedtls_ssl_config* conf)
     return MbedStaticPsk(conf) || conf->f_psk != NULL;
 }
 
+/* Ends the server's PSK lookup of the handshake */
+static void MbedPskLookupFree(mbedtls_ssl_context* ssl)
+{
+    if (ssl->psk_lookup != NULL) {
+        mbedtls_platform_zeroize(ssl->psk_lookup, MBEDTLS_PSK_MAX_LEN);
+        XFREE(ssl->psk_lookup, NULL, DYNAMIC_TYPE_SECRET);
+    }
+    ssl->psk_lookup = NULL;
+    ssl->psk_lookup_len = 0;
+    ssl->hs_psk_len = 0;
+    ssl->psk_rejected = 0;
+}
+
 #ifdef MBEDTLS_SSL_SRV_C
 /* Lets wolfSSL_new() make a server without a certificate in the CTX. The
  * handshake still fails without one, as without the callback, unless the
- * server has a PSK. */
+ * server has a PSK. In TLS 1.3, as in Mbed TLS, the client must then use a
+ * PSK. */
 static int MbedCertSetupCb(WOLFSSL* ssl, void* arg)
 {
     const mbedtls_ssl_context* s =
         (const mbedtls_ssl_context*)wolfSSL_GetIOReadCtx(ssl);
+    const int haveCert = MbedDerLoaded(ssl->buffers.certificate) &&
+        MbedDerLoaded(ssl->buffers.key);
 
     (void)arg;
-    return (MbedDerLoaded(ssl->buffers.certificate) &&
-        MbedDerLoaded(ssl->buffers.key)) || MbedServerPsk(s->conf);
+    if (!haveCert && IsAtLeastTLSv1_3(ssl->version) &&
+            !ssl->options.peerAuthGood) {
+        (void)SendAlert(ssl, alert_fatal, handshake_failure);
+        /* Not 0 or 1: wolfSSL fails without its own alert */
+        return 2;
+    }
+    return haveCert || MbedServerPsk(s->conf);
 }
 #endif /* MBEDTLS_SSL_SRV_C */
 
@@ -778,35 +802,65 @@ static unsigned int MbedPskClientCb(WOLFSSL* ssl, const char* hint,
 #endif /* MBEDTLS_SSL_CLI_C */
 
 #ifdef MBEDTLS_SSL_SRV_C
-/* As in Mbed TLS: the callback accepts the identity, else it must be the
- * config's. The PSK of mbedtls_ssl_set_hs_psk(), else the config's. 0
- * rejects the identity. */
-static unsigned int MbedPskServerCb(WOLFSSL* ssl, const char* identity,
-    unsigned char* key, unsigned int key_max_len)
+/* The identity of the handshake's lookup */
+static int MbedPskLookedUp(const mbedtls_ssl_context* s, const char* identity,
+    size_t len)
 {
-    mbedtls_ssl_context* s = (mbedtls_ssl_context*)wolfSSL_GetIOReadCtx(ssl);
+    return s->psk_lookup != NULL && s->psk_lookup_len == len &&
+        XMEMCMP(s->psk_lookup + MBEDTLS_PSK_MAX_LEN, identity, len) == 0;
+}
+
+/* As in Mbed TLS: the callback accepts the identity, else it must be the
+ * config's. Returns 0 when out of memory. */
+static int MbedPskLookup(mbedtls_ssl_context* s, const char* identity,
+    size_t len)
+{
     const mbedtls_ssl_config* conf = s->conf;
-    const size_t len = XSTRLEN(identity);
-    unsigned int keyLen;
     int ok;
 
-    s->hs_psk = key;
-    s->hs_psk_len = 0;
+    MbedPskLookupFree(s);
+    s->psk_lookup = (unsigned char*)XMALLOC(MBEDTLS_PSK_MAX_LEN + len, NULL,
+        DYNAMIC_TYPE_SECRET);
+    if (s->psk_lookup == NULL) {
+        return 0;
+    }
     if (conf->f_psk != NULL) {
+        s->in_psk_cb = 1;
         ok = conf->f_psk(conf->p_psk, s, (const unsigned char*)identity,
             len) == 0;
+        s->in_psk_cb = 0;
     }
     else {
         ok = len == conf->psk_identity_len &&
             ConstantCompare((const byte*)identity, conf->psk_identity,
                 (int)len) == 0;
     }
-    s->hs_psk = NULL;
-    keyLen = (unsigned int)s->hs_psk_len;
-    if (ok && keyLen == 0) {
-        keyLen = MbedPskCopy(conf, key, key_max_len);
+    XMEMCPY(s->psk_lookup + MBEDTLS_PSK_MAX_LEN, identity, len);
+    s->psk_lookup_len = len;
+    s->psk_rejected = !ok;
+    return 1;
+}
+
+/* The PSK of mbedtls_ssl_set_hs_psk(), else the config's. 0 rejects the
+ * identity. As in Mbed TLS, one lookup for an identity. */
+static unsigned int MbedPskServerCb(WOLFSSL* ssl, const char* identity,
+    unsigned char* key, unsigned int key_max_len)
+{
+    mbedtls_ssl_context* s = (mbedtls_ssl_context*)wolfSSL_GetIOReadCtx(ssl);
+    const size_t len = XSTRLEN(identity);
+
+    if (!MbedPskLookedUp(s, identity, len) &&
+            !MbedPskLookup(s, identity, len)) {
+        return 0;
     }
-    return ok ? keyLen : 0;
+    if (s->psk_rejected) {
+        return 0;
+    }
+    if (s->hs_psk_len == 0) {
+        return MbedPskCopy(s->conf, key, key_max_len);
+    }
+    XMEMCPY(key, s->psk_lookup, s->hs_psk_len);
+    return (unsigned int)s->hs_psk_len;
 }
 #endif /* MBEDTLS_SSL_SRV_C */
 
@@ -1471,6 +1525,7 @@ void mbedtls_ssl_free(mbedtls_ssl_context* ssl)
         MbedChainFree(ssl);
         mbedtls_x509_crt_free(&ssl->peer_cert);
         wolfSSL_free(ssl->ssl);
+        MbedPskLookupFree(ssl);
         XFREE(ssl->hostname, NULL, DYNAMIC_TYPE_DOMAIN);
         XMEMSET(ssl, 0, sizeof(*ssl));
     }
@@ -1568,26 +1623,41 @@ static int MbedSetVersion(WOLFSSL* ssl, const mbedtls_ssl_config* conf)
     return ret;
 }
 
+/* The suites of ids that the build has, in wolfSSL's bytes, without PSK suites
+ * when noPsk */
+static int MbedSuiteBytes(const int* ids, int noPsk, byte* suites, int sz)
+{
+    int len = 0;
+
+    for (; *ids != 0 && len + 2 <= sz; ids++) {
+        if (mbedtls_ssl_ciphersuite_from_id(*ids) != NULL && (!noPsk ||
+                !CipherRequires((byte)(*ids >> 8), (byte)*ids,
+                REQUIRES_PSK))) {
+            suites[len++] = (byte)(*ids >> 8);
+            suites[len++] = (byte)*ids;
+        }
+    }
+    return len;
+}
+
 /* After MbedSetVersion, which resets the suites */
 static int MbedSetSuites(WOLFSSL* ssl, const mbedtls_ssl_config* conf)
 {
     /* As in Mbed TLS, a client without a PSK offers no PSK suite */
     const int noPsk = conf->endpoint == MBEDTLS_SSL_IS_CLIENT &&
         !MbedStaticPsk(conf);
-    const int* ids = conf->ciphersuites;
     byte suites[WOLFSSL_MAX_SUITE_SZ];
-    int len = 0;
+    int len;
 
-    if (ids == NULL) {
+    if (conf->ciphersuites == NULL) {
         return 0;
     }
-    for (; *ids != 0 && len + 2 <= (int)sizeof(suites); ids++) {
-        if (noPsk && CipherRequires((byte)(*ids >> 8), (byte)*ids,
-                REQUIRES_PSK)) {
-            continue;
-        }
-        suites[len++] = (byte)(*ids >> 8);
-        suites[len++] = (byte)*ids;
+    len = MbedSuiteBytes(conf->ciphersuites, noPsk, suites,
+        (int)sizeof(suites));
+    /* A client with only PSK suites may set its PSK after setup */
+    if (len == 0) {
+        len = MbedSuiteBytes(conf->ciphersuites, 0, suites,
+            (int)sizeof(suites));
     }
     return MbedRet(wolfSSL_set_cipher_list_bytes(ssl, suites, len),
         MBEDTLS_ERR_SSL_BAD_INPUT_DATA);
@@ -1700,6 +1770,7 @@ static int MbedSslNew(mbedtls_ssl_context* ssl)
     }
     wolfSSL_free(ssl->ssl);
     ssl->ssl = NULL;
+    MbedPskLookupFree(ssl);
     ssl->state = MBEDTLS_SSL_HELLO_REQUEST;
     if (ret == 0) {
         ssl->ssl = wolfSSL_new(ssl->conf->ctx);
@@ -1885,18 +1956,17 @@ int mbedtls_ssl_set_hostname(mbedtls_ssl_context* ssl, const char* hostname)
 }
 
 #ifdef MBEDTLS_SSL_HANDSHAKE_WITH_PSK_ENABLED
-/* In the server's PSK callback only, where wolfSSL takes the PSK. Mbed TLS
- * takes it at any time during the handshake. */
+/* As in Mbed TLS, in the server's PSK callback only */
 int mbedtls_ssl_set_hs_psk(mbedtls_ssl_context* ssl,
     const unsigned char* psk, size_t psk_len)
 {
     WOLFSSL_ENTER("mbedtls_ssl_set_hs_psk");
 
-    if (ssl == NULL || ssl->hs_psk == NULL || psk == NULL || psk_len == 0 ||
+    if (ssl == NULL || !ssl->in_psk_cb || psk == NULL || psk_len == 0 ||
             psk_len > MBEDTLS_PSK_MAX_LEN) {
         return MBEDTLS_ERR_SSL_BAD_INPUT_DATA;
     }
-    XMEMCPY(ssl->hs_psk, psk, psk_len);
+    XMEMCPY(ssl->psk_lookup, psk, psk_len);
     ssl->hs_psk_len = psk_len;
     return 0;
 }

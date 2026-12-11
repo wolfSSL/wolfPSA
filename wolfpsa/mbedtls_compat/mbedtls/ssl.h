@@ -354,8 +354,13 @@ typedef struct mbedtls_ssl_context {
     int new_ticket; /* a TLS 1.3 ticket arrived, not yet returned from read */
     int reading; /* in mbedtls_ssl_read(), which a new ticket ends */
     int flushing; /* in mbedtls_ssl_flush_output(), which receives nothing */
-    unsigned char* hs_psk; /* wolfSSL's PSK buffer, while f_psk runs */
-    size_t hs_psk_len; /* set by mbedtls_ssl_set_hs_psk() */
+    /* A server's PSK lookup, kept for the handshake: the PSK, then the
+     * identity. wolfSSL asks again for each TLS 1.3 cipher suite. */
+    unsigned char* psk_lookup;
+    size_t psk_lookup_len; /* of the identity */
+    size_t hs_psk_len; /* set by mbedtls_ssl_set_hs_psk(), 0 for none */
+    int psk_rejected; /* the lookup rejected the identity */
+    int in_psk_cb; /* in f_psk, where mbedtls_ssl_set_hs_psk() applies */
     mbedtls_ssl_user_data_t user_data;
 } mbedtls_ssl_context;
 
