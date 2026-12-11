@@ -65,8 +65,12 @@ of the TF-PSA-Crypto parts that every build has. See
   wolfSSL's session cache (no `NO_SESSION_CACHE`), which wolfPSA's
   `user_settings.h` has. Without either, `mbedtls_ssl_conf_session_cache`
   keeps the callbacks but they are not called. Without `HAVE_EXT_CACHE`, a
-  server resumes TLS 1.2 sessions from wolfSSL's session cache instead. With
-  `NO_SESSION_CACHE`, a server does not resume by session ID.
+  server resumes TLS 1.2 sessions from wolfSSL's session cache instead. A
+  server that verifies client certificates then reports
+  `MBEDTLS_X509_BADCERT_MISSING` for a resumed session, even when, with
+  `SESSION_CERTS`, `mbedtls_ssl_get_peer_cert` returns the client's
+  certificate. With `NO_SESSION_CACHE`, a server does not resume by session
+  ID.
 - `MBEDTLS_SSL_KEEP_PEER_CERTIFICATE` is defined with TLS, but
   `mbedtls_ssl_get_peer_cert` returns NULL after a resumed handshake unless
   wolfSSL has `SESSION_CERTS`, which wolfPSA's `user_settings.h` leaves out.
@@ -380,7 +384,13 @@ TLS:
 - The stock cache keeps each session as `mbedtls_ssl_session_save` writes
   it. When full, it replaces the entry set longest ago; Mbed TLS replaces
   the one with the oldest time, in seconds, which can differ for entries
-  set within the same second.
+  set within the same second. Each get and set frees the expired entries,
+  which Mbed TLS keeps until it replaces them.
+- As wolfSSL does with its own cache, a server removes a session from the
+  stock cache when its connection ends with a fatal alert, so that it is
+  not resumed, as RFC 5246 asks. Mbed TLS keeps it. A cache of the
+  application's own callbacks keeps it too, having no callback to remove
+  it.
 - A TLS 1.3 client keeps each ticket, even when `mbedtls_ssl_read` does not
   return it (the Mbed TLS 3.6 default), so a session from
   `mbedtls_ssl_get_session` after a ticket arrived resumes with it. Mbed TLS
@@ -710,11 +720,12 @@ runs these against `libwolfpsa.a`. Each is also a target of its own;
   (`test/mbedtls_compat/client-tls-mbedtls.c`) and Mbed TLS's sample
   programs, built unchanged. The clients run against the wolfSSL example
   server and the servers against the wolfSSL example client and
-  `ssl_client1`. `load_roots` and `crl_app` need neither. `ssl_server`
-  resumes the example client's TLS 1.2 session from its session cache. With
-  `MBEDTLS_THREADING_C=1`, `ssl_pthread_server` serves clients at the same
-  time, then resumes one from the cache they share. `udp_proxy` forwards
-  DTLS between the wolfSSL example client and server.
+  `ssl_client1`. `load_roots` and `crl_app` need neither. With
+  `MBEDTLS_SSL_CACHE_C`, `ssl_server` resumes the example client's TLS 1.2
+  session from its session cache. With `MBEDTLS_THREADING_C=1`,
+  `ssl_pthread_server` serves clients at the same time, then, with the
+  cache, resumes one from the cache they share. `udp_proxy` forwards DTLS
+  between the wolfSSL example client and server.
 - `mbedtls-compat-suite`: Mbed TLS's TLS unit tests, the cases that test
   the public API (below).
 

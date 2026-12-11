@@ -56,6 +56,7 @@
 #include <wolfssl/wolfcrypt/asn.h>
 #include <wolfpsa/psa_engine.h>
 #include <mbedtls/net_sockets.h>
+#include <mbedtls/ssl_cache.h>
 #include "mbedtls_compat_internal.h"
 #include "psa_tf_psa_internal.h"
 
@@ -998,10 +999,9 @@ static int MbedNewSessionCb(WOLFSSL* ssl, WOLFSSL_SESSION* session)
 #endif /* MBEDTLS_SSL_SESSION_TICKETS && MBEDTLS_SSL_CLI_C && TLS1_3 */
 
 #if defined(MBEDTLS_SSL_SRV_C) && defined(MBEDTLS_SSL_CACHE_C)
-/* The server's cipher suites have the session's */
-static int MbedSuiteAllowed(const WOLFSSL* ssl, const WOLFSSL_SESSION* session)
+/* suites have the session's cipher suite */
+static int MbedSuiteIn(const Suites* suites, const WOLFSSL_SESSION* session)
 {
-    const Suites* suites = WOLFSSL_SUITES(ssl);
     word16 i;
 
     for (i = 0; suites != NULL && i + 1 < suites->suiteSz; i += 2) {
@@ -1013,7 +1013,8 @@ static int MbedSuiteAllowed(const WOLFSSL* ssl, const WOLFSSL_SESSION* session)
     return 0;
 }
 
-/* As in Mbed TLS: TLS 1.2, from the config's cache, with a suite it allows */
+/* As in Mbed TLS: TLS 1.2, from the config's cache, with a suite that the
+ * server allows and the client offers */
 static WOLFSSL_SESSION* MbedCacheGetCb(WOLFSSL* ssl, const unsigned char* id,
     int idLen, int* copy)
 {
@@ -1029,7 +1030,8 @@ static WOLFSSL_SESSION* MbedCacheGetCb(WOLFSSL* ssl, const unsigned char* id,
     mbedtls_ssl_session_init(&session);
     if (conf->f_get_cache(conf->p_cache, id, (size_t)idLen, &session) != 0 ||
             session.session == NULL ||
-            !MbedSuiteAllowed(ssl, session.session)) {
+            !MbedSuiteIn(WOLFSSL_SUITES(ssl), session.session) ||
+            !MbedSuiteIn(ssl->clSuites, session.session)) {
         mbedtls_ssl_session_free(&session);
         return NULL;
     }
@@ -1053,6 +1055,21 @@ static int MbedCacheSetCb(WOLFSSL* ssl, WOLFSSL_SESSION* session)
     s->cache_session = session;
     /* Keeps the reference wolfSSL took for the call */
     return 1;
+}
+
+/* As wolfSSL does with its own cache, a session ended by a fatal alert is
+ * not resumed. Only the stock cache can remove it. */
+static void MbedCacheRemoveCb(WOLFSSL_CTX* ctx, WOLFSSL_SESSION* session)
+{
+    /* Set by mbedtls_ssl_config_defaults() */
+    const mbedtls_ssl_config* conf = (ctx == NULL) ? NULL :
+        (const mbedtls_ssl_config*)ctx->certSetupCbArg;
+
+    if (conf != NULL && conf->f_get_cache == mbedtls_ssl_cache_get &&
+            session->sessionIDSz > 0) {
+        (void)mbedtls_ssl_cache_remove(conf->p_cache, session->sessionID,
+            session->sessionIDSz);
+    }
 }
 #endif /* MBEDTLS_SSL_SRV_C && MBEDTLS_SSL_CACHE_C */
 
@@ -1151,12 +1168,14 @@ int mbedtls_ssl_config_defaults(mbedtls_ssl_config* conf,
     MbedCtxTickets(conf->ctx, endpoint);
 #ifdef MBEDTLS_SSL_SRV_C
     if (endpoint == MBEDTLS_SSL_IS_SERVER) {
-        wolfSSL_CTX_set_cert_cb(conf->ctx, MbedCertSetupCb, NULL);
+        /* conf for MbedCacheRemoveCb(), which has only the CTX */
+        wolfSSL_CTX_set_cert_cb(conf->ctx, MbedCertSetupCb, conf);
     #ifdef MBEDTLS_SSL_CACHE_C
         (void)wolfSSL_CTX_set_session_cache_mode(conf->ctx,
             WOLFSSL_SESS_CACHE_NO_INTERNAL);
         wolfSSL_CTX_sess_set_get_cb(conf->ctx, MbedCacheGetCb);
         wolfSSL_CTX_sess_set_new_cb(conf->ctx, MbedCacheSetCb);
+        wolfSSL_CTX_sess_set_remove_cb(conf->ctx, MbedCacheRemoveCb);
     #endif /* MBEDTLS_SSL_CACHE_C */
     }
 #endif /* MBEDTLS_SSL_SRV_C */

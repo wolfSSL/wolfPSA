@@ -3921,8 +3921,8 @@ static int CacheTls13(void)
 }
 #endif /* MBEDTLS_SSL_PROTO_TLS1_3 */
 
-/* As in Mbed TLS, not resumed with a suite the config no longer has */
-static int CacheSuiteRemoved(void)
+/* As in Mbed TLS, not resumed with a suite p's config no longer has */
+static int CacheSuiteChanged(Peer* p)
 {
     static const int before[] = {
         MBEDTLS_TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384, 0
@@ -3938,13 +3938,48 @@ static int CacheSuiteRemoved(void)
     mbedtls_ssl_session_init(&session);
     ok = CachePeers(&c, MBEDTLS_SSL_VERSION_TLS1_2);
     if (ok) {
-        mbedtls_ssl_conf_ciphersuites(&srv.conf, before);
+        mbedtls_ssl_conf_ciphersuites(&p->conf, before);
         ok = Connected() && mbedtls_ssl_get_session(&cli.ssl, &session) == 0;
     }
     if (ok) {
-        mbedtls_ssl_conf_ciphersuites(&srv.conf, after);
+        mbedtls_ssl_conf_ciphersuites(&p->conf, after);
         ok = Reconnect(&session) == 0 && c.gets == 1 && c.found &&
             mbedtls_ssl_get_ciphersuite_id_from_ssl(&srv.ssl) == after[0];
+    }
+    mbedtls_ssl_session_free(&session);
+    PeerFree(&cli);
+    PeerFree(&srv);
+    return ok;
+}
+
+static int CacheSuiteRemoved(void)
+{
+    return CacheSuiteChanged(&srv);
+}
+
+static int CacheSuiteNotOffered(void)
+{
+    return CacheSuiteChanged(&cli);
+}
+
+/* A fatal alert removes the session from the stock cache */
+static int CacheFatalAlert(void)
+{
+    mbedtls_ssl_session session;
+    int ok;
+
+    mbedtls_ssl_session_init(&session);
+    ok = PeersVersion(MBEDTLS_SSL_VERSION_TLS1_2);
+    if (ok) {
+        mbedtls_ssl_conf_session_cache(&srv.conf, &srv.cache,
+            mbedtls_ssl_cache_get, mbedtls_ssl_cache_set);
+        ok = Connected() && mbedtls_ssl_get_session(&cli.ssl, &session) == 0 &&
+            CacheCount(&srv.cache) == 1 &&
+            mbedtls_ssl_send_alert_message(&srv.ssl,
+                MBEDTLS_SSL_ALERT_LEVEL_FATAL,
+                MBEDTLS_SSL_ALERT_MSG_INTERNAL_ERROR) == 0 &&
+            CacheCount(&srv.cache) == 0 && Reconnect(&session) == 0 &&
+            CacheCount(&srv.cache) == 1;
     }
     mbedtls_ssl_session_free(&session);
     PeerFree(&cli);
@@ -4105,7 +4140,8 @@ static int CacheNoMemory(void)
 }
 
 #ifdef MBEDTLS_HAVE_TIME
-/* Expired entries are not got and are replaced first. 0 never expires. */
+/* Expired entries are not got, and each get or set frees them all.
+ * 0 never expires. */
 static int CacheTimeout(void)
 {
     mbedtls_ssl_cache_context cache;
@@ -4122,14 +4158,21 @@ static int CacheTimeout(void)
     if (ok) {
         CacheExpire(&cache);
         ok = CacheGetId(&cache, 1) == MBEDTLS_ERR_SSL_CACHE_ENTRY_NOT_FOUND &&
-            CacheSetId(&cache, 3, &session) == 0 && CacheCount(&cache) == 2 &&
-            CacheGetId(&cache, 3) == 0;
+            CacheCount(&cache) == 0 &&
+            CacheSetId(&cache, 3, &session) == 0 &&
+            CacheSetId(&cache, 4, &session) == 0;
+    }
+    if (ok) {
+        CacheExpire(&cache);
+        ok = CacheSetId(&cache, 5, &session) == 0 && CacheCount(&cache) == 1 &&
+            CacheGetId(&cache, 5) == 0;
     }
     if (ok) {
         mbedtls_ssl_cache_set_timeout(&cache, -1);
         CacheExpire(&cache);
         ok = mbedtls_ssl_cache_get_timeout(&cache) == 0 &&
-            CacheGetId(&cache, 2) == 0 && CacheGetId(&cache, 3) == 0;
+            CacheSetId(&cache, 6, &session) == 0 && CacheCount(&cache) == 2 &&
+            CacheGetId(&cache, 5) == 0 && CacheGetId(&cache, 6) == 0;
     }
     mbedtls_ssl_session_free(&session);
     mbedtls_ssl_cache_free(&cache);
@@ -6433,6 +6476,9 @@ static const struct {
 #endif /* MBEDTLS_SSL_PROTO_TLS1_3 */
     { "session cache, suite removed from the config, not resumed",
         CacheSuiteRemoved },
+    { "session cache, suite the client does not offer, not resumed",
+        CacheSuiteNotOffered },
+    { "session cache, removed after a fatal alert", CacheFatalAlert },
 #ifdef MBEDTLS_SSL_PROTO_TLS1_2
     { "session cache, set once the last flight is sent", CacheSetWhenSent },
     { "session cache, not set when the last flight fails", CacheSendFailed },
