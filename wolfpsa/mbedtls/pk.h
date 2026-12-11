@@ -78,12 +78,14 @@ typedef struct mbedtls_pk_context {
     size_t pub_len;
     size_t bits;
     int type;
+    psa_key_type_t psa_type;
 } mbedtls_pk_context;
 
 /* The supported subset of MBEDTLS_PK_C and MBEDTLS_PK_PARSE_C */
 void mbedtls_pk_init(mbedtls_pk_context* ctx);
 void mbedtls_pk_free(mbedtls_pk_context* ctx);
 size_t mbedtls_pk_get_bitlen(const mbedtls_pk_context* ctx);
+psa_key_type_t mbedtls_pk_get_key_type(const mbedtls_pk_context* ctx);
 int mbedtls_pk_parse_key(mbedtls_pk_context* ctx, const unsigned char* key,
     size_t keylen, const unsigned char* pwd, size_t pwdlen);
 int mbedtls_pk_parse_public_key(mbedtls_pk_context* ctx,

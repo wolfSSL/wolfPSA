@@ -214,6 +214,12 @@ static int ParseKeyFile(mbedtls_pk_context* pk, const char* file)
     return mbedtls_pk_parse_keyfile(pk, file, NULL);
 }
 
+static int ParseKey(mbedtls_pk_context* pk, const char* file, int pub)
+{
+    return pub ? mbedtls_pk_parse_public_keyfile(pk, file) :
+        mbedtls_pk_parse_keyfile(pk, file, NULL);
+}
+
 static void Parse(const ParseCase* cases, size_t count, ParseFile parse,
     const char* label)
 {
@@ -262,6 +268,42 @@ static void CanDo(void)
     mbedtls_pk_free(&pk);
 }
 
+/* The PSA key type of each kind of key */
+static void KeyType(void)
+{
+    static const struct {
+        const char* file;
+        int pub;
+        psa_key_type_t type;
+    } cases[] = {
+        { "server2.key", 0, PSA_KEY_TYPE_RSA_KEY_PAIR },
+        { RSA_PUB, 1, PSA_KEY_TYPE_RSA_PUBLIC_KEY },
+        { EC_KEY, 0, PSA_KEY_TYPE_ECC_KEY_PAIR(PSA_ECC_FAMILY_SECP_R1) },
+        { EC_PUB, 1, PSA_KEY_TYPE_ECC_PUBLIC_KEY(PSA_ECC_FAMILY_SECP_R1) },
+        { X25519_PUB, 1,
+            PSA_KEY_TYPE_ECC_PUBLIC_KEY(PSA_ECC_FAMILY_MONTGOMERY) },
+        { "ec_x448_pub.der", 1,
+            PSA_KEY_TYPE_ECC_PUBLIC_KEY(PSA_ECC_FAMILY_MONTGOMERY) },
+#if defined(TEST_MLDSA) && !defined(WOLFSSL_NO_ML_DSA_87)
+        /* As many bits as P-256 */
+        { MLDSA("mldsa87_priv-only.der"), 0, PSA_KEY_TYPE_ML_DSA_KEY_PAIR },
+        { MLDSA("mldsa87_pub-spki.der"), 1, PSA_KEY_TYPE_ML_DSA_PUBLIC_KEY },
+#endif /* TEST_MLDSA && !WOLFSSL_NO_ML_DSA_87 */
+        { "ec_224_prv.pem", 0, PSA_KEY_TYPE_NONE }
+    };
+    mbedtls_pk_context pk;
+    char name[256];
+    size_t i;
+
+    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        (void)snprintf(name, sizeof(name), "get_key_type %s", cases[i].file);
+        mbedtls_pk_init(&pk);
+        (void)ParseKey(&pk, cases[i].file, cases[i].pub);
+        Check(mbedtls_pk_get_key_type(&pk) == cases[i].type, name);
+        mbedtls_pk_free(&pk);
+    }
+}
+
 /* The file in buf, with room for a byte after it */
 static size_t ReadFile(const char* file, unsigned char* buf, size_t size)
 {
@@ -277,7 +319,7 @@ static size_t ReadFile(const char* file, unsigned char* buf, size_t size)
 }
 
 #if defined(TEST_MLDSA) && !defined(WOLFSSL_NO_ML_DSA_44)
-/* ML-DSA keys are not written or used through PSA */
+/* ML-DSA keys are not used through PSA, and private keys are not written */
 static void MlDsaUnused(void)
 {
     mbedtls_pk_context pk;
@@ -289,13 +331,19 @@ static void MlDsaUnused(void)
     Check(mbedtls_pk_parse_public_keyfile(&pk, MLDSA_PUB) == 0 &&
         mbedtls_pk_can_do_psa(&pk, PSA_ALG_ML_DSA,
             PSA_KEY_USAGE_VERIFY_MESSAGE) == 0 &&
-#if defined(MBEDTLS_PK_WRITE_C)
-        mbedtls_pk_write_pubkey_der(&pk, buf, sizeof(buf)) ==
-            MBEDTLS_ERR_PK_FEATURE_UNAVAILABLE &&
-#endif /* MBEDTLS_PK_WRITE_C */
         mbedtls_pk_can_do_psa(&pk, PSA_ALG_ECDSA(PSA_ALG_SHA_256),
-            PSA_KEY_USAGE_VERIFY_HASH) == 0, "ML-DSA key not written or used");
+            PSA_KEY_USAGE_VERIFY_HASH) == 0, "ML-DSA key not used");
     mbedtls_pk_free(&pk);
+#if defined(MBEDTLS_PK_WRITE_C)
+    Check(mbedtls_pk_parse_keyfile(&pk, MLDSA("mldsa44_priv-only.der"),
+            NULL) == 0 &&
+        mbedtls_pk_write_key_der(&pk, buf, sizeof(buf)) ==
+            MBEDTLS_ERR_PK_FEATURE_UNAVAILABLE &&
+        mbedtls_pk_write_pubkey_der(&pk, buf, sizeof(buf)) ==
+            MBEDTLS_ERR_PK_FEATURE_UNAVAILABLE,
+        "ML-DSA private key not written");
+    mbedtls_pk_free(&pk);
+#endif /* MBEDTLS_PK_WRITE_C */
 }
 
 /* An ML-DSA SubjectPublicKeyInfo fills the buffer */
@@ -319,6 +367,29 @@ static void MlDsaDer(void)
         "ML-DSA public key with a short SEQUENCE");
     mbedtls_pk_free(&pk);
 }
+
+#if defined(MBEDTLS_PK_WRITE_C) && defined(MBEDTLS_BASE64_C)
+/* An ML-DSA public key written as PEM parses back to the same key */
+static void MlDsaPem(void)
+{
+    unsigned char spki[2048];
+    unsigned char pem[4096];
+    size_t len = ReadFile(MLDSA_PUB, spki, sizeof(spki));
+    mbedtls_pk_context pk;
+    int ok;
+
+    mbedtls_pk_init(&pk);
+    ok = len > 0 && mbedtls_pk_parse_public_key(&pk, spki, len) == 0 &&
+        mbedtls_pk_write_pubkey_pem(&pk, pem, sizeof(pem)) == 0;
+    mbedtls_pk_free(&pk);
+    Check(ok && mbedtls_pk_parse_public_key(&pk, pem,
+            strlen((const char*)pem) + 1) == 0 &&
+        mbedtls_pk_get_key_type(&pk) == PSA_KEY_TYPE_ML_DSA_PUBLIC_KEY &&
+        pk.pub_len == len && memcmp(pk.pub, spki, len) == 0,
+        "ML-DSA public key PEM");
+    mbedtls_pk_free(&pk);
+}
+#endif /* MBEDTLS_PK_WRITE_C && MBEDTLS_BASE64_C */
 #endif /* TEST_MLDSA && !WOLFSSL_NO_ML_DSA_44 */
 
 /* The context has PKCS #8 DER from PKCS #8 PEM, and SubjectPublicKeyInfo
@@ -390,8 +461,10 @@ static void BadInput(void)
         PSA_ERROR_INVALID_ARGUMENT, "parse_public_key NULL");
     Check(mbedtls_pk_parse_public_key(&pk, rsaPss, sizeof(rsaPss)) ==
         MBEDTLS_ERR_PK_UNKNOWN_PK_ALG, "RSASSA-PSS public key");
-    Check(mbedtls_pk_get_bitlen(&pk) == 0 && mbedtls_pk_get_bitlen(NULL) == 0,
-        "get_bitlen without a key");
+    Check(mbedtls_pk_get_bitlen(&pk) == 0 && mbedtls_pk_get_bitlen(NULL) == 0 &&
+        mbedtls_pk_get_key_type(&pk) == PSA_KEY_TYPE_NONE &&
+        mbedtls_pk_get_key_type(NULL) == PSA_KEY_TYPE_NONE,
+        "get_bitlen and get_key_type without a key");
     Check(mbedtls_pk_parse_keyfile(&pk, "server2.key", NULL) == 0 &&
         mbedtls_pk_parse_keyfile(&pk, "server5.key", NULL) ==
             PSA_ERROR_INVALID_ARGUMENT &&
@@ -442,6 +515,12 @@ static const struct {
     { "ec_521_short_prv.der", 0 },
     /* Not in TF-PSA-Crypto's cases */
     { CERT("ca-ecc384-key.der"), 0 },
+#if defined(TEST_MLDSA) && !defined(WOLFSSL_NO_ML_DSA_44)
+    { MLDSA_PUB, 1 },
+#endif /* TEST_MLDSA && !WOLFSSL_NO_ML_DSA_44 */
+#if defined(TEST_MLDSA) && !defined(WOLFSSL_NO_ML_DSA_87)
+    { MLDSA("mldsa87_pub-spki.der"), 1 },
+#endif /* TEST_MLDSA && !WOLFSSL_NO_ML_DSA_87 */
 #if defined(MBEDTLS_BASE64_C)
     { "server1.pubkey", 1 },
     { "rsa4096_pub.pem", 1 },
@@ -485,29 +564,16 @@ static const struct {
 #endif /* MBEDTLS_BASE64_C */
 };
 
-static int ParseKey(mbedtls_pk_context* pk, const char* file, int pub)
+/* Each buffer size to len + 2, as TF-PSA-Crypto's pk_write_check_context() */
+static int WriteCheckBuf(const mbedtls_pk_context* pk, int pub, int der,
+    const unsigned char* exp, size_t len)
 {
-    return pub ? mbedtls_pk_parse_public_keyfile(pk, file) :
-        mbedtls_pk_parse_keyfile(pk, file, NULL);
-}
-
-/* As TF-PSA-Crypto's pk_write_check_context(), each buffer size up to two
- * bytes more than the file needs. DER is at the end of the buffer. PEM has
- * a NUL after it, and the rest of the buffer is zeroed. */
-static int WriteCheck(const mbedtls_pk_context* pk, int pub, const char* file)
-{
-    static unsigned char exp[4096];
-    int der = strstr(file, ".der") != NULL;
-    size_t len = ReadFile(file, exp, sizeof(exp));
     unsigned char* buf;
     size_t size;
     size_t i;
     int ret;
     int ok = len > 0;
 
-    if (!der) {
-        exp[len++] = '\0';
-    }
     for (size = 1; ok && size <= len + 2; size++) {
         buf = (unsigned char*)malloc(size);
         ret = (buf == NULL) ? -1 : writers[pub][der](pk, buf, size);
@@ -529,6 +595,19 @@ static int WriteCheck(const mbedtls_pk_context* pk, int pub, const char* file)
         free(buf);
     }
     return ok;
+}
+
+/* The file, with a NUL after PEM */
+static int WriteCheck(const mbedtls_pk_context* pk, int pub, const char* file)
+{
+    static unsigned char exp[4096];
+    int der = strstr(file, ".der") != NULL;
+    size_t len = ReadFile(file, exp, sizeof(exp));
+
+    if (len > 0 && !der) {
+        exp[len++] = '\0';
+    }
+    return WriteCheckBuf(pk, pub, der, exp, len);
 }
 
 static void Write(void)
@@ -582,6 +661,14 @@ static void WriteCert(void)
             WriteCheck(&crt.pk, 1, certs[i].file), name);
         mbedtls_x509_crt_free(&crt);
     }
+#if defined(TEST_MLDSA) && !defined(WOLFSSL_NO_ML_DSA_44)
+    /* No file has the key of an ML-DSA certificate */
+    mbedtls_x509_crt_init(&crt);
+    Check(mbedtls_x509_crt_parse_file(&crt, MLDSA("mldsa44-cert.der")) == 0 &&
+        WriteCheckBuf(&crt.pk, 1, 1, crt.pk_raw.p, crt.pk_raw.len),
+        "write the SubjectPublicKeyInfo of mldsa44-cert.der");
+    mbedtls_x509_crt_free(&crt);
+#endif /* TEST_MLDSA && !WOLFSSL_NO_ML_DSA_44 */
 }
 #endif /* MBEDTLS_X509_CRT_PARSE_C */
 
@@ -596,9 +683,13 @@ static void WriteErrors(void)
     } pubKeys[] = {
         { RSA_PUB, PSA_ERROR_INVALID_HANDLE },
         { EC_PUB, PSA_ERROR_NOT_SUPPORTED },
+#if defined(TEST_MLDSA) && !defined(WOLFSSL_NO_ML_DSA_44)
+        /* TF-PSA-Crypto has no ML-DSA keys */
+        { MLDSA_PUB, MBEDTLS_ERR_PK_FEATURE_UNAVAILABLE },
+#endif /* TEST_MLDSA && !WOLFSSL_NO_ML_DSA_44 */
         { X25519_PUB, PSA_ERROR_NOT_SUPPORTED }
     };
-    unsigned char buf[1024];
+    unsigned char buf[2048];
     mbedtls_pk_context pk;
     size_t i;
     size_t j;
@@ -659,9 +750,13 @@ int main(void)
     Parse(publicCases, sizeof(publicCases) / sizeof(publicCases[0]),
         mbedtls_pk_parse_public_keyfile, "parse_public_keyfile");
     CanDo();
+    KeyType();
 #if defined(TEST_MLDSA) && !defined(WOLFSSL_NO_ML_DSA_44)
     MlDsaUnused();
     MlDsaDer();
+#if defined(MBEDTLS_PK_WRITE_C) && defined(MBEDTLS_BASE64_C)
+    MlDsaPem();
+#endif /* MBEDTLS_PK_WRITE_C && MBEDTLS_BASE64_C */
 #endif /* TEST_MLDSA && !WOLFSSL_NO_ML_DSA_44 */
     KeyDer();
     BadInput();

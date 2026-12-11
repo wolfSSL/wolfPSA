@@ -111,6 +111,11 @@ size_t mbedtls_pk_get_bitlen(const mbedtls_pk_context* ctx)
     return (ctx == NULL) ? 0 : ctx->bits;
 }
 
+psa_key_type_t mbedtls_pk_get_key_type(const mbedtls_pk_context* ctx)
+{
+    return (ctx == NULL) ? PSA_KEY_TYPE_NONE : ctx->psa_type;
+}
+
 int wolfPSA_MbedRet(int wcRet, int err)
 {
     if (wcRet == 0) {
@@ -204,6 +209,7 @@ static int PkRsaDecode(mbedtls_pk_context* ctx, int pub)
     }
     if (ret == 0) {
         ctx->bits = (size_t)mp_count_bits(&rsa->n);
+        ctx->psa_type = PSA_KEY_TYPE_RSA_PUBLIC_KEY;
     }
     wc_DeleteRsaKey(rsa, &rsa);
     return ret;
@@ -211,13 +217,20 @@ static int PkRsaDecode(mbedtls_pk_context* ctx, int pub)
 #endif /* !NO_RSA */
 
 #ifdef HAVE_ECC
-extern size_t wc_psa_get_ecc_curve_bits(int curve_id);
+extern size_t wc_psa_get_ecc_curve_bits(int curve_id,
+    psa_ecc_family_t* family);
 
-/* The size of the key's curve, if the PSA engine has the curve */
-static int PkEccBits(const ecc_key* ecc, size_t* bits)
+/* The size and type of the key's curve, if the PSA engine has the curve */
+static int PkEccType(mbedtls_pk_context* ctx, const ecc_key* ecc)
 {
-    *bits = wc_psa_get_ecc_curve_bits(ecc->dp->id);
-    return (*bits == 0) ? MBEDTLS_ERR_PK_UNKNOWN_NAMED_CURVE : 0;
+    psa_ecc_family_t family = 0;
+
+    ctx->bits = wc_psa_get_ecc_curve_bits(ecc->dp->id, &family);
+    if (ctx->bits == 0) {
+        return MBEDTLS_ERR_PK_UNKNOWN_NAMED_CURVE;
+    }
+    ctx->psa_type = PSA_KEY_TYPE_ECC_PUBLIC_KEY(family);
+    return 0;
 }
 
 static int PkEccDecode(mbedtls_pk_context* ctx, int pub)
@@ -236,7 +249,7 @@ static int PkEccDecode(mbedtls_pk_context* ctx, int pub)
         wc_EccPrivateKeyDecode(der, &idx, ecc, len);
     ret = PkDecodeRet(ret, idx, len);
     if (ret == 0) {
-        ret = PkEccBits(ecc, &ctx->bits);
+        ret = PkEccType(ctx, ecc);
     }
     wc_ecc_key_free(ecc);
     return ret;
@@ -261,6 +274,7 @@ static int PkX25519Decode(mbedtls_pk_context* ctx, int pub)
     ret = PkDecodeRet(ret, idx, len);
     if (ret == 0) {
         ctx->bits = 255;
+        ctx->psa_type = PSA_KEY_TYPE_ECC_PUBLIC_KEY(PSA_ECC_FAMILY_MONTGOMERY);
     }
     wc_curve25519_delete(x25519, &x25519);
     return ret;
@@ -285,6 +299,7 @@ static int PkX448Decode(mbedtls_pk_context* ctx, int pub)
     ret = PkDecodeRet(ret, idx, len);
     if (ret == 0) {
         ctx->bits = 448;
+        ctx->psa_type = PSA_KEY_TYPE_ECC_PUBLIC_KEY(PSA_ECC_FAMILY_MONTGOMERY);
     }
     wc_curve448_delete(x448, &x448);
     return ret;
@@ -341,6 +356,7 @@ static int PkMlDsaDecode(mbedtls_pk_context* ctx, int pub)
     ret = PkDecodeRet(ret, pub ? len : idx, len);
     if (ret == 0) {
         ctx->bits = wolfpsa_mldsa_level_to_bits(level);
+        ctx->psa_type = PSA_KEY_TYPE_ML_DSA_PUBLIC_KEY;
         ret = (ctx->bits == 0) ? MBEDTLS_ERR_PK_KEY_INVALID_FORMAT : 0;
     }
     wc_MlDsaKey_Delete(mldsa, &mldsa);
@@ -373,7 +389,7 @@ static const struct {
     { PK_TYPE_NONE, PK_TYPE_NONE, NULL }
 };
 
-/* ctx's type and bits, from its private key or with pub its public key */
+/* ctx's types and bits, from its private key or with pub its public key */
 static int PkCheck(mbedtls_pk_context* ctx, int pub)
 {
     int ret = MBEDTLS_ERR_PK_KEY_INVALID_FORMAT;
@@ -389,6 +405,11 @@ static int PkCheck(mbedtls_pk_context* ctx, int pub)
     }
     if (ret == 0) {
         ctx->type = type;
+        /* The decoders set the public key type */
+        if (!pub) {
+            ctx->psa_type =
+                PSA_KEY_TYPE_KEY_PAIR_OF_PUBLIC_KEY(ctx->psa_type);
+        }
     }
     return ret;
 }
@@ -743,6 +764,24 @@ static int PkX448ToDer(const mbedtls_pk_context* ctx, int form, byte** der,
 }
 #endif /* PK_WRITE_X448 */
 
+#ifdef PK_MLDSA
+/* The SubjectPublicKeyInfo that PkMlDsaDecode() checked */
+static int PkMlDsaToDer(const mbedtls_pk_context* ctx, int form, byte** der,
+    word32* derLen)
+{
+    if (form != PK_FORM_SPKI) {
+        return NOT_COMPILED_IN;
+    }
+    *der = (byte*)XMALLOC(ctx->pub_len, NULL, DYNAMIC_TYPE_PRIVATE_KEY);
+    if (*der == NULL) {
+        return MEMORY_E;
+    }
+    XMEMCPY(*der, ctx->pub, ctx->pub_len);
+    *derLen = (word32)ctx->pub_len;
+    return 0;
+}
+#endif /* PK_MLDSA */
+
 typedef struct {
     int type;
     size_t bits; /* 0 for any */
@@ -776,6 +815,10 @@ static const PkWriter pkWriters[] = {
     { PK_TYPE_MONTGOMERY_PUBLIC, 448, PkX448ToDer, PSA_ERROR_NOT_SUPPORTED,
         NULL, NULL },
 #endif /* PK_WRITE_X448 */
+#ifdef PK_MLDSA
+    { PK_TYPE_MLDSA_PUBLIC, 0, PkMlDsaToDer,
+        MBEDTLS_ERR_PK_FEATURE_UNAVAILABLE, NULL, NULL },
+#endif /* PK_MLDSA */
 };
 
 /* ctx's key as form, in a new buffer *der that PkFreeDer() frees */
