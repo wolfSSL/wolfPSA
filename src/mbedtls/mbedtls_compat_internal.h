@@ -26,6 +26,16 @@
 
 #include <stddef.h>
 #include <wolfssl/wolfcrypt/types.h>
+#include <mbedtls/threading.h>
+
+/* A context's mutex with MBEDTLS_THREADING_C. MBED_LOCK() is 0 on success. */
+#ifdef MBEDTLS_THREADING_C
+#define MBED_LOCK(m)   mbedtls_mutex_lock(m)
+#define MBED_UNLOCK(m) (void)mbedtls_mutex_unlock(m)
+#else
+#define MBED_LOCK(m)   0
+#define MBED_UNLOCK(m) WC_DO_NOTHING
+#endif /* MBEDTLS_THREADING_C */
 
 enum {
     MBED_IO_RECV = 0,
