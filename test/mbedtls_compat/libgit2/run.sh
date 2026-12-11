@@ -1,13 +1,17 @@
 #!/bin/sh
 # Runs libgit2's online tests, <libgit2_tests>, as libgit2's CI does: the
 # online suites, then online::customcert alone, as it changes global state,
-# each run tried up to 5 times. First curl, on the system's TLS library,
-# checks the servers in servers.txt. A suite with a server curl cannot
-# connect to is skipped, so that a server that is down does not fail the run.
+# each run tried up to 5 times. online::badssl also runs alone, so that a
+# retry for its servers, which drop some connections, runs only it. First
+# curl, on the system's TLS library, checks each server in servers.txt 3
+# times. A suite with a server that fails a check is skipped, so that a
+# server that is down or unreliable does not fail the run.
 set -u
 
 tests=${1:?usage: run.sh <libgit2_tests>}
 tries=5
+checks=3
+alone="online::customcert online::badssl"
 
 # Prints a message, also as a warning on GitHub Actions
 warn() {
@@ -30,6 +34,18 @@ run() {
     done
 }
 
+# Succeeds when curl connects to the URL given $checks times
+reachable() {
+    check=0
+    while [ $check -lt $checks ]; do
+        # -k: the badssl.com servers have bad certificates on purpose.
+        # Without -f, an HTTP error, such as 403 or 429, shows the server
+        # is up.
+        curl -k -s -S -o /dev/null --max-time 30 "$1" || return 1
+        check=$((check + 1))
+    done
+}
+
 if ! command -v curl > /dev/null; then
     echo "curl not found"
     exit 1
@@ -47,9 +63,7 @@ while read -r suite url; do
     case " $skip " in
         *" -x$suite "*) continue ;;
     esac
-    # -k: the badssl.com servers have bad certificates on purpose. Without
-    # -f, an HTTP error, such as 403 or 429, shows the server is up.
-    if ! curl -k -s -S -o /dev/null --max-time 30 "$url"; then
+    if ! reachable "$url"; then
         warn "Skipping $suite, curl cannot connect to $url"
         skip="$skip -x$suite"
     fi
@@ -59,10 +73,16 @@ if [ "$(echo $skip | wc -w)" -eq "$(echo $suites | wc -w)" ]; then
     exit 1
 fi
 
+exclude=
+for suite in $alone; do
+    exclude="$exclude -x$suite"
+done
 fails=0
-run -sonline -xonline::customcert $skip || fails=$((fails + 1))
-case " $skip " in
-    *" -xonline::customcert "*) ;;
-    *) run -sonline::customcert || fails=$((fails + 1)) ;;
-esac
+run -sonline $exclude $skip || fails=$((fails + 1))
+for suite in $alone; do
+    case " $skip " in
+        *" -x$suite "*) ;;
+        *) run -s"$suite" || fails=$((fails + 1)) ;;
+    esac
+done
 [ $fails -eq 0 ]
