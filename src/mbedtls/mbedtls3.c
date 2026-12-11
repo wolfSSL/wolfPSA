@@ -55,14 +55,6 @@
 #include "psa_tf_psa_internal.h"
 #include "mbedtls_compat_internal.h"
 
-#ifdef MBEDTLS_THREADING_C
-#define MBED_LOCK(m)   mbedtls_mutex_lock(m)
-#define MBED_UNLOCK(m) (void)mbedtls_mutex_unlock(m)
-#else
-#define MBED_LOCK(m)   0
-#define MBED_UNLOCK(m) WC_DO_NOTHING
-#endif /* MBEDTLS_THREADING_C */
-
 #if defined(MBEDTLS_SSL_TLS_C) && !defined(MBEDTLS_DEPRECATED_REMOVED)
 /* By the bytes of the TLS version */
 void mbedtls_ssl_conf_min_version(mbedtls_ssl_config* conf, int major,

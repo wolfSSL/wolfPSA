@@ -418,6 +418,10 @@ __WPSA_EMIT__MBEDTLS_KEY_EXCHANGE_ECDHE_PSK_ENABLED
     !defined(NO_SESSION_CACHE)
 __WPSA_EMIT__MBEDTLS_SSL_SESSION_TICKETS
 #endif /* HAVE_SESSION_TICKET && HAVE_EXT_CACHE && !NO_SESSION_CACHE */
+/* Saved sessions, which a server reaches through wolfSSL's callbacks */
+#if defined(HAVE_EXT_CACHE) && !defined(NO_SESSION_CACHE)
+__WPSA_EMIT__MBEDTLS_SSL_CACHE_C
+#endif /* HAVE_EXT_CACHE && !NO_SESSION_CACHE */
 #endif
 #endif
 /* A monotonic clock, on Windows and Unix-like systems */

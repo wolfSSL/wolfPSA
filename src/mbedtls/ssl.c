@@ -56,6 +56,7 @@
 #include <wolfssl/wolfcrypt/asn.h>
 #include <wolfpsa/psa_engine.h>
 #include <mbedtls/net_sockets.h>
+#include <mbedtls/ssl_cache.h>
 #include "mbedtls_compat_internal.h"
 #include "psa_tf_psa_internal.h"
 
@@ -326,6 +327,39 @@ static int MbedHelloTooLong(const WOLFSSL* ssl, const byte* buf, int sz)
     return HANDSHAKE_HEADER_SZ + len > MBEDTLS_SSL_OUT_CONTENT_LEN;
 }
 
+/* Drops a server's session not yet cached */
+static void MbedCacheDrop(mbedtls_ssl_context* ssl)
+{
+    wolfSSL_SESSION_free(ssl->cache_session);
+    ssl->cache_session = NULL;
+}
+
+#if defined(MBEDTLS_SSL_SRV_C) && defined(MBEDTLS_SSL_CACHE_C)
+/* As in Mbed TLS, cached once all queued output is sent; dropped on error */
+static void MbedCacheSent(mbedtls_ssl_context* s, int ret, int sz)
+{
+    const mbedtls_ssl_config* conf = s->conf;
+    mbedtls_ssl_session cached;
+    const int all = ret == sz &&
+        (word32)sz == s->ssl->buffers.outputBuffer.length;
+
+    if (s->cache_session == NULL) {
+        return;
+    }
+    if (all && conf->f_set_cache != NULL) {
+        mbedtls_ssl_session_init(&cached);
+        cached.session = s->cache_session;
+        cached.verify_result = mbedtls_ssl_get_verify_result(s);
+        /* As in Mbed TLS, a failed set is ignored */
+        (void)conf->f_set_cache(conf->p_cache, s->cache_session->sessionID,
+            s->cache_session->sessionIDSz, &cached);
+    }
+    if (all || (ret <= 0 && ret != MBEDTLS_ERR_SSL_WANT_WRITE)) {
+        MbedCacheDrop(s);
+    }
+}
+#endif /* MBEDTLS_SSL_SRV_C && MBEDTLS_SSL_CACHE_C */
+
 static int MbedSendCb(WOLFSSL* ssl, char* buf, int sz, void* ctx)
 {
     mbedtls_ssl_context* s = (mbedtls_ssl_context*)ctx;
@@ -338,6 +372,9 @@ static int MbedSendCb(WOLFSSL* ssl, char* buf, int sz, void* ctx)
     else if (s->f_send != NULL) {
         ret = s->f_send(s->p_bio, (const unsigned char*)buf, (size_t)sz);
     }
+#if defined(MBEDTLS_SSL_SRV_C) && defined(MBEDTLS_SSL_CACHE_C)
+    MbedCacheSent(s, ret, sz);
+#endif /* MBEDTLS_SSL_SRV_C && MBEDTLS_SSL_CACHE_C */
     return MbedIoRet(s, ret, MBED_IO_SEND);
 }
 
@@ -961,6 +998,81 @@ static int MbedNewSessionCb(WOLFSSL* ssl, WOLFSSL_SESSION* session)
 }
 #endif /* MBEDTLS_SSL_SESSION_TICKETS && MBEDTLS_SSL_CLI_C && TLS1_3 */
 
+#if defined(MBEDTLS_SSL_SRV_C) && defined(MBEDTLS_SSL_CACHE_C)
+/* suites have the session's cipher suite */
+static int MbedSuiteIn(const Suites* suites, const WOLFSSL_SESSION* session)
+{
+    word16 i;
+
+    for (i = 0; suites != NULL && i + 1 < suites->suiteSz; i += 2) {
+        if (suites->suites[i] == session->cipherSuite0 &&
+                suites->suites[i + 1] == session->cipherSuite) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* As in Mbed TLS: TLS 1.2, from the config's cache, with a suite that the
+ * server allows and the client offers */
+static WOLFSSL_SESSION* MbedCacheGetCb(WOLFSSL* ssl, const unsigned char* id,
+    int idLen, int* copy)
+{
+    mbedtls_ssl_context* s = (mbedtls_ssl_context*)wolfSSL_GetIOReadCtx(ssl);
+    const mbedtls_ssl_config* conf = s->conf;
+    mbedtls_ssl_session session;
+
+    /* wolfSSL frees the session returned */
+    *copy = 0;
+    if (conf->f_get_cache == NULL || IsAtLeastTLSv1_3(ssl->version)) {
+        return NULL;
+    }
+    mbedtls_ssl_session_init(&session);
+    if (conf->f_get_cache(conf->p_cache, id, (size_t)idLen, &session) != 0 ||
+            session.session == NULL ||
+            !MbedSuiteIn(WOLFSSL_SUITES(ssl), session.session) ||
+            !MbedSuiteIn(ssl->clSuites, session.session)) {
+        mbedtls_ssl_session_free(&session);
+        return NULL;
+    }
+    /* Not expired by wolfSSL's session timeout */
+    session.session->bornOn = LowResTimer();
+    s->session_cached = 1;
+    s->session_verify = session.verify_result;
+    return session.session;
+}
+
+/* After a full TLS 1.2 handshake, kept until MbedCacheSent() */
+static int MbedCacheSetCb(WOLFSSL* ssl, WOLFSSL_SESSION* session)
+{
+    mbedtls_ssl_context* s = (mbedtls_ssl_context*)wolfSSL_GetIOReadCtx(ssl);
+
+    if (s->conf->f_set_cache == NULL || IsAtLeastTLSv1_3(ssl->version) ||
+            session->sessionIDSz == 0) {
+        return 0;
+    }
+    MbedCacheDrop(s);
+    s->cache_session = session;
+    /* Keeps the reference wolfSSL took for the call */
+    return 1;
+}
+
+/* As wolfSSL does with its own cache, a session ended by a fatal alert is
+ * not resumed. Only the stock cache can remove it. */
+static void MbedCacheRemoveCb(WOLFSSL_CTX* ctx, WOLFSSL_SESSION* session)
+{
+    /* Set by mbedtls_ssl_config_defaults() */
+    const mbedtls_ssl_config* conf = (ctx == NULL) ? NULL :
+        (const mbedtls_ssl_config*)ctx->certSetupCbArg;
+
+    if (conf != NULL && conf->f_get_cache == mbedtls_ssl_cache_get &&
+            session->sessionIDSz > 0) {
+        (void)mbedtls_ssl_cache_remove(conf->p_cache, session->sessionID,
+            session->sessionIDSz);
+    }
+}
+#endif /* MBEDTLS_SSL_SRV_C && MBEDTLS_SSL_CACHE_C */
+
 /* As in Mbed TLS without mbedtls_ssl_conf_session_tickets_cb(), a server
  * sends no tickets */
 static void MbedCtxTickets(WOLFSSL_CTX* ctx, int endpoint)
@@ -1056,7 +1168,15 @@ int mbedtls_ssl_config_defaults(mbedtls_ssl_config* conf,
     MbedCtxTickets(conf->ctx, endpoint);
 #ifdef MBEDTLS_SSL_SRV_C
     if (endpoint == MBEDTLS_SSL_IS_SERVER) {
-        wolfSSL_CTX_set_cert_cb(conf->ctx, MbedCertSetupCb, NULL);
+        /* conf for MbedCacheRemoveCb(), which has only the CTX */
+        wolfSSL_CTX_set_cert_cb(conf->ctx, MbedCertSetupCb, conf);
+    #ifdef MBEDTLS_SSL_CACHE_C
+        (void)wolfSSL_CTX_set_session_cache_mode(conf->ctx,
+            WOLFSSL_SESS_CACHE_NO_INTERNAL);
+        wolfSSL_CTX_sess_set_get_cb(conf->ctx, MbedCacheGetCb);
+        wolfSSL_CTX_sess_set_new_cb(conf->ctx, MbedCacheSetCb);
+        wolfSSL_CTX_sess_set_remove_cb(conf->ctx, MbedCacheRemoveCb);
+    #endif /* MBEDTLS_SSL_CACHE_C */
     }
 #endif /* MBEDTLS_SSL_SRV_C */
     mbedtls_ssl_conf_authmode(conf,
@@ -1334,6 +1454,21 @@ void mbedtls_ssl_conf_psk_cb(mbedtls_ssl_config* conf,
 #endif /* MBEDTLS_SSL_SRV_C */
 #endif /* MBEDTLS_SSL_HANDSHAKE_WITH_PSK_ENABLED */
 
+#ifdef MBEDTLS_SSL_SRV_C
+/* Used from the next handshake. Without MBEDTLS_SSL_CACHE_C, not called. */
+void mbedtls_ssl_conf_session_cache(mbedtls_ssl_config* conf, void* p_cache,
+    mbedtls_ssl_cache_get_t* f_get_cache, mbedtls_ssl_cache_set_t* f_set_cache)
+{
+    WOLFSSL_ENTER("mbedtls_ssl_conf_session_cache");
+
+    if (conf != NULL) {
+        conf->p_cache = p_cache;
+        conf->f_get_cache = f_get_cache;
+        conf->f_set_cache = f_set_cache;
+    }
+}
+#endif /* MBEDTLS_SSL_SRV_C */
+
 #if defined(MBEDTLS_SSL_SESSION_TICKETS) && defined(MBEDTLS_SSL_CLI_C)
 /* As in Mbed TLS, TLS 1.2 only: a TLS 1.3 client takes any ticket */
 void mbedtls_ssl_conf_session_tickets(mbedtls_ssl_config* conf,
@@ -1559,6 +1694,7 @@ void mbedtls_ssl_free(mbedtls_ssl_context* ssl)
 
     if (ssl != NULL) {
         MbedChainFree(ssl);
+        MbedCacheDrop(ssl);
         mbedtls_x509_crt_free(&ssl->peer_cert);
         wolfSSL_free(ssl->ssl);
         MbedPskLookupFree(ssl);
@@ -1807,6 +1943,7 @@ static int MbedSslNew(mbedtls_ssl_context* ssl)
     wolfSSL_free(ssl->ssl);
     ssl->ssl = NULL;
     MbedPskLookupFree(ssl);
+    MbedCacheDrop(ssl);
     ssl->state = MBEDTLS_SSL_HELLO_REQUEST;
     if (ret == 0) {
         ssl->ssl = wolfSSL_new(ssl->conf->ctx);
@@ -1822,6 +1959,7 @@ static int MbedSslNew(mbedtls_ssl_context* ssl)
         mbedtls_x509_crt_free(&ssl->peer_cert);
         ssl->io_err = 0;
         ssl->new_ticket = 0;
+        ssl->session_cached = 0;
         wolfSSL_SSLSetIORecv(ssl->ssl, MbedRecvCb);
         wolfSSL_SSLSetIOSend(ssl->ssl, MbedSendCb);
         MbedSslBind(ssl);
@@ -2151,7 +2289,8 @@ uint32_t mbedtls_ssl_get_verify_result(const mbedtls_ssl_context* ssl)
     if (!wolfSSL_is_init_finished(ssl->ssl)) {
         return 0xFFFFFFFF;
     }
-    if (ssl->session_set && wolfSSL_session_reused(ssl->ssl)) {
+    if ((ssl->session_set || ssl->session_cached) &&
+            wolfSSL_session_reused(ssl->ssl)) {
         return ssl->session_verify;
     }
     /* As in Mbed TLS, a PSK handshake checks no certificate */
@@ -2165,7 +2304,7 @@ uint32_t mbedtls_ssl_get_verify_result(const mbedtls_ssl_context* ssl)
     if (ssl->peer_cert.raw.p == NULL) {
         return MBEDTLS_X509_BADCERT_MISSING;
     }
-    /* A server keeps no verify result with a session it resumes */
+    /* No verify result with a session from wolfSSL's own cache */
     return wolfSSL_session_reused(ssl->ssl) ? MBEDTLS_X509_BADCERT_MISSING :
         0;
 }
