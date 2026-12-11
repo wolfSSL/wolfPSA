@@ -83,6 +83,19 @@
     #error "wolfPSA: MBEDTLS_SSL_IN/OUT_CONTENT_LEN must be 16384"
 #endif /* MBEDTLS_SSL_IN/OUT_CONTENT_LEN != 16384 */
 
+/* The longest PSK, as in Mbed TLS: 48 bytes for TLS 1.3 tickets with
+ * TLS1-3-AES-256-GCM-SHA384 */
+#ifndef MBEDTLS_PSK_MAX_LEN
+#if defined(MBEDTLS_SSL_PROTO_TLS1_3) && \
+        defined(MBEDTLS_SSL_SESSION_TICKETS) && \
+        defined(PSA_WANT_KEY_TYPE_AES) && defined(PSA_WANT_ALG_GCM) && \
+        defined(PSA_WANT_ALG_SHA_384)
+#define MBEDTLS_PSK_MAX_LEN               48
+#else
+#define MBEDTLS_PSK_MAX_LEN               32
+#endif /* TLS 1.3 tickets and TLS1-3-AES-256-GCM-SHA384 */
+#endif /* !MBEDTLS_PSK_MAX_LEN */
+
 #define MBEDTLS_SSL_MSG_CHANGE_CIPHER_SPEC  20
 #define MBEDTLS_SSL_MSG_ALERT               21
 #define MBEDTLS_SSL_MSG_HANDSHAKE           22
@@ -253,6 +266,7 @@ struct WOLFSSL_CTX;
 struct WOLFSSL;
 struct WOLFSSL_SESSION;
 struct wolfPSA_MbedCaId;
+struct mbedtls_ssl_context;
 
 typedef int mbedtls_ssl_send_t(void* ctx, const unsigned char* buf,
     size_t len);
@@ -292,6 +306,14 @@ typedef struct mbedtls_ssl_config {
     uint32_t read_timeout; /* ms, passed to f_recv_timeout */
     int session_tickets; /* MBEDTLS_SSL_SESSION_TICKETS_*, TLS 1.2 client */
     int signal_tickets; /* mbedtls_ssl_read() reports new TLS 1.3 tickets */
+    unsigned char* psk; /* copied by mbedtls_ssl_conf_psk() */
+    size_t psk_len;
+    unsigned char* psk_identity; /* after the PSK, in its allocation */
+    size_t psk_identity_len;
+    /* A server's PSK lookup, which may call mbedtls_ssl_set_hs_psk() */
+    int (*f_psk)(void*, struct mbedtls_ssl_context*, const unsigned char*,
+        size_t);
+    void* p_psk;
     mbedtls_ssl_user_data_t user_data;
 } mbedtls_ssl_config;
 
@@ -309,6 +331,7 @@ typedef struct mbedtls_ssl_context {
     char* hostname; /* applied again by mbedtls_ssl_session_reset() */
     int hostname_set; /* mbedtls_ssl_set_hostname() succeeded */
     int hostname_changed; /* ssl needs a new WOLFSSL for the host name */
+    int hostname_at_start; /* hostname_set when the handshake started */
     int session_set; /* mbedtls_ssl_set_session() was called */
     uint32_t session_verify; /* verify_result of the session set */
     void* p_bio;
@@ -331,6 +354,13 @@ typedef struct mbedtls_ssl_context {
     int new_ticket; /* a TLS 1.3 ticket arrived, not yet returned from read */
     int reading; /* in mbedtls_ssl_read(), which a new ticket ends */
     int flushing; /* in mbedtls_ssl_flush_output(), which receives nothing */
+    /* A server's PSK lookup, kept for the handshake: the PSK, then the
+     * identity. wolfSSL asks again for each TLS 1.3 cipher suite. */
+    unsigned char* psk_lookup;
+    size_t psk_lookup_len; /* of the identity */
+    size_t hs_psk_len; /* set by mbedtls_ssl_set_hs_psk(), 0 for none */
+    int psk_rejected; /* the lookup rejected the identity */
+    int in_psk_cb; /* in f_psk, where mbedtls_ssl_set_hs_psk() applies */
     mbedtls_ssl_user_data_t user_data;
 } mbedtls_ssl_context;
 
@@ -482,6 +512,18 @@ void mbedtls_ssl_set_timer_cb(mbedtls_ssl_context* ssl, void* p_timer,
 void mbedtls_ssl_set_verify(mbedtls_ssl_context* ssl,
     int (*f_vrfy)(void*, mbedtls_x509_crt*, int, uint32_t*), void* p_vrfy);
 int mbedtls_ssl_set_hostname(mbedtls_ssl_context* ssl, const char* hostname);
+#ifdef MBEDTLS_SSL_HANDSHAKE_WITH_PSK_ENABLED
+int mbedtls_ssl_conf_psk(mbedtls_ssl_config* conf,
+    const unsigned char* psk, size_t psk_len,
+    const unsigned char* psk_identity, size_t psk_identity_len);
+int mbedtls_ssl_set_hs_psk(mbedtls_ssl_context* ssl,
+    const unsigned char* psk, size_t psk_len);
+#ifdef MBEDTLS_SSL_SRV_C
+void mbedtls_ssl_conf_psk_cb(mbedtls_ssl_config* conf,
+    int (*f_psk)(void*, mbedtls_ssl_context*, const unsigned char*, size_t),
+    void* p_psk);
+#endif /* MBEDTLS_SSL_SRV_C */
+#endif /* MBEDTLS_SSL_HANDSHAKE_WITH_PSK_ENABLED */
 int mbedtls_ssl_handshake(mbedtls_ssl_context* ssl);
 int mbedtls_ssl_is_handshake_over(mbedtls_ssl_context* ssl);
 uint32_t mbedtls_ssl_get_verify_result(const mbedtls_ssl_context* ssl);

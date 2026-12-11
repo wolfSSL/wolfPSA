@@ -115,6 +115,25 @@ TLS:
 - The three macros above need wolfSSL's `HAVE_MAX_FRAGMENT`,
   `HAVE_KEYING_MATERIAL` and `HAVE_ALPN`, which wolfPSA's `user_settings.h`
   defines.
+- PSK, with `MBEDTLS_SSL_HANDSHAKE_WITH_PSK_ENABLED`:
+  `mbedtls_ssl_conf_psk`, `mbedtls_ssl_conf_psk_cb` and
+  `mbedtls_ssl_set_hs_psk`, in TLS 1.2 with the `MBEDTLS_TLS_PSK_WITH_*`
+  and `MBEDTLS_TLS_ECDHE_PSK_WITH_*` suites, and in TLS 1.3. As in Mbed
+  TLS, a client offers PSK suites only with a PSK, a server picks them with
+  a PSK or the callback, and the callback's PSK comes before the config's.
+  A PSK handshake has no certificate and its verify result is 0, so a client
+  with a PSK needs a host name only when the server sends its certificate.
+  A server needs no certificate with a PSK, and in TLS 1.2 fails an unknown
+  identity with `MBEDTLS_ERR_SSL_UNKNOWN_IDENTITY` and an alert. Without a
+  certificate, a TLS 1.3 server fails a client that uses no PSK with
+  `MBEDTLS_ERR_SSL_HANDSHAKE_FAILURE` and an alert.
+- PSK needs wolfSSL without `NO_PSK` and, with TLS 1.3, its suite for a
+  PSK: `WOLFSSL_DEF_PSK_CIPHER`, by default `TLS_AES_128_GCM_SHA256`. The
+  `MBEDTLS_TLS_PSK_WITH_*` suites (`MBEDTLS_KEY_EXCHANGE_PSK_ENABLED`) other
+  than ChaCha20-Poly1305 need `WOLFSSL_STATIC_PSK`, and the alert for an
+  unknown identity `WOLFSSL_PSK_IDENTITY_ALERT`. wolfPSA's `user_settings.h`
+  has these. A PSK key exchange is enabled when wolfSSL builds one of its
+  suites.
 - Client session tickets, with `MBEDTLS_SSL_SESSION_TICKETS`:
   `mbedtls_ssl_conf_session_tickets` for TLS 1.2. As in Mbed TLS 4.x, a TLS
   1.3 client's `mbedtls_ssl_read` returns
@@ -237,7 +256,10 @@ TLS:
   `mbedtls_ssl_session_get_ticket_creation_time` are placeholders so server
   code builds: the first two do nothing and the last returns an error.
 - CRLs through `mbedtls_ssl_conf_ca_chain`
-- PSK and opaque keys
+- Opaque keys, and opaque PSKs (`mbedtls_ssl_conf_psk_opaque`,
+  `mbedtls_ssl_set_hs_psk_opaque`)
+- `mbedtls_ssl_conf_tls13_key_exchange_modes`. Until then, a TLS 1.3
+  client with a PSK offers each mode, as by default in Mbed TLS.
 - DTLS, with timers, cookies, connection ID, and context save and load.
   Until then, `mbedtls_ssl_config_defaults` returns
   `MBEDTLS_ERR_SSL_FEATURE_UNAVAILABLE` for `MBEDTLS_SSL_TRANSPORT_DATAGRAM`.
@@ -293,8 +315,9 @@ TLS:
   key is still empty at setup loads them at its first handshake. Each
   connection copies and decodes them, where Mbed TLS uses the application's.
   As in Mbed TLS, the application keeps them, and the data they point to,
-  valid while the config is in use. A server's setup fails without them with
-  `MBEDTLS_ERR_SSL_BAD_CONFIG`.
+  valid while the config is in use. Without them, a server's setup fails
+  with `MBEDTLS_ERR_SSL_BAD_CONFIG`, unless it has a PSK or the PSK
+  callback.
 - A second `mbedtls_ssl_conf_own_cert` replaces the first. Mbed TLS keeps
   both and picks one for each handshake.
 - A host name that wolfSSL does not take as a DNS name, such as `my_host`
@@ -365,6 +388,19 @@ TLS:
   handshake with `MBEDTLS_ERR_SSL_NO_APPLICATION_PROTOCOL`, or
   `MBEDTLS_ERR_SSL_INTERNAL_ERROR` when the client offered none. Mbed TLS
   returns other codes.
+- wolfSSL takes a PSK identity as text: `mbedtls_ssl_conf_psk` returns
+  `MBEDTLS_ERR_SSL_BAD_INPUT_DATA` for one with a zero byte or longer than
+  wolfSSL's `MAX_PSK_ID_LEN`, 238 bytes in wolfPSA's build. Mbed TLS takes
+  any bytes, up to 16384. A server's PSK callback gets a client's identity
+  up to its first zero byte.
+- `mbedtls_ssl_set_hs_psk` returns `MBEDTLS_ERR_SSL_BAD_INPUT_DATA` for an
+  empty PSK.
+- In TLS 1.3, wolfSSL uses a PSK with `TLS1-3-AES-128-GCM-SHA256`, which
+  both ends must allow. Mbed TLS takes any cipher suite with SHA-256. A
+  server whose client offers more than one PSK identity may call the PSK
+  callback more than once for each. Mbed TLS calls it once.
+- `mbedtls_ssl_list_ciphersuites` also has
+  `TLS-ECDHE-PSK-WITH-AES-128-GCM-SHA256`, which Mbed TLS does not.
 - `mbedtls_ssl_conf_dbg` and `mbedtls_debug_set_threshold` are accepted and
   ignored. `MBEDTLS_DEBUG_C` is not defined, and the debug callback is never
   called.
