@@ -1353,6 +1353,24 @@ void mbedtls_ssl_conf_renegotiation(mbedtls_ssl_config* conf,
         conf->changes++;
     }
 }
+
+void mbedtls_ssl_conf_renegotiation_enforced(mbedtls_ssl_config* conf,
+    int max_records)
+{
+    WOLFSSL_ENTER("mbedtls_ssl_conf_renegotiation_enforced");
+
+    (void)conf;
+    (void)max_records;
+}
+
+void mbedtls_ssl_conf_renegotiation_period(mbedtls_ssl_config* conf,
+    const unsigned char period[8])
+{
+    WOLFSSL_ENTER("mbedtls_ssl_conf_renegotiation_period");
+
+    (void)conf;
+    (void)period;
+}
 #endif /* MBEDTLS_SSL_RENEGOTIATION */
 
 void mbedtls_ssl_conf_legacy_renegotiation(mbedtls_ssl_config* conf,
@@ -1793,19 +1811,31 @@ static int MbedSetTickets(WOLFSSL* ssl, const mbedtls_ssl_config* conf)
     return ret;
 }
 
-/* LEGACY_ALLOW_RENEGOTIATION lets a client connect without RFC 5746 */
-static void MbedSetLegacy(WOLFSSL* ssl, const mbedtls_ssl_config* conf)
+/* LEGACY_ALLOW_RENEGOTIATION lets a client connect without RFC 5746.
+ * LEGACY_BREAK_HANDSHAKE needs wolfSSL to refuse a TLS 1.2 peer without it. */
+static int MbedSetLegacy(WOLFSSL* ssl, const mbedtls_ssl_config* conf)
 {
+    int canRefuse = 0;
+
 #if !defined(NO_WOLFSSL_CLIENT) && !defined(WOLFSSL_NO_TLS12) && \
     defined(HAVE_SERVER_RENEGOTIATION_INFO) && \
     !defined(WOLFSSL_HARDEN_TLS_NO_SCR_CHECK)
     if (conf->endpoint == MBEDTLS_SSL_IS_CLIENT) {
         (void)wolfSSL_set_scr_check_enabled(ssl,
             conf->allow_legacy != MBEDTLS_SSL_LEGACY_ALLOW_RENEGOTIATION);
+        canRefuse = 1;
     }
 #endif /* !NO_WOLFSSL_CLIENT && !WOLFSSL_NO_TLS12 && SCR check */
+#if defined(MBEDTLS_SSL_SRV_C) && defined(HAVE_SERVER_RENEGOTIATION_INFO)
+    /* See MbedLegacyRefused() */
+    canRefuse |= conf->endpoint == MBEDTLS_SSL_IS_SERVER;
+#endif /* MBEDTLS_SSL_SRV_C && HAVE_SERVER_RENEGOTIATION_INFO */
+#ifdef WOLFSSL_NO_TLS12
+    canRefuse = 1;
+#endif /* WOLFSSL_NO_TLS12 */
     (void)ssl;
-    (void)conf;
+    return (conf->allow_legacy == MBEDTLS_SSL_LEGACY_BREAK_HANDSHAKE &&
+        !canRefuse) ? MBEDTLS_ERR_SSL_FEATURE_UNAVAILABLE : 0;
 }
 
 /* Renegotiation off: wolfSSL frees the handshake resources and refuses it */
@@ -1909,7 +1939,9 @@ static int MbedSslNew(mbedtls_ssl_context* ssl)
         ret = MbedSetTickets(ssl->ssl, ssl->conf);
     }
     if (ret == 0) {
-        MbedSetLegacy(ssl->ssl, ssl->conf);
+        ret = MbedSetLegacy(ssl->ssl, ssl->conf);
+    }
+    if (ret == 0) {
         ret = MbedSetRenego(ssl->ssl, ssl->conf);
     }
     if (ret == 0 && session != NULL) {
@@ -2083,6 +2115,25 @@ static void MbedRenegoState(mbedtls_ssl_context* ssl)
     (void)ssl;
 }
 
+/* As MbedSslErr(), but return WAITING_SERVER_HELLO_RENEGO when the server
+ * refuses renegotiation, as in Mbed TLS */
+static int MbedHsErr(mbedtls_ssl_context* ssl, int ret)
+{
+#ifdef MBEDTLS_SSL_RENEGOTIATION
+    WOLFSSL* s = ssl->ssl;
+
+    if (s->options.side == WOLFSSL_CLIENT_END &&
+            wolfSSL_SSL_renegotiate_pending(s) &&
+            s->options.serverState < SERVER_HELLO_COMPLETE &&
+            s->alert_history.last_rx.level == alert_warning &&
+            s->alert_history.last_rx.code == no_renegotiation &&
+            wolfSSL_get_error(s, ret) == WOLFSSL_ERROR_WANT_READ) {
+        return MBEDTLS_ERR_SSL_WAITING_SERVER_HELLO_RENEGO;
+    }
+#endif /* MBEDTLS_SSL_RENEGOTIATION */
+    return MbedSslErr(ssl, ret);
+}
+
 /* Mbed TLS reads the config during the handshake, so conf_* calls and a host
  * name set before it starts apply to it. A client without a PSK fails without
  * a host name before it sends anything. */
@@ -2183,7 +2234,7 @@ int mbedtls_ssl_handshake(mbedtls_ssl_context* ssl)
     if (MbedAlertPending(ssl->ssl) && ssl->io_err != 0) {
         return ssl->io_err;
     }
-    return MbedSslErr(ssl, ret);
+    return MbedHsErr(ssl, ret);
 }
 
 int mbedtls_ssl_is_handshake_over(mbedtls_ssl_context* ssl)
@@ -2606,13 +2657,17 @@ int mbedtls_ssl_renegotiate(mbedtls_ssl_context* ssl)
     }
 #endif /* MBEDTLS_SSL_SRV_C */
     ret = MbedSslStart(ssl);
+    /* After sending what is queued, wolfSSL would skip the ClientHello */
+    if (ret == 0 && ssl->ssl->buffers.outputBuffer.length > 0) {
+        ret = MbedSendQueued(ssl);
+    }
     if (ret != 0) {
         return ret;
     }
     ret = wolfSSL_Rehandshake(ssl->ssl);
     MbedRenegoState(ssl);
     /* Its checks before the handshake return wolfSSL's own codes */
-    return (ret == WOLFSSL_FATAL_ERROR) ? MbedSslErr(ssl, ret) :
+    return (ret == WOLFSSL_FATAL_ERROR) ? MbedHsErr(ssl, ret) :
         MbedRet(ret, MBEDTLS_ERR_SSL_INTERNAL_ERROR);
 }
 #endif /* MBEDTLS_SSL_RENEGOTIATION */

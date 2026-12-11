@@ -60,6 +60,8 @@
 #define MBEDTLS_SSL_MAX_FRAG_LEN_INVALID  5
 #define MBEDTLS_SSL_RENEGOTIATION_DISABLED     0
 #define MBEDTLS_SSL_RENEGOTIATION_ENABLED      1
+#define MBEDTLS_SSL_RENEGOTIATION_NOT_ENFORCED -1
+#define MBEDTLS_SSL_RENEGO_MAX_RECORDS_DEFAULT 16
 #define MBEDTLS_SSL_LEGACY_NO_RENEGOTIATION    0
 #define MBEDTLS_SSL_LEGACY_ALLOW_RENEGOTIATION 1
 #define MBEDTLS_SSL_LEGACY_BREAK_HANDSHAKE     2
@@ -428,6 +430,11 @@ void mbedtls_ssl_conf_read_timeout(mbedtls_ssl_config* conf, uint32_t timeout);
 #ifdef MBEDTLS_SSL_RENEGOTIATION
 void mbedtls_ssl_conf_renegotiation(mbedtls_ssl_config* conf,
     int renegotiation);
+/* Placeholders to allow compilation. They do nothing. */
+void mbedtls_ssl_conf_renegotiation_enforced(mbedtls_ssl_config* conf,
+    int max_records);
+void mbedtls_ssl_conf_renegotiation_period(mbedtls_ssl_config* conf,
+    const unsigned char period[8]);
 #endif /* MBEDTLS_SSL_RENEGOTIATION */
 void mbedtls_ssl_conf_legacy_renegotiation(mbedtls_ssl_config* conf,
     int allow_legacy);

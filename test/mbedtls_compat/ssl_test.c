@@ -2909,7 +2909,8 @@ static int CountVerify(void* ctx, mbedtls_x509_crt* crt, int depth,
     return 0;
 }
 
-/* TLS 1.2 peers connected. *verified counts the client's handshakes. */
+/* TLS 1.2 peers connected, renegotiation left at the default where off.
+ * *verified counts the client's handshakes. */
 static int RenegoPeers(int cliReneg, int srvReneg, const int* suites,
     int* verified)
 {
@@ -2925,8 +2926,12 @@ static int RenegoPeers(int cliReneg, int srvReneg, const int* suites,
             MBEDTLS_SSL_VERSION_TLS1_2);
         mbedtls_ssl_conf_ciphersuites(&cli.conf, suites);
         mbedtls_ssl_conf_verify(&cli.conf, CountVerify, verified);
-        mbedtls_ssl_conf_renegotiation(&cli.conf, cliReneg);
-        mbedtls_ssl_conf_renegotiation(&srv.conf, srvReneg);
+        if (cliReneg == MBEDTLS_SSL_RENEGOTIATION_ENABLED) {
+            mbedtls_ssl_conf_renegotiation(&cli.conf, cliReneg);
+        }
+        if (srvReneg == MBEDTLS_SSL_RENEGOTIATION_ENABLED) {
+            mbedtls_ssl_conf_renegotiation(&srv.conf, srvReneg);
+        }
         ok = Handshake(&s) == 0 && s == 0 && *verified == 1;
     }
     return ok;
@@ -3011,6 +3016,22 @@ static int RenegoClient(void)
     return ok;
 }
 
+/* The rest of a write is sent first, then the ClientHello */
+static int RenegoClientQueued(void)
+{
+    int verified;
+    int ok = RenegoPeersOn(&verified);
+
+    cli.sendRoom = 3;
+    ok = ok && mbedtls_ssl_write(&cli.ssl, (const unsigned char*)"ping",
+        4) == MBEDTLS_ERR_SSL_WANT_WRITE;
+    cli.sendRoom = -1;
+    ok = ok && RenegoRun(&cli, &srv) == 0 && verified == 2 && Exchange();
+    PeerFree(&cli);
+    PeerFree(&srv);
+    return ok;
+}
+
 /* Data before the server's reply: WAITING_SERVER_HELLO_RENEGO, then read */
 static int RenegoClientData(void)
 {
@@ -3050,21 +3071,27 @@ static int RenegoServer(void)
     return ok;
 }
 
-/* By default the client refuses with a warning alert and goes on */
+/* By default the client refuses with a warning alert and goes on. The
+ * server goes on too: the enforced and period settings do nothing. */
 static int RenegoRefused(void)
 {
+    static const unsigned char period[8] = { 0, 0, 0, 0, 0, 0, 0, 1 };
     int verified;
     int ok = RenegoPeers(MBEDTLS_SSL_RENEGOTIATION_DISABLED,
-            MBEDTLS_SSL_RENEGOTIATION_ENABLED, NULL, &verified) &&
-        mbedtls_ssl_renegotiate(&srv.ssl) == 0 && Exchange() && Exchange() &&
-        verified == 1 && mbedtls_ssl_is_handshake_over(&cli.ssl);
+        MBEDTLS_SSL_RENEGOTIATION_ENABLED, NULL, &verified);
+
+    mbedtls_ssl_conf_renegotiation_enforced(&srv.conf, 0);
+    mbedtls_ssl_conf_renegotiation_period(&srv.conf, period);
+    ok = ok && mbedtls_ssl_renegotiate(&srv.ssl) == 0 && Exchange() &&
+        Exchange() && verified == 1 && mbedtls_ssl_is_handshake_over(&cli.ssl);
 
     PeerFree(&cli);
     PeerFree(&srv);
     return ok;
 }
 
-/* The server refuses: its config applies from the next handshake */
+/* The server refuses: its config applies from the next handshake. As in
+ * Mbed TLS, the client waits for the ServerHello and reads. */
 static int RenegoRefusedServer(void)
 {
     unsigned char buf[8];
@@ -3079,12 +3106,14 @@ static int RenegoRefusedServer(void)
             mbedtls_ssl_read(&srv.ssl, buf, sizeof(buf)) ==
                 MBEDTLS_ERR_SSL_WANT_READ &&
             mbedtls_ssl_is_handshake_over(&srv.ssl) &&
-            mbedtls_ssl_write(&srv.ssl, (const unsigned char*)"pong",
-                4) == 4 &&
             mbedtls_ssl_renegotiate(&cli.ssl) ==
                 MBEDTLS_ERR_SSL_WAITING_SERVER_HELLO_RENEGO &&
+            mbedtls_ssl_write(&cli.ssl, (const unsigned char*)"ping", 4) ==
+                MBEDTLS_ERR_SSL_WAITING_SERVER_HELLO_RENEGO &&
+            mbedtls_ssl_write(&srv.ssl, (const unsigned char*)"pong",
+                4) == 4 &&
             mbedtls_ssl_read(&cli.ssl, buf, sizeof(buf)) == 4 &&
-            verified == 1;
+            memcmp(buf, "pong", 4) == 0 && verified == 1;
     }
     PeerFree(&cli);
     PeerFree(&srv);
@@ -3225,6 +3254,8 @@ static int RenegoClientCertChanged(void)
     return CertChanged(&cli);
 }
 
+/* wolfSSL refuses a TLS 1.2 server without RFC 5746 */
+#ifndef WOLFSSL_HARDEN_TLS_NO_SCR_CHECK
 /* The layer's callback for a server that parsed the ClientHello */
 static CertSetupCallback layerCertCb;
 
@@ -3364,6 +3395,23 @@ static int Legacy(void)
     }
     return ok;
 }
+#else
+/* Without that check, a client's LEGACY_BREAK_HANDSHAKE is refused */
+static int LegacyBreakUnchecked(void)
+{
+    int ok;
+
+    PeerInit(&cli, MBEDTLS_SSL_IS_CLIENT);
+    ok = mbedtls_ssl_config_defaults(&cli.conf, MBEDTLS_SSL_IS_CLIENT,
+        MBEDTLS_SSL_TRANSPORT_STREAM, MBEDTLS_SSL_PRESET_DEFAULT) == 0;
+    mbedtls_ssl_conf_legacy_renegotiation(&cli.conf,
+        MBEDTLS_SSL_LEGACY_BREAK_HANDSHAKE);
+    ok = ok && mbedtls_ssl_setup(&cli.ssl, &cli.conf) ==
+        MBEDTLS_ERR_SSL_FEATURE_UNAVAILABLE;
+    PeerFree(&cli);
+    return ok;
+}
+#endif /* !WOLFSSL_HARDEN_TLS_NO_SCR_CHECK */
 #endif /* MBEDTLS_SSL_RENEGOTIATION */
 
 /* The tests below change the config between mbedtls_ssl_setup and the
@@ -6263,6 +6311,8 @@ static const struct {
 #endif /* MBEDTLS_SSL_ALPN */
 #ifdef MBEDTLS_SSL_RENEGOTIATION
     { "renegotiation by the client", RenegoClient },
+    { "renegotiation by the client, after a write's WANT_WRITE",
+        RenegoClientQueued },
     { "renegotiation by the client, data before the server's reply",
         RenegoClientData },
     { "renegotiation requested by the server, after WANT_WRITE",
@@ -6280,8 +6330,12 @@ static const struct {
 #endif /* MBEDTLS_SSL_PROTO_TLS1_3 */
     { "renegotiation, server certificate changed", RenegoServerCertChanged },
     { "renegotiation, client certificate changed", RenegoClientCertChanged },
+#ifndef WOLFSSL_HARDEN_TLS_NO_SCR_CHECK
     { "legacy renegotiation settings, peer without RFC 5746", Legacy },
     { "LEGACY_BREAK_HANDSHAKE, peers with RFC 5746", LegacyBreakCompliant },
+#else
+    { "LEGACY_BREAK_HANDSHAKE without wolfSSL's check", LegacyBreakUnchecked },
+#endif /* !WOLFSSL_HARDEN_TLS_NO_SCR_CHECK */
 #endif /* MBEDTLS_SSL_RENEGOTIATION */
     { "client certificate set after setup", ClientCertAfterSetup },
     { "server certificate replaced after setup", ServerCertReplaced },

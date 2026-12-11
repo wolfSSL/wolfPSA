@@ -78,6 +78,11 @@ of the TF-PSA-Crypto parts that every build has. See
   defines it. Without it, as in an Mbed TLS built without the option,
   `mbedtls_ssl_conf_renegotiation` and `mbedtls_ssl_renegotiate` are not
   available.
+- With TLS 1.2, `MBEDTLS_SSL_LEGACY_BREAK_HANDSHAKE` needs wolfSSL's
+  `HAVE_SERVER_RENEGOTIATION_INFO`, which wolfPSA's `user_settings.h`
+  defines, and on a client no `WOLFSSL_HARDEN_TLS_NO_SCR_CHECK`. Without
+  them, `mbedtls_ssl_setup` returns `MBEDTLS_ERR_SSL_FEATURE_UNAVAILABLE`
+  for a config with it.
 
 ## Currently supported
 
@@ -156,6 +161,9 @@ TLS:
   HelloRequest, and the server's reads then take the client's
   renegotiation. Each end refuses the peer's renegotiation with a warning
   alert and goes on, unless `mbedtls_ssl_conf_renegotiation` turns it on.
+  Once the server refuses, the client's `mbedtls_ssl_renegotiate` and
+  `mbedtls_ssl_write` return `MBEDTLS_ERR_SSL_WAITING_SERVER_HELLO_RENEGO`,
+  and its reads go on.
 - Every `MBEDTLS_ERR_SSL_*` code, and `MBEDTLS_SSL_IN_CONTENT_LEN` and
   `MBEDTLS_SSL_OUT_CONTENT_LEN`, so clients compile. Most of the codes are
   not returned. A fatal alert from the peer returns
@@ -441,10 +449,9 @@ TLS:
   `mbedtls_ssl_renegotiate` works without it.
 - A TLS 1.2 connection with renegotiation on keeps wolfSSL's handshake
   resources once the handshake is over, for the next one: the handshake
-  hashes, the input buffer at its largest, the ephemeral keys, and a
-  server's copy of its own certificate and private key. With renegotiation
-  off, the default, they are freed. Mbed TLS frees its handshake data in
-  both cases.
+  hashes, the input buffer at its largest, and a server's copy of its own
+  certificate and private key. With renegotiation off, the default, they
+  are freed. Mbed TLS frees its handshake data in both cases.
 - wolfSSL renegotiates only with a peer that has RFC 5746 secure
   renegotiation. With a peer without it, `mbedtls_ssl_renegotiate` returns
   `MBEDTLS_ERR_SSL_FEATURE_UNAVAILABLE`, as in TLS 1.3. A client refuses
@@ -470,7 +477,7 @@ TLS:
   `mbedtls_ssl_get_verify_result` can return all ones. Mbed TLS returns
   those of the handshake before until it is over.
 - `mbedtls_ssl_conf_renegotiation_enforced` and
-  `mbedtls_ssl_conf_renegotiation_period` are not available. A server whose
+  `mbedtls_ssl_conf_renegotiation_period` do nothing. A server whose
   request the client refuses or ignores goes on, where Mbed TLS's reads fail
   with `MBEDTLS_ERR_SSL_UNEXPECTED_MESSAGE` after 16 records by default, and
   the record counters start no renegotiation.
