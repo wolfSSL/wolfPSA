@@ -4784,6 +4784,30 @@ static int PskAfterSetup(void)
     PeerFree(&srv);
     return ok;
 }
+
+#ifdef MBEDTLS_SSL_RENEGOTIATION
+/* As in Mbed TLS, the server's callback looks up the PSK again */
+static int PskRenego(void)
+{
+    PskLookup l;
+    int ok = PskPeers(MBEDTLS_SSL_VERSION_TLS1_2);
+
+    memset(&l, 0, sizeof(l));
+    l.key = PSK_KEY;
+    if (ok) {
+        mbedtls_ssl_conf_psk_cb(&srv.conf, PskLookupCb, &l);
+        mbedtls_ssl_conf_renegotiation(&cli.conf,
+            MBEDTLS_SSL_RENEGOTIATION_ENABLED);
+        mbedtls_ssl_conf_renegotiation(&srv.conf,
+            MBEDTLS_SSL_RENEGOTIATION_ENABLED);
+        ok = PskConnected() && l.calls == 1 &&
+            RenegoRun(&cli, &srv) == 0 && l.calls == 2 && Exchange();
+    }
+    PeerFree(&cli);
+    PeerFree(&srv);
+    return ok;
+}
+#endif /* MBEDTLS_SSL_RENEGOTIATION */
 #endif /* PSK_TLS1_2 */
 
 #ifdef PSK_TLS1_3
@@ -6409,6 +6433,9 @@ static const struct {
     { "PSK session resumed, TLS 1.2", PskResumeTls12 },
     { "PSK suites not offered without a PSK, TLS 1.2", PskSuiteNotOffered },
     { "PSK set after setup, only PSK suites, TLS 1.2", PskAfterSetup },
+#ifdef MBEDTLS_SSL_RENEGOTIATION
+    { "PSK looked up again in a renegotiation", PskRenego },
+#endif /* MBEDTLS_SSL_RENEGOTIATION */
 #endif /* PSK_TLS1_2 */
 #ifdef PSK_TLS1_3
     { "PSK, TLS 1.3", PskTls13 },

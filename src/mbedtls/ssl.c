@@ -875,9 +875,11 @@ static unsigned int MbedPskServerCb(WOLFSSL* ssl, const char* identity,
 {
     mbedtls_ssl_context* s = (mbedtls_ssl_context*)wolfSSL_GetIOReadCtx(ssl);
     const size_t len = XSTRLEN(identity);
+    /* TLS 1.2 calls once a handshake, renegotiations included */
+    const int lookedUp = IsAtLeastTLSv1_3(ssl->version) &&
+        MbedPskLookedUp(s, identity, len);
 
-    if (!MbedPskLookedUp(s, identity, len) &&
-            !MbedPskLookup(s, identity, len)) {
+    if (!lookedUp && !MbedPskLookup(s, identity, len)) {
         return 0;
     }
     if (s->psk_rejected) {
