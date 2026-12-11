@@ -97,7 +97,8 @@ TLS:
 - Cipher suite lookup: `mbedtls_ssl_list_ciphersuites`,
   `mbedtls_ssl_get_ciphersuite_name`, `mbedtls_ssl_get_ciphersuite_id`,
   `mbedtls_ssl_ciphersuite_from_id`, `mbedtls_ssl_ciphersuite_from_string`,
-  `mbedtls_ssl_ciphersuite_get_name`, `mbedtls_ssl_ciphersuite_get_id`
+  `mbedtls_ssl_ciphersuite_get_name`, `mbedtls_ssl_ciphersuite_get_id`,
+  `mbedtls_ssl_ciphersuite_get_cipher_key_bitlen`
 - `mbedtls_ssl_session_*`: init, free, save, load
 - For applications that use Mbed TLS internals: the `state` field of
   `mbedtls_ssl_context`, and `mbedtls_ssl_flush_output` and
@@ -160,8 +161,11 @@ X.509:
   time_is_future
 - `mbedtls_x509_crt_profile`, with its fields and `MBEDTLS_X509_ID_FLAG`,
   and `mbedtls_x509_crt_profile_default`, `_next`, `_suiteb` and `_none`
-- `mbedtls_oid_get_numeric_string`. `mbedtls/oid.h` has no `MBEDTLS_OID_*`
-  values.
+- `mbedtls_oid_get_numeric_string`. Of the `MBEDTLS_OID_*` values,
+  `mbedtls/oid.h` has only the attribute types of names, such as
+  `MBEDTLS_OID_AT_CN`, and the prefixes they are built from, such as
+  `MBEDTLS_OID_AT` and `MBEDTLS_OID_PKCS9`. `mbedtls/asn1.h` has
+  `MBEDTLS_OID_CMP` and `MBEDTLS_OID_CMP_RAW` to compare them.
 
 Other:
 
@@ -205,7 +209,9 @@ Mbed TLS 3.6, with `WOLFPSA_MBEDTLS_3`:
 - `mbedtls_pk_write_pubkey`, with `MBEDTLS_PK_WRITE_C`
 - `mbedtls_high_level_strerr` and `mbedtls_low_level_strerr`
 - `mbedtls_oid_*`: get_attr_short_name, get_pk_alg, get_oid_by_pk_alg,
-  get_ec_grp, get_oid_by_ec_grp (`MBEDTLS_X509_CRT_PARSE_C`)
+  get_ec_grp, get_oid_by_ec_grp, get_sig_alg (`MBEDTLS_X509_CRT_PARSE_C`)
+- `mbedtls_pk_get_len`
+- `mbedtls_md_info_from_string`, with 3.6's names, such as `SHA256`
 
 TF-PSA-Crypto, in every build:
 
@@ -223,7 +229,8 @@ TF-PSA-Crypto, in every build:
   parser: with `WOLFSSL_ASN_ORIGINAL`, keys with one return
   `MBEDTLS_ERR_PK_KEY_INVALID_FORMAT`. Public keys are SubjectPublicKeyInfo.
   `mbedtls_pk_get_bitlen` returns the security strength, 128, 192 or 256, as
-  `psa_get_key_bits` does. `mbedtls_pk_get_key_type` returns
+  `psa_get_key_bits` does, so `mbedtls_pk_get_len` returns 16, 24 or 32,
+  which is not a buffer size. `mbedtls_pk_get_key_type` returns
   `PSA_KEY_TYPE_ML_DSA_KEY_PAIR` or `PSA_KEY_TYPE_ML_DSA_PUBLIC_KEY`.
   `mbedtls_pk_can_do_psa` returns 0 for them. `mbedtls_pk_write_pubkey_der`
   and `mbedtls_pk_write_pubkey_pem` write the SubjectPublicKeyInfo of a
@@ -542,8 +549,9 @@ Other:
 - `mbedtls/md.h` has the public API only. The functions TF-PSA-Crypto
   declares only with `MBEDTLS_DECLARE_PRIVATE_IDENTIFIERS` are not
   implemented, such as `mbedtls_md_hmac_setup`, `mbedtls_md_hmac_starts`,
-  `mbedtls_md_hmac`, `mbedtls_md_file`, `mbedtls_md_list` and
-  `mbedtls_md_info_from_string`. For HMAC, use `psa_mac_*`.
+  `mbedtls_md_hmac`, `mbedtls_md_file` and `mbedtls_md_list`. For HMAC, use
+  `psa_mac_*`. `mbedtls_md_info_from_string`, public in 3.6, is there with
+  `WOLFPSA_MBEDTLS_3`.
 - No global mutexes such as `mbedtls_threading_gmtime_mutex`.
 - `mbedtls_net_set_block` and `mbedtls_net_set_nonblock` return
   `MBEDTLS_ERR_NET_INVALID_CONTEXT` without a socket and
@@ -634,6 +642,10 @@ Mbed TLS 3.6:
   and -0x002A.
 - `mbedtls_oid_get_ec_grp` and `mbedtls_oid_get_oid_by_ec_grp` know every
   curve of 3.6, where Mbed TLS knows only the curves in its build.
+  `mbedtls_oid_get_sig_alg` knows every signature algorithm of 3.6, where
+  Mbed TLS knows only those whose hash and key type are in its build, and
+  ML-DSA-44, ML-DSA-65 and ML-DSA-87, with `MBEDTLS_MD_NONE` and
+  `MBEDTLS_PK_ML_DSA`.
 - `mbedtls_ssl_conf_alpn_protocols` is a macro for an inline function that
   takes 3.6's `const char **` and calls the 4.x function. Code that finds
   `mbedtls_ssl_conf_alpn_protocols` by symbol name gets the 4.x function,
@@ -708,6 +720,19 @@ writes over TLS 1.2 PSK. It needs cmake, a C++ compiler and openssl, and
 network access to fetch IXWebSocket at `IXWEBSOCKET_REF` in
 `test/mbedtls_compat/Makefile`. CI builds the library with
 `MBEDTLS_THREADING_C=1`.
+
+`mbedtls-compat-openldap`, not part of `mbedtls-compat-test` either, builds
+OpenLDAP's slapd and client tools with `WOLFPSA_MBEDTLS_3`, statically on
+`libwolfpsa.a`, and runs OpenLDAP's TLS tests: `test067-tls` (StartTLS and
+ldaps, certificate checks, a minimum TLS version, key pins), and
+`test069-delta-multiprovider-starttls` and
+`test070-delta-multiprovider-ldaps` (replication over each). A test that
+skips a step fails, as does an ASan report with `ASAN=1`. It needs
+`MBEDTLS_THREADING_C=1`, as slapd's threads share a TLS configuration,
+openssl for the key pins, and network access to fetch the OpenLDAP release
+in `test/mbedtls_compat/openldap/fetch.sh`. That script applies the
+patches in the same directory, fixes to OpenLDAP that are not in the
+release.
 
 Notes:
 

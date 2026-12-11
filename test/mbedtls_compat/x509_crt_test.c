@@ -932,6 +932,30 @@ static int Names(void)
     return fails;
 }
 
+/* server5.crt's C, O and CN, found with MBEDTLS_OID_CMP */
+static int NameOids(void)
+{
+    mbedtls_x509_crt crt;
+    const mbedtls_x509_name* o;
+    const mbedtls_x509_name* cn;
+    int ok;
+
+    mbedtls_x509_crt_init(&crt);
+    ok = mbedtls_x509_crt_parse_file(&crt, "server5.crt") == 0;
+    o = crt.subject.next;
+    cn = (o != NULL) ? o->next : NULL;
+    ok = ok && cn != NULL &&
+        MBEDTLS_OID_CMP(MBEDTLS_OID_AT_COUNTRY, &crt.subject.oid) == 0 &&
+        MBEDTLS_OID_CMP(MBEDTLS_OID_AT_ORGANIZATION, &o->oid) == 0 &&
+        MBEDTLS_OID_CMP(MBEDTLS_OID_AT_CN, &cn->oid) == 0 &&
+        MBEDTLS_OID_CMP_RAW(MBEDTLS_OID_AT_CN, cn->oid.p, cn->oid.len) == 0 &&
+        MBEDTLS_OID_CMP(MBEDTLS_OID_AT_CN, &o->oid) != 0 &&
+        MBEDTLS_OID_CMP(MBEDTLS_OID_AT, &cn->oid) != 0 &&
+        cn->val.len == 9 && memcmp(cn->val.p, "localhost", 9) == 0;
+    mbedtls_x509_crt_free(&crt);
+    return Expect("MBEDTLS_OID_CMP on a subject's attribute types", ok, 1);
+}
+
 /* The first five are Mbed TLS's x509_oid_numstr cases */
 static int OidNumeric(void)
 {
@@ -1423,23 +1447,24 @@ static int OtherKeys(void)
 }
 
 #if defined(WOLFSSL_HAVE_MLDSA) && !defined(WOLFSSL_MLDSA_NO_ASN1)
-/* An ML-DSA certificate's key is in pk */
+/* An ML-DSA certificate's key is in pk, and info names its signature */
 static int MlDsaKeys(void)
 {
     static const struct {
         const char* file;
         int bits;
+        const char* sigAlg;
     } certs[] = {
 #ifndef WOLFSSL_NO_ML_DSA_44
-        { WOLFSSL_CERTS_DIR "/mldsa/mldsa44-cert.der", 128 },
+        { WOLFSSL_CERTS_DIR "/mldsa/mldsa44-cert.der", 128, "ML-DSA-44" },
 #endif /* !WOLFSSL_NO_ML_DSA_44 */
 #ifndef WOLFSSL_NO_ML_DSA_65
-        { WOLFSSL_CERTS_DIR "/mldsa/mldsa65-cert.der", 192 },
+        { WOLFSSL_CERTS_DIR "/mldsa/mldsa65-cert.der", 192, "ML-DSA-65" },
 #endif /* !WOLFSSL_NO_ML_DSA_65 */
 #ifndef WOLFSSL_NO_ML_DSA_87
-        { WOLFSSL_CERTS_DIR "/mldsa/mldsa87-cert.der", 256 },
+        { WOLFSSL_CERTS_DIR "/mldsa/mldsa87-cert.der", 256, "ML-DSA-87" },
 #endif /* !WOLFSSL_NO_ML_DSA_87 */
-        { NULL, 0 }
+        { NULL, 0, NULL }
     };
     mbedtls_x509_crt crt;
     size_t i;
@@ -1447,7 +1472,7 @@ static int MlDsaKeys(void)
     int ret;
 #if !defined(MBEDTLS_X509_REMOVE_INFO)
     char buf[2000];
-    char want[64];
+    char want[96];
 #endif /* !MBEDTLS_X509_REMOVE_INFO */
 
     for (i = 0; certs[i].file != NULL; i++) {
@@ -1457,8 +1482,8 @@ static int MlDsaKeys(void)
         fails += Expect("bits", (int)mbedtls_pk_get_bitlen(&crt.pk),
             certs[i].bits);
 #if !defined(MBEDTLS_X509_REMOVE_INFO)
-        (void)snprintf(want, sizeof(want), "\nML-DSA key size   : %d bits\n",
-            certs[i].bits);
+        (void)snprintf(want, sizeof(want), "\nsigned using      : %s"
+            "\nML-DSA key size   : %d bits\n", certs[i].sigAlg, certs[i].bits);
         if (ret == 0) {
             ret = mbedtls_x509_crt_info(buf, sizeof(buf), "", &crt);
         }
@@ -1568,6 +1593,7 @@ int main(void)
     fails += Usage();
     fails += Extensions();
     fails += Names();
+    fails += NameOids();
     fails += OidNumeric();
     fails += Dates();
     fails += Times();

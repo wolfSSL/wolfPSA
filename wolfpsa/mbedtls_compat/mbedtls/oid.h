@@ -19,7 +19,8 @@
  * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1335, USA
  */
 
-/* The functions only, without the MBEDTLS_OID_* values */
+/* The functions, and of the MBEDTLS_OID_* values the name attributes and
+ * the prefixes they are built from */
 
 #ifndef MBEDTLS_OID_H
 #define MBEDTLS_OID_H
@@ -28,6 +29,39 @@
 #include "mbedtls/asn1.h"
 
 #include <stddef.h>
+
+#define MBEDTLS_OID_ISO_MEMBER_BODIES       "\x2a"
+#define MBEDTLS_OID_ISO_CCITT_DS            "\x55"
+#define MBEDTLS_OID_COUNTRY_US              "\x86\x48"
+#define MBEDTLS_OID_ORG_RSA_DATA_SECURITY   "\x86\xf7\x0d"
+#define MBEDTLS_OID_RSA_COMPANY             MBEDTLS_OID_ISO_MEMBER_BODIES \
+    MBEDTLS_OID_COUNTRY_US MBEDTLS_OID_ORG_RSA_DATA_SECURITY
+#define MBEDTLS_OID_PKCS                    MBEDTLS_OID_RSA_COMPANY "\x01"
+#define MBEDTLS_OID_PKCS9                   MBEDTLS_OID_PKCS "\x09"
+#define MBEDTLS_OID_PKCS9_EMAIL             MBEDTLS_OID_PKCS9 "\x01"
+
+#define MBEDTLS_OID_AT                      MBEDTLS_OID_ISO_CCITT_DS "\x04"
+#define MBEDTLS_OID_AT_CN                   MBEDTLS_OID_AT "\x03"
+#define MBEDTLS_OID_AT_SUR_NAME             MBEDTLS_OID_AT "\x04"
+#define MBEDTLS_OID_AT_SERIAL_NUMBER        MBEDTLS_OID_AT "\x05"
+#define MBEDTLS_OID_AT_COUNTRY              MBEDTLS_OID_AT "\x06"
+#define MBEDTLS_OID_AT_LOCALITY             MBEDTLS_OID_AT "\x07"
+#define MBEDTLS_OID_AT_STATE                MBEDTLS_OID_AT "\x08"
+#define MBEDTLS_OID_AT_ORGANIZATION         MBEDTLS_OID_AT "\x0A"
+#define MBEDTLS_OID_AT_ORG_UNIT             MBEDTLS_OID_AT "\x0B"
+#define MBEDTLS_OID_AT_TITLE                MBEDTLS_OID_AT "\x0C"
+#define MBEDTLS_OID_AT_POSTAL_ADDRESS       MBEDTLS_OID_AT "\x10"
+#define MBEDTLS_OID_AT_POSTAL_CODE          MBEDTLS_OID_AT "\x11"
+#define MBEDTLS_OID_AT_GIVEN_NAME           MBEDTLS_OID_AT "\x2A"
+#define MBEDTLS_OID_AT_INITIALS             MBEDTLS_OID_AT "\x2B"
+#define MBEDTLS_OID_AT_GENERATION_QUALIFIER MBEDTLS_OID_AT "\x2C"
+#define MBEDTLS_OID_AT_UNIQUE_IDENTIFIER    MBEDTLS_OID_AT "\x2D"
+#define MBEDTLS_OID_AT_DN_QUALIFIER         MBEDTLS_OID_AT "\x2E"
+#define MBEDTLS_OID_AT_PSEUDONYM            MBEDTLS_OID_AT "\x41"
+#define MBEDTLS_OID_UID \
+    "\x09\x92\x26\x89\x93\xF2\x2C\x64\x01\x01"
+#define MBEDTLS_OID_DOMAIN_COMPONENT \
+    "\x09\x92\x26\x89\x93\xF2\x2C\x64\x01\x19"
 
 #ifdef WOLFPSA_MBEDTLS_3
     #include "psa/crypto.h"
@@ -56,6 +90,8 @@ int mbedtls_oid_get_pk_alg(const mbedtls_asn1_buf* oid,
     mbedtls_pk_type_t* pk_alg);
 int mbedtls_oid_get_oid_by_pk_alg(mbedtls_pk_type_t pk_alg, const char** oid,
     size_t* olen);
+int mbedtls_oid_get_sig_alg(const mbedtls_asn1_buf* oid,
+    mbedtls_md_type_t* md_alg, mbedtls_pk_type_t* pk_alg);
 int mbedtls_oid_get_ec_grp(const mbedtls_asn1_buf* oid,
     mbedtls_ecp_group_id* grp_id);
 int mbedtls_oid_get_oid_by_ec_grp(mbedtls_ecp_group_id grp_id,

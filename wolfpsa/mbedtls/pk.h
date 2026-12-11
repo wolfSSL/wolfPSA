@@ -137,6 +137,12 @@ typedef struct mbedtls_pk_info_t mbedtls_pk_info_t;
 const mbedtls_pk_info_t* mbedtls_pk_info_from_type(mbedtls_pk_type_t pk_type);
 int mbedtls_pk_setup(mbedtls_pk_context* ctx, const mbedtls_pk_info_t* info);
 mbedtls_pk_type_t mbedtls_pk_get_type(const mbedtls_pk_context* ctx);
+
+static inline size_t mbedtls_pk_get_len(const mbedtls_pk_context* ctx)
+{
+    return (mbedtls_pk_get_bitlen(ctx) + 7) / 8;
+}
+
 #if defined(MBEDTLS_PK_WRITE_C)
 int mbedtls_pk_write_pubkey(unsigned char** p, unsigned char* start,
     const mbedtls_pk_context* key);

@@ -5503,6 +5503,50 @@ static int SuitesPsk(void)
     return ok;
 }
 
+/* The key size that a part of a suite's name gives */
+static const struct {
+    const char* part;
+    size_t bits;
+} suiteKeyBits[] = {
+    { "-128-", 128 },
+    { "-256-", 256 },
+    { "-CHACHA20-", 256 },
+    { "-SM4-", 128 },
+    { "-3DES-", 192 },
+    { "-NULL-", 0 },
+    { "TLS-SHA256-SHA256", 0 },
+    { "TLS-SHA384-SHA384", 0 }
+};
+
+/* Each listed suite's key size, as its name gives it, and an unknown one */
+static int SuitesKeyBits(void)
+{
+    const size_t n = sizeof(suiteKeyBits) / sizeof(suiteKeyBits[0]);
+    const int* ids = mbedtls_ssl_list_ciphersuites();
+    const mbedtls_ssl_ciphersuite_t* info;
+    mbedtls_ssl_ciphersuite_t unknown;
+    const char* name;
+    size_t i;
+    size_t j;
+    int ok = mbedtls_ssl_ciphersuite_get_cipher_key_bitlen(NULL) == 0;
+
+    for (i = 0; ok && ids[i] != 0; i++) {
+        info = mbedtls_ssl_ciphersuite_from_id(ids[i]);
+        name = mbedtls_ssl_ciphersuite_get_name(info);
+        for (j = 0; j < n && strstr(name, suiteKeyBits[j].part) == NULL; j++) {
+        }
+        ok = j < n && mbedtls_ssl_ciphersuite_get_cipher_key_bitlen(info) ==
+            suiteKeyBits[j].bits;
+        if (!ok) {
+            printf("%s: %zu bits\n", name,
+                mbedtls_ssl_ciphersuite_get_cipher_key_bitlen(info));
+        }
+    }
+    memset(&unknown, 0, sizeof(unknown));
+    unknown.MBEDTLS_PRIVATE(id) = 0xFFFF;
+    return ok && mbedtls_ssl_ciphersuite_get_cipher_key_bitlen(&unknown) == 0;
+}
+
 /* The state that applications read in place of is_handshake_over, kept
  * through reads and writes, and reset by session_reset, even one that
  * fails */
@@ -5936,6 +5980,7 @@ static const struct {
     { "cipher suite ID from its name", SuiteIdFromName },
     { "cipher suite info", SuiteInfo },
     { "cipher suites that use a PSK", SuitesPsk },
+    { "cipher suite key sizes", SuitesKeyBits },
     { "handshake over and state", HandshakeOver },
     { "debug threshold and callback ignored", DebugIgnored },
 #ifdef MBEDTLS_TIMING_C

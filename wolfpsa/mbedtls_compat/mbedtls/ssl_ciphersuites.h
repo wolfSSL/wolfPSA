@@ -25,6 +25,7 @@
 #include "mbedtls/build_info.h"
 #include "mbedtls/private_access.h"
 
+#include <stddef.h>
 #include <stdint.h>
 
 /* Not all are offered, see mbedtls_ssl_list_ciphersuites() */
@@ -120,6 +121,9 @@ static inline int mbedtls_ssl_ciphersuite_get_id(
 {
     return info->MBEDTLS_PRIVATE(id);
 }
+
+size_t mbedtls_ssl_ciphersuite_get_cipher_key_bitlen(
+    const mbedtls_ssl_ciphersuite_t* info);
 
 #ifdef __cplusplus
     } /* extern "C" */

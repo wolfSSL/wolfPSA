@@ -88,6 +88,9 @@ int mbedtls_md_update(mbedtls_md_context_t* ctx, const unsigned char* input,
 int mbedtls_md_finish(mbedtls_md_context_t* ctx, unsigned char* output);
 int mbedtls_md(const mbedtls_md_info_t* md_info, const unsigned char* input,
     size_t ilen, unsigned char* output);
+#if defined(WOLFPSA_MBEDTLS_3)
+const mbedtls_md_info_t* mbedtls_md_info_from_string(const char* md_name);
+#endif /* WOLFPSA_MBEDTLS_3 */
 
 static inline unsigned char mbedtls_md_get_size_from_type(
     mbedtls_md_type_t md_type)

@@ -799,7 +799,8 @@ static int PkSetup(void)
         mbedtls_pk_setup(&pk, mbedtls_pk_info_from_type(MBEDTLS_PK_ECKEY)) ==
             0 &&
         mbedtls_pk_ec(pk) != NULL && mbedtls_pk_rsa(pk) == NULL &&
-        mbedtls_pk_get_bitlen(&pk) == 0 && !PkCanSign(&pk) &&
+        mbedtls_pk_get_bitlen(&pk) == 0 && mbedtls_pk_get_len(&pk) == 0 &&
+        !PkCanSign(&pk) &&
         mbedtls_pk_get_key_type(&pk) == PSA_KEY_TYPE_NONE &&
         mbedtls_pk_setup(&pk, mbedtls_pk_info_from_type(MBEDTLS_PK_RSA)) ==
             MBEDTLS_ERR_PK_BAD_INPUT_DATA &&
@@ -819,19 +820,20 @@ static int PkParsedKeys(void)
         int cert;
         mbedtls_pk_type_t type;
         size_t rsaLen;
+        size_t len;
     } keys[] = {
-        { "server2.crt", 1, MBEDTLS_PK_RSA, 256 },
-        { "server5.crt", 1, MBEDTLS_PK_ECKEY, 0 },
-        { "rsa_pkcs8_2048_public.der", 0, MBEDTLS_PK_RSA, 256 },
-        { "ec_256_pub.der", 0, MBEDTLS_PK_ECKEY, 0 },
+        { "server2.crt", 1, MBEDTLS_PK_RSA, 256, 256 },
+        { "server5.crt", 1, MBEDTLS_PK_ECKEY, 0, 32 },
+        { "rsa_pkcs8_2048_public.der", 0, MBEDTLS_PK_RSA, 256, 256 },
+        { "ec_256_pub.der", 0, MBEDTLS_PK_ECKEY, 0, 32 },
 #if defined(WOLFSSL_HAVE_MLDSA) && !defined(WOLFSSL_MLDSA_NO_ASN1) && \
     !defined(WOLFSSL_NO_ML_DSA_44)
         { WOLFSSL_CERTS_DIR "/mldsa/mldsa44-cert.der", 1, MBEDTLS_PK_ML_DSA,
-            0 },
+            0, 16 },
         { WOLFSSL_CERTS_DIR "/mldsa/mldsa44_pub-spki.der", 0,
-            MBEDTLS_PK_ML_DSA, 0 },
+            MBEDTLS_PK_ML_DSA, 0, 16 },
 #endif /* WOLFSSL_HAVE_MLDSA && !WOLFSSL_MLDSA_NO_ASN1 && ML-DSA-44 */
-        { "ec_x25519_pub.der", 0, MBEDTLS_PK_ECKEY, 0 }
+        { "ec_x25519_pub.der", 0, MBEDTLS_PK_ECKEY, 0, 32 }
     };
     mbedtls_x509_crt crt;
     mbedtls_pk_context key;
@@ -854,7 +856,8 @@ static int PkParsedKeys(void)
             (mbedtls_pk_ec(*pk) != NULL) ==
                 (keys[i].type == MBEDTLS_PK_ECKEY) &&
             (mbedtls_pk_rsa(*pk) != NULL) == (keys[i].type == MBEDTLS_PK_RSA) &&
-            mbedtls_rsa_get_len(mbedtls_pk_rsa(*pk)) == keys[i].rsaLen;
+            mbedtls_rsa_get_len(mbedtls_pk_rsa(*pk)) == keys[i].rsaLen &&
+            mbedtls_pk_get_len(pk) == keys[i].len;
         mbedtls_pk_free(&key);
         mbedtls_x509_crt_free(&crt);
     }
@@ -1330,6 +1333,142 @@ static int OidEcGrps(void)
         &pkAlgs[0], EcGrpOf, EcGrpOid);
 }
 
+#define TEST_SIG(s, md, pk) { s, sizeof(s) - 1, md, pk }
+
+/* The signature algorithms of 3.6, and ML-DSA */
+static const struct {
+    const char* oid;
+    size_t len;
+    mbedtls_md_type_t md;
+    mbedtls_pk_type_t pk;
+} sigAlgs[] = {
+    TEST_SIG("\x2A\x86\x48\x86\xF7\x0D\x01\x01\x04", MBEDTLS_MD_MD5,
+        MBEDTLS_PK_RSA),
+    TEST_SIG("\x2A\x86\x48\x86\xF7\x0D\x01\x01\x05", MBEDTLS_MD_SHA1,
+        MBEDTLS_PK_RSA),
+    TEST_SIG("\x2A\x86\x48\x86\xF7\x0D\x01\x01\x0E", MBEDTLS_MD_SHA224,
+        MBEDTLS_PK_RSA),
+    TEST_SIG("\x2A\x86\x48\x86\xF7\x0D\x01\x01\x0B", MBEDTLS_MD_SHA256,
+        MBEDTLS_PK_RSA),
+    TEST_SIG("\x2A\x86\x48\x86\xF7\x0D\x01\x01\x0C", MBEDTLS_MD_SHA384,
+        MBEDTLS_PK_RSA),
+    TEST_SIG("\x2A\x86\x48\x86\xF7\x0D\x01\x01\x0D", MBEDTLS_MD_SHA512,
+        MBEDTLS_PK_RSA),
+    TEST_SIG("\x2B\x0E\x03\x02\x1D", MBEDTLS_MD_SHA1, MBEDTLS_PK_RSA),
+    TEST_SIG("\x2A\x86\x48\xCE\x3D\x04\x01", MBEDTLS_MD_SHA1,
+        MBEDTLS_PK_ECDSA),
+    TEST_SIG("\x2A\x86\x48\xCE\x3D\x04\x03\x01", MBEDTLS_MD_SHA224,
+        MBEDTLS_PK_ECDSA),
+    TEST_SIG("\x2A\x86\x48\xCE\x3D\x04\x03\x02", MBEDTLS_MD_SHA256,
+        MBEDTLS_PK_ECDSA),
+    TEST_SIG("\x2A\x86\x48\xCE\x3D\x04\x03\x03", MBEDTLS_MD_SHA384,
+        MBEDTLS_PK_ECDSA),
+    TEST_SIG("\x2A\x86\x48\xCE\x3D\x04\x03\x04", MBEDTLS_MD_SHA512,
+        MBEDTLS_PK_ECDSA),
+    TEST_SIG("\x2A\x86\x48\x86\xF7\x0D\x01\x01\x0A", MBEDTLS_MD_NONE,
+        MBEDTLS_PK_RSASSA_PSS),
+    TEST_SIG("\x60\x86\x48\x01\x65\x03\x04\x03\x11", MBEDTLS_MD_NONE,
+        MBEDTLS_PK_ML_DSA),
+    TEST_SIG("\x60\x86\x48\x01\x65\x03\x04\x03\x12", MBEDTLS_MD_NONE,
+        MBEDTLS_PK_ML_DSA),
+    TEST_SIG("\x60\x86\x48\x01\x65\x03\x04\x03\x13", MBEDTLS_MD_NONE,
+        MBEDTLS_PK_ML_DSA)
+};
+
+static int SigAlgIs(const mbedtls_asn1_buf* oid, mbedtls_md_type_t md,
+    mbedtls_pk_type_t pk)
+{
+    mbedtls_md_type_t gotMd = MBEDTLS_MD_NONE;
+    mbedtls_pk_type_t gotPk = MBEDTLS_PK_NONE;
+
+    return mbedtls_oid_get_sig_alg(oid, &gotMd, &gotPk) == 0 &&
+        gotMd == md && gotPk == pk;
+}
+
+/* Each signature OID and certificates', not a prefix or a key OID */
+static int OidSigAlgs(void)
+{
+    static const struct {
+        const char* file;
+        mbedtls_md_type_t md;
+        mbedtls_pk_type_t pk;
+    } certs[] = {
+        { "server5.crt", MBEDTLS_MD_SHA256, MBEDTLS_PK_ECDSA },
+#if defined(WOLFSSL_HAVE_MLDSA) && !defined(WOLFSSL_MLDSA_NO_ASN1) && \
+    !defined(WOLFSSL_NO_ML_DSA_44)
+        { WOLFSSL_CERTS_DIR "/mldsa/mldsa44-cert.der", MBEDTLS_MD_NONE,
+            MBEDTLS_PK_ML_DSA },
+#endif /* WOLFSSL_HAVE_MLDSA && !WOLFSSL_MLDSA_NO_ASN1 && ML-DSA-44 */
+    };
+    mbedtls_asn1_buf buf;
+    mbedtls_md_type_t md;
+    mbedtls_pk_type_t pk;
+    mbedtls_x509_crt crt;
+    size_t i;
+    int ok = 1;
+
+    for (i = 0; ok && i < ARRAY_LEN(sigAlgs); i++) {
+        buf.tag = MBEDTLS_ASN1_OID;
+        buf.len = sigAlgs[i].len;
+        buf.p = (unsigned char*)sigAlgs[i].oid;
+        ok = SigAlgIs(&buf, sigAlgs[i].md, sigAlgs[i].pk);
+        buf.len--;
+        ok = ok && mbedtls_oid_get_sig_alg(&buf, &md, &pk) ==
+            MBEDTLS_ERR_OID_NOT_FOUND;
+    }
+    buf = TestOidBuf(&pkAlgs[0]);
+    ok = ok && mbedtls_oid_get_sig_alg(&buf, &md, &pk) ==
+            MBEDTLS_ERR_OID_NOT_FOUND &&
+        mbedtls_oid_get_sig_alg(NULL, &md, &pk) == MBEDTLS_ERR_OID_NOT_FOUND;
+    for (i = 0; ok && i < ARRAY_LEN(certs); i++) {
+        mbedtls_x509_crt_init(&crt);
+        ok = mbedtls_x509_crt_parse_file(&crt, certs[i].file) == 0 &&
+            SigAlgIs(&crt.sig_oid, certs[i].md, certs[i].pk);
+        mbedtls_x509_crt_free(&crt);
+    }
+    return ok;
+}
+
+#ifdef MBEDTLS_MD_C
+/* Each name 3.6 knows gives its hash's info, NULL when not in the build */
+static int MdInfoFromString(void)
+{
+    static const struct {
+        const char* name;
+        mbedtls_md_type_t type;
+    } names[] = {
+        { "MD5", MBEDTLS_MD_MD5 },
+        { "RIPEMD160", MBEDTLS_MD_RIPEMD160 },
+        { "SHA1", MBEDTLS_MD_SHA1 },
+        { "SHA", MBEDTLS_MD_SHA1 },
+        { "SHA224", MBEDTLS_MD_SHA224 },
+        { "SHA256", MBEDTLS_MD_SHA256 },
+        { "SHA384", MBEDTLS_MD_SHA384 },
+        { "SHA512", MBEDTLS_MD_SHA512 },
+        { "SHA3-224", MBEDTLS_MD_SHA3_224 },
+        { "SHA3-256", MBEDTLS_MD_SHA3_256 },
+        { "SHA3-384", MBEDTLS_MD_SHA3_384 },
+        { "SHA3-512", MBEDTLS_MD_SHA3_512 }
+    };
+    static const char* const notNames[] = {
+        "", "sha256", "SHA-256", "SHA256 ", "SHA3_256"
+    };
+    size_t i;
+    int ok = mbedtls_md_get_type(mbedtls_md_info_from_string("SHA256")) ==
+            MBEDTLS_MD_SHA256 &&
+        mbedtls_md_info_from_string(NULL) == NULL;
+
+    for (i = 0; ok && i < ARRAY_LEN(names); i++) {
+        ok = mbedtls_md_info_from_string(names[i].name) ==
+            mbedtls_md_info_from_type(names[i].type);
+    }
+    for (i = 0; ok && i < ARRAY_LEN(notNames); i++) {
+        ok = mbedtls_md_info_from_string(notNames[i]) == NULL;
+    }
+    return ok;
+}
+#endif /* MBEDTLS_MD_C */
+
 static int ProfileHas(uint32_t mask, int id)
 {
     return (mask & MBEDTLS_X509_ID_FLAG(id)) != 0;
@@ -1552,9 +1691,12 @@ static const struct {
     { "sha256 input length past 2^32 bytes", Sha256LengthWrap },
     { "sha256 context the size of Mbed TLS 3.6's", Sha256ContextSize },
 #endif /* MBEDTLS_SHA256_C */
+#ifdef MBEDTLS_MD_C
+    { "md_info_from_string", MdInfoFromString },
+#endif /* MBEDTLS_MD_C */
     { "pk_info_from_type", PkInfo },
     { "pk_setup", PkSetup },
-    { "pk_ec and pk_rsa of parsed keys", PkParsedKeys },
+    { "pk_ec, pk_rsa and pk_get_len of parsed keys", PkParsedKeys },
     { "pk_parse_key and pk_parse_keyfile with an RNG", PkParseKeyRng },
     { "ecp_gen_key", EcpGenKey },
     { "ecp_gen_key again and errors", EcpGenKeyAgain },
@@ -1566,6 +1708,7 @@ static const struct {
     { "oid_get_numeric_string too small", OidNumericTooSmall },
     { "oid_get_pk_alg and oid_get_oid_by_pk_alg", OidPkAlgs },
     { "oid_get_ec_grp and oid_get_oid_by_ec_grp", OidEcGrps },
+    { "oid_get_sig_alg", OidSigAlgs },
     { "x509_crt_profile predefined profiles", CertProfilePredefined },
 #if defined(MBEDTLS_PK_WRITE_C)
     { "pk_write of generated keys", GenKeyWrite },

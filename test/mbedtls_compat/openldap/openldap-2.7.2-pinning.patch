@@ -1,0 +1,82 @@
+Fixes for OpenLDAP's Mbed TLS key pinning, applied by fetch.sh. Same
+license as the files they change (the OpenLDAP Public License).
+
+- tls_mt.c wrote the public key to a buffer too small for EC keys, did
+  not check for the error, and freed the buffer before comparing it to
+  a plain text pin. The buffer now has room for RSA and EC keys, an
+  error fails the check, and the buffer is freed after the compare.
+- test067-tls passed the plain text pin as wrapped base64, which libldap
+  does not decode, so those steps ran without a pin.
+
+diff --git a/libraries/libldap/tls_mt.c b/libraries/libldap/tls_mt.c
+index 62ff267..d66fb52 100644
+--- a/libraries/libldap/tls_mt.c
++++ b/libraries/libldap/tls_mt.c
+@@ -763,13 +763,19 @@ tlsmt_session_pinning( LDAP *ld, tls_session *sess, char *hashalg, struct berval
+ 	// Extract certificate pk in DER format
+ 	const mbedtls_pk_context *pk = &peer_cert->pk;
+ 	size_t pk_size = mbedtls_pk_get_len( pk );
++	/* Mbed TLS's bound for an RSA key, which also fits an EC key */
++	size_t der_size = 2*pk_size + 38;
+
+-	unsigned char *der_pk = ber_memcalloc ( 1, 2*pk_size );
++	unsigned char *der_pk = ber_memcalloc ( 1, der_size );
+ #if MBEDTLS_VERSION_NUMBER < 0x03000000
+-	int der_pk_len = mbedtls_pk_write_pubkey_der( (mbedtls_pk_context *)pk, der_pk, pk_size*2 );
++	int der_pk_len = mbedtls_pk_write_pubkey_der( (mbedtls_pk_context *)pk, der_pk, der_size );
+ #else
+-	int der_pk_len = mbedtls_pk_write_pubkey_der( pk, der_pk, pk_size*2 );
++	int der_pk_len = mbedtls_pk_write_pubkey_der( pk, der_pk, der_size );
+ #endif
++	if ( der_pk_len < 0 ) {
++		ber_memfree(der_pk);
++		return -1;
++	}
+
+ 	unsigned char *digest[MBEDTLS_MD_MAX_SIZE];
+ 	struct berval keyhash;
+@@ -777,12 +783,11 @@ tlsmt_session_pinning( LDAP *ld, tls_session *sess, char *hashalg, struct berval
+ 	if ( hashalg ) {
+ 		keyhash.bv_len = mbedtls_md_get_size(mbedtls_hash);
+ 		keyhash.bv_val = (char *)digest;
+-		mbedtls_md(mbedtls_hash, der_pk+2*pk_size-der_pk_len, der_pk_len, keyhash.bv_val );
++		mbedtls_md(mbedtls_hash, der_pk+der_size-der_pk_len, der_pk_len, keyhash.bv_val );
+ 	} else {
+ 		keyhash.bv_len = der_pk_len;
+-		keyhash.bv_val = der_pk+2*pk_size-der_pk_len;
++		keyhash.bv_val = der_pk+der_size-der_pk_len;
+ 	}
+-	ber_memfree(der_pk);
+
+ 	if ( ber_bvcmp( hash, &keyhash ) ) {
+ 		ret = LDAP_CONNECT_ERROR;
+@@ -796,6 +801,7 @@ tlsmt_session_pinning( LDAP *ld, tls_session *sess, char *hashalg, struct berval
+ 	} else {
+ 		ret = LDAP_SUCCESS;
+ 	}
++	ber_memfree(der_pk);
+
+ 	return ret;
+ }
+diff --git a/tests/scripts/test067-tls b/tests/scripts/test067-tls
+index 3da2f8e..3a21471 100755
+--- a/tests/scripts/test067-tls
++++ b/tests/scripts/test067-tls
+@@ -36,7 +36,7 @@ fi
+ if test -n "${openssl}"; then
+ 	TLS_PEERKEY="`"${openssl}" x509 -pubkey -noout -in $TESTDIR/tls/certs/localhost.crt | \
+ 		"${openssl}" rsa -pubin -outform der 2>/dev/null | \
+-		"${openssl}" enc -base64 2>/dev/null`"
++		"${openssl}" enc -base64 -A 2>/dev/null`"
+
+ 	TLS_PEERKEY_HASHED="$TLS_PEERKEY_HASHALG:`"${openssl}" x509 -pubkey -noout -in $TESTDIR/tls/certs/localhost.crt | \
+ 		"${openssl}" rsa -pubin -outform der 2>/dev/null | \
+@@ -52,7 +52,7 @@ elif test -n "${certtool}" && test -n "${base64}"; then
+ 	TLS_PEERKEY="`"${certtool}" --certificate-pubkey --outder \
+ 		--infile $TESTDIR/tls/certs/localhost.crt \
+ 		--load-pubkey $TESTDIR/tls/certs/localhost.crt \
+-		| "${base64}"`"
++		| "${base64}" | tr -d '\n'`"
+ else
+ 	echo "No way to extract the public key from certificate, key pinning tests will be skipped..."
+ fi
