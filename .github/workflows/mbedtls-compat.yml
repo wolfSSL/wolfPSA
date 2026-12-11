@@ -106,6 +106,27 @@ jobs:
       - name: Build libgit2 and run its online tests
         run: make -j"$(nproc)" MBEDTLS_COMPAT=1 mbedtls-compat-libgit2
 
+  # make MBEDTLS_COMPAT=1 mbedtls-compat-curl: curl's test suite on its Mbed
+  # TLS backend
+  mbedtls-compat-curl:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Check out wolfPSA
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake openssl stunnel4
+
+      - name: Clone sibling wolfSSL
+        run: git clone --depth 1 https://github.com/wolfSSL/wolfssl ../wolfssl
+
+      - name: Build curl and run its tests
+        run: make -j"$(nproc)" MBEDTLS_COMPAT=1 MBEDTLS_THREADING_C=1 mbedtls-compat-curl
+
   # make MBEDTLS_COMPAT=1 mbedtls-compat-suite-ref: the same ssl suite on Mbed
   # TLS's own libraries, where every case must pass. No wolfSSL.
   mbedtls-compat-suite-ref:
