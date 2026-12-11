@@ -103,10 +103,11 @@ CPPFLAGS += -DMBEDTLS_THREADING_C
 LDFLAGS += -pthread
 endif
 
-# Changing MBEDTLS_COMPAT or MBEDTLS_THREADING_C rebuilds every object
+# Changing MBEDTLS_COMPAT, MBEDTLS_THREADING_C or ASAN rebuilds every object
 OPTIONS_STAMP := $(BUILD_DIR)/options_$(if \
 	$(filter 1,$(MBEDTLS_COMPAT)),compat,nocompat)_$(if \
-	$(filter 1,$(MBEDTLS_THREADING_C)),threads,nothreads)
+	$(filter 1,$(MBEDTLS_THREADING_C)),threads,nothreads)_$(if \
+	$(filter 1,$(ASAN)),asan,noasan)
 
 WOLFSSL_CPPFLAGS ?= -DWOLFSSL_USER_SETTINGS
 

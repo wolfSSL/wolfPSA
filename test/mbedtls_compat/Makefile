@@ -23,6 +23,11 @@ ifeq ($(MBEDTLS_THREADING_C),1)
 LAYER_FLAGS += -DMBEDTLS_THREADING_C
 LAYER_LIBS += -pthread
 endif
+# For projects that link Mbed TLS with -L and -l: its library names, links to
+# libwolfpsa.a, in a directory without libwolfpsa.so
+LAYER_SHIM := $(BUILD_DIR)/shim
+LAYER_SHIM_LIBS := $(addprefix $(LAYER_SHIM)/lib, \
+	$(addsuffix .a,mbedtls mbedx509 mbedcrypto))
 
 # Mbed TLS 4.x: MBEDTLS_PATH, or by default a shallow clone of MBEDTLS_REF,
 # the release in MBEDTLS_VERSION_STRING
@@ -149,19 +154,14 @@ LIBGIT2_SRC := $(LIBGIT2)/src
 LIBGIT2_STAMP := $(LIBGIT2_SRC)-$(LIBGIT2_REF)
 LIBGIT2_BUILD := $(LIBGIT2)/build
 LIBGIT2_TESTS := $(LIBGIT2_BUILD)/libgit2_tests
-# libgit2 links Mbed TLS with -L and -l: links with its library names to
-# libwolfpsa.a, in a directory without libwolfpsa.so
-LIBGIT2_LIB := $(LIBGIT2)/lib
-LIBGIT2_MBEDTLS := $(addprefix $(LIBGIT2_LIB)/lib, \
-	$(addsuffix .a,mbedtls mbedx509 mbedcrypto))
 LIBGIT2_OPTS := -DCMAKE_BUILD_TYPE=Debug -DBUILD_SHARED_LIBS=OFF \
 	-DBUILD_CLI=OFF -DUSE_HTTPS=mbedTLS -DUSE_SHA1=CollisionDetection \
 	-DUSE_SHA256=Builtin -DUSE_NTLMCLIENT=OFF -DUSE_SSH=OFF \
 	-DUSE_GSSAPI=OFF -DUSE_BUNDLED_ZLIB=ON \
 	-DMBEDTLS_INCLUDE_DIR=$(WOLFPSA_PATH)/wolfpsa/mbedtls_compat \
-	-DMBEDTLS_LIBRARY=$(LIBGIT2_LIB)/libmbedtls.a \
-	-DMBEDX509_LIBRARY=$(LIBGIT2_LIB)/libmbedx509.a \
-	-DMBEDCRYPTO_LIBRARY=$(LIBGIT2_LIB)/libmbedcrypto.a
+	-DMBEDTLS_LIBRARY=$(LAYER_SHIM)/libmbedtls.a \
+	-DMBEDX509_LIBRARY=$(LAYER_SHIM)/libmbedx509.a \
+	-DMBEDCRYPTO_LIBRARY=$(LAYER_SHIM)/libmbedcrypto.a
 
 # curl's test suite on its Mbed TLS backend, with curl's optional libraries
 # off. No default CAs: the tests use their own, and curl would load the
@@ -362,6 +362,10 @@ $(CLIENT) $(UNIT) $(PROGRAMS): $(WOLFPSA_LIB)
 	@mkdir -p $(@D)
 	$(call link,$(LAYER_FLAGS),$(LAYER_LIBS))
 
+$(LAYER_SHIM_LIBS): $(WOLFPSA_LIB)
+	@mkdir -p $(@D)
+	ln -sf $< $@
+
 $(CERTS) $(CERTS_H): CERTS_TREE := $(MBEDTLS_PATH)
 $(SUITE_CERTS) $(SUITE_CERTS_H): CERTS_TREE := $(MBEDTLS_CLONE)
 $(SUITE_CERTS_H): $(MBEDTLS_STAMP)
@@ -469,13 +473,9 @@ $(LIBGIT2_STAMP):
 	$(call clone,$(LIBGIT2_SRC),$(LIBGIT2_URL),$(LIBGIT2_REF))
 	touch $@
 
-$(LIBGIT2_MBEDTLS): $(WOLFPSA_LIB)
-	@mkdir -p $(@D)
-	ln -sf $< $@
-
 # Configured again for a new library, whose options can change LAYER_FLAGS
 $(LIBGIT2_BUILD)/configured: LAYER_FLAGS += -DWOLFPSA_MBEDTLS_3
-$(LIBGIT2_BUILD)/configured: $(LIBGIT2_STAMP) $(LIBGIT2_MBEDTLS) Makefile
+$(LIBGIT2_BUILD)/configured: $(LIBGIT2_STAMP) $(LAYER_SHIM_LIBS) Makefile
 	$(call cmake_config,$(LIBGIT2_SRC),$(LIBGIT2_OPTS) $(call cmake_layer,C))
 
 # CMake tracks the sources, not the library it links with -l
@@ -517,14 +517,14 @@ $(OPENLDAP_STAMP): $(OPENLDAP)/fetch.sh $(wildcard $(OPENLDAP)/*.patch)
 	touch $@
 
 # slapd's threads share a TLS config. A new libwolfpsa.a builds it all again.
-$(OPENLDAP_DONE): $(OPENLDAP_STAMP) $(OPENLDAP)/build.sh $(WOLFPSA_LIB)
+$(OPENLDAP_DONE): $(OPENLDAP_STAMP) $(OPENLDAP)/build.sh $(LAYER_SHIM_LIBS)
 	@if [ "$(MBEDTLS_THREADING_C)" != 1 ]; then \
 		echo "Run with MBEDTLS_THREADING_C=1 for slapd's threads"; exit 1; \
 	fi
 	+CPPFLAGS="$(LAYER_FLAGS) -DWOLFPSA_MBEDTLS_3" \
-		CFLAGS="-g $(CFLAGS) $(SANITIZE_FLAGS)" LDFLAGS="$(WOLFPSA_LDFLAGS)" \
-		sh $(OPENLDAP)/build.sh $(OPENLDAP_SRC) $(OPENLDAP_BUILD) \
-		$(WOLFPSA_LIB)
+		CFLAGS="-g $(CFLAGS) $(SANITIZE_FLAGS)" \
+		LDFLAGS="-L$(LAYER_SHIM) $(WOLFPSA_LDFLAGS)" \
+		sh $(OPENLDAP)/build.sh $(OPENLDAP_SRC) $(OPENLDAP_BUILD)
 	touch $@
 
 # configure refuses a clone that is configured in place. autogen.sh only adds

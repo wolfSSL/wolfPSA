@@ -1401,34 +1401,47 @@ int mbedtls_x509_crt_check_extended_key_usage(const mbedtls_x509_crt* crt,
     return MBEDTLS_ERR_X509_BAD_INPUT_DATA;
 }
 
-/* The signature algorithms of Mbed TLS 3.6 */
+/* name is for mbedtls_x509_crt_info only */
+#if !defined(MBEDTLS_X509_REMOVE_INFO)
+    #define MBED_SIG_ALG(oid, md, pk, name) { MBED_OID(oid), md, pk, name }
+#else
+    #define MBED_SIG_ALG(oid, md, pk, name) { MBED_OID(oid), md, pk }
+#endif /* !MBEDTLS_X509_REMOVE_INFO */
+
+/* The signature algorithms of Mbed TLS 3.6, and ML-DSA */
 static const MbedSigAlg mbedSigAlgs[] = {
-    { MBED_OID("\x2A\x86\x48\x86\xF7\x0D\x01\x01\x04"), "RSA with MD5",
-        MBEDTLS_MD_MD5, MBED_PK_ID_RSA },
-    { MBED_OID("\x2A\x86\x48\x86\xF7\x0D\x01\x01\x05"), "RSA with SHA1",
-        MBEDTLS_MD_SHA1, MBED_PK_ID_RSA },
-    { MBED_OID("\x2A\x86\x48\x86\xF7\x0D\x01\x01\x0E"), "RSA with SHA-224",
-        MBEDTLS_MD_SHA224, MBED_PK_ID_RSA },
-    { MBED_OID("\x2A\x86\x48\x86\xF7\x0D\x01\x01\x0B"), "RSA with SHA-256",
-        MBEDTLS_MD_SHA256, MBED_PK_ID_RSA },
-    { MBED_OID("\x2A\x86\x48\x86\xF7\x0D\x01\x01\x0C"), "RSA with SHA-384",
-        MBEDTLS_MD_SHA384, MBED_PK_ID_RSA },
-    { MBED_OID("\x2A\x86\x48\x86\xF7\x0D\x01\x01\x0D"), "RSA with SHA-512",
-        MBEDTLS_MD_SHA512, MBED_PK_ID_RSA },
-    { MBED_OID("\x2B\x0E\x03\x02\x1D"), "RSA with SHA1",
-        MBEDTLS_MD_SHA1, MBED_PK_ID_RSA },
-    { MBED_OID("\x2A\x86\x48\xCE\x3D\x04\x01"), "ECDSA with SHA1",
-        MBEDTLS_MD_SHA1, MBED_PK_ID_ECDSA },
-    { MBED_OID("\x2A\x86\x48\xCE\x3D\x04\x03\x01"), "ECDSA with SHA224",
-        MBEDTLS_MD_SHA224, MBED_PK_ID_ECDSA },
-    { MBED_OID("\x2A\x86\x48\xCE\x3D\x04\x03\x02"), "ECDSA with SHA256",
-        MBEDTLS_MD_SHA256, MBED_PK_ID_ECDSA },
-    { MBED_OID("\x2A\x86\x48\xCE\x3D\x04\x03\x03"), "ECDSA with SHA384",
-        MBEDTLS_MD_SHA384, MBED_PK_ID_ECDSA },
-    { MBED_OID("\x2A\x86\x48\xCE\x3D\x04\x03\x04"), "ECDSA with SHA512",
-        MBEDTLS_MD_SHA512, MBED_PK_ID_ECDSA },
-    { MBED_OID("\x2A\x86\x48\x86\xF7\x0D\x01\x01\x0A"), "RSASSA-PSS",
-        MBEDTLS_MD_NONE, MBED_PK_ID_RSASSA_PSS }
+    MBED_SIG_ALG("\x2A\x86\x48\x86\xF7\x0D\x01\x01\x04", MBEDTLS_MD_MD5,
+        MBED_PK_ID_RSA, "RSA with MD5"),
+    MBED_SIG_ALG("\x2A\x86\x48\x86\xF7\x0D\x01\x01\x05", MBEDTLS_MD_SHA1,
+        MBED_PK_ID_RSA, "RSA with SHA1"),
+    MBED_SIG_ALG("\x2A\x86\x48\x86\xF7\x0D\x01\x01\x0E", MBEDTLS_MD_SHA224,
+        MBED_PK_ID_RSA, "RSA with SHA-224"),
+    MBED_SIG_ALG("\x2A\x86\x48\x86\xF7\x0D\x01\x01\x0B", MBEDTLS_MD_SHA256,
+        MBED_PK_ID_RSA, "RSA with SHA-256"),
+    MBED_SIG_ALG("\x2A\x86\x48\x86\xF7\x0D\x01\x01\x0C", MBEDTLS_MD_SHA384,
+        MBED_PK_ID_RSA, "RSA with SHA-384"),
+    MBED_SIG_ALG("\x2A\x86\x48\x86\xF7\x0D\x01\x01\x0D", MBEDTLS_MD_SHA512,
+        MBED_PK_ID_RSA, "RSA with SHA-512"),
+    MBED_SIG_ALG("\x2B\x0E\x03\x02\x1D", MBEDTLS_MD_SHA1,
+        MBED_PK_ID_RSA, "RSA with SHA1"),
+    MBED_SIG_ALG("\x2A\x86\x48\xCE\x3D\x04\x01", MBEDTLS_MD_SHA1,
+        MBED_PK_ID_ECDSA, "ECDSA with SHA1"),
+    MBED_SIG_ALG("\x2A\x86\x48\xCE\x3D\x04\x03\x01", MBEDTLS_MD_SHA224,
+        MBED_PK_ID_ECDSA, "ECDSA with SHA224"),
+    MBED_SIG_ALG("\x2A\x86\x48\xCE\x3D\x04\x03\x02", MBEDTLS_MD_SHA256,
+        MBED_PK_ID_ECDSA, "ECDSA with SHA256"),
+    MBED_SIG_ALG("\x2A\x86\x48\xCE\x3D\x04\x03\x03", MBEDTLS_MD_SHA384,
+        MBED_PK_ID_ECDSA, "ECDSA with SHA384"),
+    MBED_SIG_ALG("\x2A\x86\x48\xCE\x3D\x04\x03\x04", MBEDTLS_MD_SHA512,
+        MBED_PK_ID_ECDSA, "ECDSA with SHA512"),
+    MBED_SIG_ALG("\x2A\x86\x48\x86\xF7\x0D\x01\x01\x0A", MBEDTLS_MD_NONE,
+        MBED_PK_ID_RSASSA_PSS, "RSASSA-PSS"),
+    MBED_SIG_ALG("\x60\x86\x48\x01\x65\x03\x04\x03\x11", MBEDTLS_MD_NONE,
+        MBED_PK_ID_ML_DSA, "ML-DSA-44"),
+    MBED_SIG_ALG("\x60\x86\x48\x01\x65\x03\x04\x03\x12", MBEDTLS_MD_NONE,
+        MBED_PK_ID_ML_DSA, "ML-DSA-65"),
+    MBED_SIG_ALG("\x60\x86\x48\x01\x65\x03\x04\x03\x13", MBEDTLS_MD_NONE,
+        MBED_PK_ID_ML_DSA, "ML-DSA-87")
 };
 
 const MbedSigAlg* MbedSigAlgFind(const mbedtls_x509_buf* oid)

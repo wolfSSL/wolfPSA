@@ -5512,7 +5512,10 @@ static const struct {
     { "-256-", 256 },
     { "-CHACHA20-", 256 },
     { "-SM4-", 128 },
-    { "-NULL-", 0 }
+    { "-3DES-", 192 },
+    { "-NULL-", 0 },
+    { "TLS-SHA256-SHA256", 0 },
+    { "TLS-SHA384-SHA384", 0 }
 };
 
 /* Each listed suite's key size, as its name gives it, and an unknown one */

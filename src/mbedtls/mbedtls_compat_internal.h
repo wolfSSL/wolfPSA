@@ -63,13 +63,15 @@ WOLFSSL_LOCAL const char* MbedErrStr(int errnum, int high);
 #define MBED_PK_ID_RSASSA_PSS 6
 #define MBED_PK_ID_ML_DSA     24
 
-/* A signature algorithm OID, with its Mbed TLS name, hash and pk type */
+/* A signature algorithm OID, with its hash, pk type and Mbed TLS name */
 typedef struct {
     const byte* oid;
     word32 len;
-    const char* name;
     int md;
     int pk;
+#if !defined(MBEDTLS_X509_REMOVE_INFO)
+    const char* name;
+#endif /* !MBEDTLS_X509_REMOVE_INFO */
 } MbedSigAlg;
 
 /* The signature algorithm of oid, or NULL */

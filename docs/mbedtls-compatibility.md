@@ -163,8 +163,9 @@ X.509:
   and `mbedtls_x509_crt_profile_default`, `_next`, `_suiteb` and `_none`
 - `mbedtls_oid_get_numeric_string`. Of the `MBEDTLS_OID_*` values,
   `mbedtls/oid.h` has only the attribute types of names, such as
-  `MBEDTLS_OID_AT_CN`. `mbedtls/asn1.h` has `MBEDTLS_OID_CMP` and
-  `MBEDTLS_OID_CMP_RAW` to compare them.
+  `MBEDTLS_OID_AT_CN`, and the prefixes they are built from, such as
+  `MBEDTLS_OID_AT` and `MBEDTLS_OID_PKCS9`. `mbedtls/asn1.h` has
+  `MBEDTLS_OID_CMP` and `MBEDTLS_OID_CMP_RAW` to compare them.
 
 Other:
 
@@ -228,7 +229,8 @@ TF-PSA-Crypto, in every build:
   parser: with `WOLFSSL_ASN_ORIGINAL`, keys with one return
   `MBEDTLS_ERR_PK_KEY_INVALID_FORMAT`. Public keys are SubjectPublicKeyInfo.
   `mbedtls_pk_get_bitlen` returns the security strength, 128, 192 or 256, as
-  `psa_get_key_bits` does. `mbedtls_pk_get_key_type` returns
+  `psa_get_key_bits` does, so `mbedtls_pk_get_len` returns 16, 24 or 32,
+  which is not a buffer size. `mbedtls_pk_get_key_type` returns
   `PSA_KEY_TYPE_ML_DSA_KEY_PAIR` or `PSA_KEY_TYPE_ML_DSA_PUBLIC_KEY`.
   `mbedtls_pk_can_do_psa` returns 0 for them. `mbedtls_pk_write_pubkey_der`
   and `mbedtls_pk_write_pubkey_pem` write the SubjectPublicKeyInfo of a
@@ -641,7 +643,9 @@ Mbed TLS 3.6:
 - `mbedtls_oid_get_ec_grp` and `mbedtls_oid_get_oid_by_ec_grp` know every
   curve of 3.6, where Mbed TLS knows only the curves in its build.
   `mbedtls_oid_get_sig_alg` knows every signature algorithm of 3.6, where
-  Mbed TLS knows only those whose hash and key type are in its build.
+  Mbed TLS knows only those whose hash and key type are in its build, and
+  ML-DSA-44, ML-DSA-65 and ML-DSA-87, with `MBEDTLS_MD_NONE` and
+  `MBEDTLS_PK_ML_DSA`.
 - `mbedtls_ssl_conf_alpn_protocols` is a macro for an inline function that
   takes 3.6's `const char **` and calls the 4.x function. Code that finds
   `mbedtls_ssl_conf_alpn_protocols` by symbol name gets the 4.x function,

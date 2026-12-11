@@ -19,7 +19,8 @@
  * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1335, USA
  */
 
-/* The functions, and of the MBEDTLS_OID_* values the name attributes */
+/* The functions, and of the MBEDTLS_OID_* values the name attributes and
+ * the prefixes they are built from */
 
 #ifndef MBEDTLS_OID_H
 #define MBEDTLS_OID_H

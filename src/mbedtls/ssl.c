@@ -1527,7 +1527,8 @@ size_t mbedtls_ssl_ciphersuite_get_cipher_key_bitlen(
 
     /* As the server: for a client, GetCipherSpec checks the suite is usable */
     if (info == NULL || GetCipherSpec(WOLFSSL_SERVER_END,
-            (byte)(info->id >> 8), (byte)info->id, &specs, NULL) != 0) {
+            (byte)(info->id >> 8), (byte)info->id, &specs, NULL) != 0 ||
+            specs.bulk_cipher_algorithm == wolfssl_cipher_null) {
         return 0;
     }
     return (size_t)specs.key_size * 8;

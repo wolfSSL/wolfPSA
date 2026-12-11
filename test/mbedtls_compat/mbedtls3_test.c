@@ -1335,7 +1335,7 @@ static int OidEcGrps(void)
 
 #define TEST_SIG(s, md, pk) { s, sizeof(s) - 1, md, pk }
 
-/* The signature algorithms of 3.6 */
+/* The signature algorithms of 3.6, and ML-DSA */
 static const struct {
     const char* oid;
     size_t len;
@@ -1366,7 +1366,13 @@ static const struct {
     TEST_SIG("\x2A\x86\x48\xCE\x3D\x04\x03\x04", MBEDTLS_MD_SHA512,
         MBEDTLS_PK_ECDSA),
     TEST_SIG("\x2A\x86\x48\x86\xF7\x0D\x01\x01\x0A", MBEDTLS_MD_NONE,
-        MBEDTLS_PK_RSASSA_PSS)
+        MBEDTLS_PK_RSASSA_PSS),
+    TEST_SIG("\x60\x86\x48\x01\x65\x03\x04\x03\x11", MBEDTLS_MD_NONE,
+        MBEDTLS_PK_ML_DSA),
+    TEST_SIG("\x60\x86\x48\x01\x65\x03\x04\x03\x12", MBEDTLS_MD_NONE,
+        MBEDTLS_PK_ML_DSA),
+    TEST_SIG("\x60\x86\x48\x01\x65\x03\x04\x03\x13", MBEDTLS_MD_NONE,
+        MBEDTLS_PK_ML_DSA)
 };
 
 static int SigAlgIs(const mbedtls_asn1_buf* oid, mbedtls_md_type_t md,
@@ -1379,9 +1385,21 @@ static int SigAlgIs(const mbedtls_asn1_buf* oid, mbedtls_md_type_t md,
         gotMd == md && gotPk == pk;
 }
 
-/* Each signature OID and a certificate's, not a prefix or a key OID */
+/* Each signature OID and certificates', not a prefix or a key OID */
 static int OidSigAlgs(void)
 {
+    static const struct {
+        const char* file;
+        mbedtls_md_type_t md;
+        mbedtls_pk_type_t pk;
+    } certs[] = {
+        { "server5.crt", MBEDTLS_MD_SHA256, MBEDTLS_PK_ECDSA },
+#if defined(WOLFSSL_HAVE_MLDSA) && !defined(WOLFSSL_MLDSA_NO_ASN1) && \
+    !defined(WOLFSSL_NO_ML_DSA_44)
+        { WOLFSSL_CERTS_DIR "/mldsa/mldsa44-cert.der", MBEDTLS_MD_NONE,
+            MBEDTLS_PK_ML_DSA },
+#endif /* WOLFSSL_HAVE_MLDSA && !WOLFSSL_MLDSA_NO_ASN1 && ML-DSA-44 */
+    };
     mbedtls_asn1_buf buf;
     mbedtls_md_type_t md;
     mbedtls_pk_type_t pk;
@@ -1402,10 +1420,12 @@ static int OidSigAlgs(void)
     ok = ok && mbedtls_oid_get_sig_alg(&buf, &md, &pk) ==
             MBEDTLS_ERR_OID_NOT_FOUND &&
         mbedtls_oid_get_sig_alg(NULL, &md, &pk) == MBEDTLS_ERR_OID_NOT_FOUND;
-    mbedtls_x509_crt_init(&crt);
-    ok = ok && mbedtls_x509_crt_parse_file(&crt, "server5.crt") == 0 &&
-        SigAlgIs(&crt.sig_oid, MBEDTLS_MD_SHA256, MBEDTLS_PK_ECDSA);
-    mbedtls_x509_crt_free(&crt);
+    for (i = 0; ok && i < ARRAY_LEN(certs); i++) {
+        mbedtls_x509_crt_init(&crt);
+        ok = mbedtls_x509_crt_parse_file(&crt, certs[i].file) == 0 &&
+            SigAlgIs(&crt.sig_oid, certs[i].md, certs[i].pk);
+        mbedtls_x509_crt_free(&crt);
+    }
     return ok;
 }
 

@@ -3,54 +3,63 @@ license as the files they change (the OpenLDAP Public License).
 
 - tls_mt.c wrote the public key to a buffer too small for EC keys, did
   not check for the error, and freed the buffer before comparing it to
-  a plain text pin. It now pins the certificate's SubjectPublicKeyInfo.
+  a plain text pin. The buffer now has room for RSA and EC keys, an
+  error fails the check, and the buffer is freed after the compare.
 - test067-tls passed the plain text pin as wrapped base64, which libldap
   does not decode, so those steps ran without a pin.
 
 diff --git a/libraries/libldap/tls_mt.c b/libraries/libldap/tls_mt.c
-index 8f57dcfd9d..550719b48f 100644
+index 62ff267..d66fb52 100644
 --- a/libraries/libldap/tls_mt.c
 +++ b/libraries/libldap/tls_mt.c
-@@ -760,29 +760,21 @@ tlsmt_session_pinning( LDAP *ld, tls_session *sess, char *hashalg, struct berval
- 		}
- 	}
+@@ -763,13 +763,19 @@ tlsmt_session_pinning( LDAP *ld, tls_session *sess, char *hashalg, struct berval
+ 	// Extract certificate pk in DER format
+ 	const mbedtls_pk_context *pk = &peer_cert->pk;
+ 	size_t pk_size = mbedtls_pk_get_len( pk );
++	/* Mbed TLS's bound for an RSA key, which also fits an EC key */
++	size_t der_size = 2*pk_size + 38;
 
--	// Extract certificate pk in DER format
--	const mbedtls_pk_context *pk = &peer_cert->pk;
--	size_t pk_size = mbedtls_pk_get_len( pk );
--
 -	unsigned char *der_pk = ber_memcalloc ( 1, 2*pk_size );
--#if MBEDTLS_VERSION_NUMBER < 0x03000000
++	unsigned char *der_pk = ber_memcalloc ( 1, der_size );
+ #if MBEDTLS_VERSION_NUMBER < 0x03000000
 -	int der_pk_len = mbedtls_pk_write_pubkey_der( (mbedtls_pk_context *)pk, der_pk, pk_size*2 );
--#else
++	int der_pk_len = mbedtls_pk_write_pubkey_der( (mbedtls_pk_context *)pk, der_pk, der_size );
+ #else
 -	int der_pk_len = mbedtls_pk_write_pubkey_der( pk, der_pk, pk_size*2 );
--#endif
--
--	unsigned char *digest[MBEDTLS_MD_MAX_SIZE];
-+	/* The certificate's SubjectPublicKeyInfo in DER */
-+	const mbedtls_x509_buf *der_pk = &peer_cert->pk_raw;
-+	unsigned char digest[MBEDTLS_MD_MAX_SIZE];
- 	struct berval keyhash;
++	int der_pk_len = mbedtls_pk_write_pubkey_der( pk, der_pk, der_size );
+ #endif
++	if ( der_pk_len < 0 ) {
++		ber_memfree(der_pk);
++		return -1;
++	}
 
+ 	unsigned char *digest[MBEDTLS_MD_MAX_SIZE];
+ 	struct berval keyhash;
+@@ -777,12 +783,11 @@ tlsmt_session_pinning( LDAP *ld, tls_session *sess, char *hashalg, struct berval
  	if ( hashalg ) {
-+		if ( mbedtls_md( mbedtls_hash, der_pk->p, der_pk->len, digest ) != 0 ) {
-+			return -1;
-+		}
  		keyhash.bv_len = mbedtls_md_get_size(mbedtls_hash);
  		keyhash.bv_val = (char *)digest;
 -		mbedtls_md(mbedtls_hash, der_pk+2*pk_size-der_pk_len, der_pk_len, keyhash.bv_val );
++		mbedtls_md(mbedtls_hash, der_pk+der_size-der_pk_len, der_pk_len, keyhash.bv_val );
  	} else {
--		keyhash.bv_len = der_pk_len;
+ 		keyhash.bv_len = der_pk_len;
 -		keyhash.bv_val = der_pk+2*pk_size-der_pk_len;
-+		keyhash.bv_len = der_pk->len;
-+		keyhash.bv_val = (char *)der_pk->p;
++		keyhash.bv_val = der_pk+der_size-der_pk_len;
  	}
 -	ber_memfree(der_pk);
 
  	if ( ber_bvcmp( hash, &keyhash ) ) {
  		ret = LDAP_CONNECT_ERROR;
+@@ -796,6 +801,7 @@ tlsmt_session_pinning( LDAP *ld, tls_session *sess, char *hashalg, struct berval
+ 	} else {
+ 		ret = LDAP_SUCCESS;
+ 	}
++	ber_memfree(der_pk);
+
+ 	return ret;
+ }
 diff --git a/tests/scripts/test067-tls b/tests/scripts/test067-tls
-index 3da2f8ecf5..3a21471ee3 100755
+index 3da2f8e..3a21471 100755
 --- a/tests/scripts/test067-tls
 +++ b/tests/scripts/test067-tls
 @@ -36,7 +36,7 @@ fi
