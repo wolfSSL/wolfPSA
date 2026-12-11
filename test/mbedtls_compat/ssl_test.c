@@ -1563,6 +1563,50 @@ static int ReadWrite(void)
     return ok;
 }
 
+/* Moves a context, and clears its old place */
+static void MoveContext(mbedtls_ssl_context* to, mbedtls_ssl_context* from)
+{
+    *to = *from;
+    mbedtls_ssl_init(from);
+}
+
+/* A context moved after the handshake before each of a flush, a write and
+ * read, and an alert */
+static int ContextMoved(void)
+{
+    static const unsigned char hello[] = "hello";
+    mbedtls_ssl_context a;
+    mbedtls_ssl_context b;
+    unsigned char buf[16];
+    int ok = Connect(MBEDTLS_SSL_VERIFY_NONE) == 0;
+
+    if (ok) {
+        cli.sendErr = MBEDTLS_ERR_SSL_WANT_WRITE;
+        ok = mbedtls_ssl_write(&cli.ssl, hello, 5) ==
+            MBEDTLS_ERR_SSL_WANT_WRITE;
+        cli.sendErr = 0;
+        MoveContext(&a, &cli.ssl);
+        ok = ok && mbedtls_ssl_flush_output(&a) == 0 &&
+            mbedtls_ssl_read(&srv.ssl, buf, sizeof(buf)) == 5;
+        MoveContext(&b, &a);
+        ok = ok && mbedtls_ssl_write(&b, hello, 5) == 5 &&
+            mbedtls_ssl_read(&srv.ssl, buf, sizeof(buf)) == 5 &&
+            mbedtls_ssl_write(&srv.ssl, hello, 5) == 5 &&
+            mbedtls_ssl_read(&b, buf, sizeof(buf)) == 5 &&
+            memcmp(buf, hello, 5) == 0;
+        MoveContext(&a, &b);
+        ok = ok && mbedtls_ssl_send_alert_message(&a,
+                MBEDTLS_SSL_ALERT_LEVEL_WARNING,
+                MBEDTLS_SSL_ALERT_MSG_CLOSE_NOTIFY) == 0 &&
+            mbedtls_ssl_read(&srv.ssl, buf, sizeof(buf)) ==
+                MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY;
+        MoveContext(&cli.ssl, &a);
+    }
+    PeerFree(&cli);
+    PeerFree(&srv);
+    return ok;
+}
+
 /* The rest of a record read in part is pending, a record not read yet is not */
 static int CheckPending(void)
 {
@@ -5715,6 +5759,7 @@ static const struct {
     { "peer certificate allocation failures, VERIFY_NONE",
         PeerCertNoMemory },
     { "write and read", ReadWrite },
+    { "context moved before a flush, a write and an alert", ContextMoved },
     { "data pending", CheckPending },
     { "zero-length write", WriteZero },
     { "EOF without close_notify", ReadEof },

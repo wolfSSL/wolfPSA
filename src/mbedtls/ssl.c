@@ -239,9 +239,19 @@ static int MbedIoRet(mbedtls_ssl_context* s, int ret, int dir)
     return (ret > 0) ? ret : MbedIoErr(ret, dir, 1);
 }
 
+/* wolfSSL's callbacks find the context by its address. Set it before each
+ * call that can reach them, since a context can be moved between calls. */
+static void MbedSslBind(mbedtls_ssl_context* ssl)
+{
+    wolfSSL_SetIOReadCtx(ssl->ssl, ssl);
+    wolfSSL_SetIOWriteCtx(ssl->ssl, ssl);
+    wolfSSL_SetCertCbCtx(ssl->ssl, ssl);
+}
+
 /* As wolfSSL does with its own errors, drops a BIO error to retry */
 static void MbedIoStart(mbedtls_ssl_context* ssl)
 {
+    MbedSslBind(ssl);
     if (ssl->io_err == MBEDTLS_ERR_SSL_WANT_READ ||
             ssl->io_err == MBEDTLS_ERR_SSL_WANT_WRITE ||
             ssl->io_err == MBEDTLS_ERR_SSL_TIMEOUT) {
@@ -1788,9 +1798,7 @@ static int MbedSslNew(mbedtls_ssl_context* ssl)
         ssl->new_ticket = 0;
         wolfSSL_SSLSetIORecv(ssl->ssl, MbedRecvCb);
         wolfSSL_SSLSetIOSend(ssl->ssl, MbedSendCb);
-        wolfSSL_SetIOReadCtx(ssl->ssl, ssl);
-        wolfSSL_SetIOWriteCtx(ssl->ssl, ssl);
-        wolfSSL_SetCertCbCtx(ssl->ssl, ssl);
+        MbedSslBind(ssl);
 #ifdef MBEDTLS_SSL_KEYING_MATERIAL_EXPORT
         /* The randoms and secrets wolfSSL exports keys from */
         wolfSSL_KeepArrays(ssl->ssl);
@@ -2411,6 +2419,7 @@ int mbedtls_ssl_flush_output(mbedtls_ssl_context* ssl)
     if (s == NULL || s->buffers.outputBuffer.length == 0) {
         return 0;
     }
+    MbedSslBind(ssl);
     if (!MbedHsSending(ssl)) {
         return MbedSendQueued(ssl);
     }
@@ -2431,6 +2440,7 @@ int mbedtls_ssl_send_alert_message(mbedtls_ssl_context* ssl,
     if (ssl == NULL || ssl->ssl == NULL) {
         return MBEDTLS_ERR_SSL_BAD_INPUT_DATA;
     }
+    MbedSslBind(ssl);
     if (ssl->ssl->buffers.outputBuffer.length > 0) {
         return MbedSendQueued(ssl);
     }

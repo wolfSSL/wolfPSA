@@ -8,6 +8,12 @@ This directory contains standalone tests and demos for wolfPSA integration.
   - Standalone test for PSA Crypto API calls.
   - Source: `psa_server/psa_api_test.c`
 
+- `psa_cxx_headers_test`
+  - Includes the public headers in C++ and provides the store backend in C++,
+    so it links only if the headers declare their functions `extern "C"`.
+    Needs a C++ compiler (`CXX`).
+  - Source: `psa_server/psa_cxx_headers_test.cpp`
+
 - `wolfcrypt-psa-benchmark`
   - wolfCrypt benchmark that loads `libwolfpsa.so` at runtime and exercises
     PSA-backed code paths via `WOLFSSL_HAVE_PSA`.

@@ -295,6 +295,7 @@ UNIT_TESTS := psa_api_test \
 	psa_pqc_export_seed_test \
 	psa_key_declared_bits_test \
 	psa_import_key_probe_test \
+	psa_cxx_headers_test \
 	psa_store_commit_test \
 	psa_store_read_open_test \
 	psa_store_dir_validation_test \
@@ -340,6 +341,7 @@ unit-run: all
 ## mbedtls-compat-freertos: FreeRTOS's MQTT TLS demo, against mosquitto
 ## mbedtls-compat-libgit2: libgit2's online tests, on its Mbed TLS backend
 ## mbedtls-compat-curl: curl's test suite, on its Mbed TLS backend
+## mbedtls-compat-ixwebsocket: IXWebSocket's tests, on its Mbed TLS backend
 MBEDTLS_COMPAT_MAKE = $(MAKE) -C test/mbedtls_compat WOLFPSA_PATH=$(CURDIR) \
 	WOLFPSA_LIB=$(abspath $(LIBNAME)) \
 	WOLFSSL_PATH=$(abspath $(WOLFSSL_PATH)) \
@@ -352,7 +354,7 @@ MBEDTLS_COMPAT_MAKE = $(MAKE) -C test/mbedtls_compat WOLFPSA_PATH=$(CURDIR) \
 # mbedtls-compat-<name> runs <name> in test/mbedtls_compat. These test
 # libwolfpsa.a; suite-ref and suite-patch do not use it.
 MBEDTLS_COMPAT_TESTS := $(addprefix mbedtls-compat-,test unit programs suite \
-	freertos libgit2 curl)
+	freertos libgit2 curl ixwebsocket)
 MBEDTLS_COMPAT_TARGETS := $(MBEDTLS_COMPAT_TESTS) \
 	$(addprefix mbedtls-compat-,suite-ref suite-patch)
 .PHONY: $(MBEDTLS_COMPAT_TARGETS)

@@ -37,6 +37,9 @@
 #include "crypto-pqc.h"
 #include "crypto_extra.h"
 
+#ifdef __cplusplus
+    extern "C" {
+#endif /* __cplusplus */
 
 /* Constants */
 #define PSA_KEY_DERIVATION_UNLIMITED_CAPACITY ((size_t) (-1))
@@ -684,4 +687,9 @@ psa_status_t psa_pake_get_shared_key(psa_pake_operation_t *operation,
                                      const psa_key_attributes_t *attributes,
                                      psa_key_id_t *key);
 psa_status_t psa_pake_abort(psa_pake_operation_t *operation);
-#endif 
+
+#ifdef __cplusplus
+    } /* extern "C" */
+#endif /* __cplusplus */
+
+#endif /* PSA_CRYPTO_H */

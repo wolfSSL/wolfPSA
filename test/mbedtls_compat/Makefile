@@ -190,6 +190,29 @@ $(error curl's TLS tests need stunnel)
 endif
 endif
 
+# IXWebSocket's tests on its Mbed TLS backend, built for the 4.x API and, with
+# WOLFPSA_MBEDTLS_3, for the 3.6 API
+IXWEBSOCKET_URL := https://github.com/machinezone/IXWebSocket.git
+IXWEBSOCKET_REF := v13.0.0
+IXWEBSOCKET := $(BUILD_DIR)/ixwebsocket
+IXWEBSOCKET_SRC := $(IXWEBSOCKET)/src
+IXWEBSOCKET_STAMP := $(IXWEBSOCKET_SRC)-$(IXWEBSOCKET_REF)
+IXWEBSOCKET_BUILDS := $(addprefix $(IXWEBSOCKET)/,mbedtls4 mbedtls3)
+IXWEBSOCKET_CONFIGS := $(addsuffix /configured,$(IXWEBSOCKET_BUILDS))
+IXWEBSOCKET_TESTS := $(addsuffix /test/IXSocketTLSServerTest, \
+	$(IXWEBSOCKET_BUILDS))
+IXWEBSOCKET_OPTS := -DCMAKE_BUILD_TYPE=Debug -DUSE_TLS=ON -DUSE_MBED_TLS=ON \
+	-DUSE_TEST=ON -DUSE_ZLIB=OFF -DMBEDTLS_FOUND=ON \
+	-DMBEDTLS_INCLUDE_DIRS=$(WOLFPSA_PATH)/wolfpsa/mbedtls_compat \
+	-DMBEDTLS_LIBRARIES=$(WOLFPSA_LIB)
+
+# IXWebSocket's tests run TLS servers in threads
+ifneq ($(filter ixwebsocket,$(MAKECMDGOALS)),)
+ifneq ($(MBEDTLS_THREADING_C),1)
+$(error IXWebSocket's tests need MBEDTLS_THREADING_C=1)
+endif
+endif
+
 # $(call run_suite,title,check.py options) runs the suite $< from the clone's
 # tests/, for the .data's ../framework/data_files paths. check.py compares
 # each case with cases.txt, and the exit status with the outcomes.
@@ -244,7 +267,7 @@ export ASAN_OPTIONS := $(if $(ASAN_OPTIONS),$(ASAN_OPTIONS):)$(ASAN_LINK_ORDER)
 export PYTHONDONTWRITEBYTECODE := 1
 
 .PHONY: test unit programs suite suite-ref suite-patch freertos libgit2 \
-	curl data-check wolfssl-check FORCE
+	curl ixwebsocket data-check wolfssl-check FORCE
 
 # Everything that tests wolfPSA
 test: unit programs suite
@@ -279,6 +302,15 @@ libgit2: $(LIBGIT2_TESTS)
 # curl's test-ci target, needs perl, openssl and stunnel
 curl: $(CURL_BUILD)/src/curl
 	TFLAGS='$(CURL_TFLAGS)' cmake --build $(CURL_BUILD) --target test-ci
+
+# IXWebSocket's tests for each API, need openssl for their certificates
+ixwebsocket: $(IXWEBSOCKET_TESTS)
+	@fails=0; for b in $(IXWEBSOCKET_BUILDS); do \
+		echo "IXWebSocket, $$(basename $$b) API"; \
+		ctest --test-dir $$b --output-on-failure || \
+			fails=$$((fails + 1)); \
+	done; \
+	[ $$fails -eq 0 ]
 
 # Saves the clone's changes to mbedtls.patch, below its license lines. A
 # clone that only unit or programs used has none.
@@ -450,6 +482,21 @@ $(CURL_BUILD)/configured: $(CURL_STAMP) $(WOLFPSA_LIB) Makefile
 # CMake tracks the sources and libwolfpsa.a
 $(CURL_BUILD)/src/curl: $(CURL_BUILD)/configured FORCE
 	+cmake --build $(CURL_BUILD) --target all testdeps
+
+$(IXWEBSOCKET_STAMP):
+	$(call clone,$(IXWEBSOCKET_SRC),$(IXWEBSOCKET_URL),$(IXWEBSOCKET_REF))
+	touch $@
+
+# Configured again for a new library, whose options can change LAYER_FLAGS
+$(IXWEBSOCKET)/mbedtls3/configured: LAYER_FLAGS += -DWOLFPSA_MBEDTLS_3
+$(IXWEBSOCKET_CONFIGS): %/configured: $(IXWEBSOCKET_STAMP) $(WOLFPSA_LIB) \
+		Makefile
+	$(call cmake_config,$(IXWEBSOCKET_SRC),$(IXWEBSOCKET_OPTS) \
+		$(call cmake_layer,C) $(call cmake_layer,CXX))
+
+# CMake tracks the sources and libwolfpsa.a
+$(IXWEBSOCKET_TESTS): %/test/IXSocketTLSServerTest: %/configured FORCE
+	+cmake --build $*
 
 # configure refuses a clone that is configured in place. autogen.sh only adds
 # files git ignores.
