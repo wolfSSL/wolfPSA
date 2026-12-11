@@ -2896,6 +2896,360 @@ static int AlpnHelloTls13(void)
 #endif /* MBEDTLS_SSL_PROTO_TLS1_3 */
 #endif /* MBEDTLS_SSL_ALPN */
 
+#ifdef MBEDTLS_SSL_RENEGOTIATION
+/* Counts the handshakes that verified the server's certificate */
+static int CountVerify(void* ctx, mbedtls_x509_crt* crt, int depth,
+    uint32_t* flags)
+{
+    (void)crt;
+    (void)flags;
+    if (depth == 0) {
+        (*(int*)ctx)++;
+    }
+    return 0;
+}
+
+/* TLS 1.2, server renegotiation on, client handshakes counted in *verified */
+static int RenegoPeers(int* verified)
+{
+    int s = 0;
+    int ok = PeerNew(&cli, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_VERIFY_REQUIRED,
+            1, HOST_NAME) == 0 &&
+        PeerNew(&srv, MBEDTLS_SSL_IS_SERVER, MBEDTLS_SSL_VERIFY_NONE, 0,
+            NULL) == 0;
+
+    *verified = 0;
+    if (ok) {
+        mbedtls_ssl_conf_max_tls_version(&cli.conf,
+            MBEDTLS_SSL_VERSION_TLS1_2);
+        mbedtls_ssl_conf_verify(&cli.conf, CountVerify, verified);
+        mbedtls_ssl_conf_renegotiation(&srv.conf,
+            MBEDTLS_SSL_RENEGOTIATION_ENABLED);
+        ok = Handshake(&s) == 0 && s == 0 && *verified == 1;
+    }
+    return ok;
+}
+
+/* One message each way, the reads going on with a renegotiation */
+static int Exchange(void)
+{
+    unsigned char c[8];
+    unsigned char s[8];
+    int cRet = MBEDTLS_ERR_SSL_WANT_READ;
+    int sRet = MBEDTLS_ERR_SSL_WANT_READ;
+    int i;
+
+    if (mbedtls_ssl_write(&cli.ssl, (const unsigned char*)"ping", 4) != 4 ||
+            mbedtls_ssl_write(&srv.ssl, (const unsigned char*)"pong",
+                4) != 4) {
+        return 0;
+    }
+    for (i = 0; i < MAX_STEPS && (Waiting(cRet) || Waiting(sRet)); i++) {
+        if (Waiting(cRet)) {
+            cRet = mbedtls_ssl_read(&cli.ssl, c, sizeof(c));
+        }
+        if (Waiting(sRet)) {
+            sRet = mbedtls_ssl_read(&srv.ssl, s, sizeof(s));
+        }
+    }
+    return cRet == 4 && memcmp(c, "pong", 4) == 0 && sRet == 4 &&
+        memcmp(s, "ping", 4) == 0;
+}
+
+/* Reads on both ends until neither has a handshake to finish */
+static int Settle(void)
+{
+    unsigned char buf[8];
+    int i;
+
+    for (i = 0; i < MAX_STEPS && (!mbedtls_ssl_is_handshake_over(&cli.ssl) ||
+            !mbedtls_ssl_is_handshake_over(&srv.ssl)); i++) {
+        (void)mbedtls_ssl_read(&cli.ssl, buf, sizeof(buf));
+        (void)mbedtls_ssl_read(&srv.ssl, buf, sizeof(buf));
+    }
+    return mbedtls_ssl_is_handshake_over(&cli.ssl) &&
+        mbedtls_ssl_is_handshake_over(&srv.ssl);
+}
+
+/* p's renegotiation, with its peer reading, until it is not waiting */
+static int RenegoRun(Peer* p, Peer* peer)
+{
+    unsigned char buf[8];
+    int ret = mbedtls_ssl_renegotiate(&p->ssl);
+    int i;
+
+    for (i = 0; i < MAX_STEPS && Waiting(ret); i++) {
+        (void)mbedtls_ssl_read(&peer->ssl, buf, sizeof(buf));
+        ret = mbedtls_ssl_renegotiate(&p->ssl);
+    }
+    return ret;
+}
+
+/* The client's own renegotiation needs no conf_renegotiation */
+static int RenegoClient(void)
+{
+    int verified;
+    int ok = RenegoPeers(&verified) &&
+        mbedtls_ssl_renegotiate(&cli.ssl) == MBEDTLS_ERR_SSL_WANT_READ &&
+        !mbedtls_ssl_is_handshake_over(&cli.ssl) &&
+        StateIs(&cli, MBEDTLS_SSL_CLIENT_HELLO) &&
+        RenegoRun(&cli, &srv) == 0 && verified == 2 &&
+        StateIs(&cli, MBEDTLS_SSL_HANDSHAKE_OVER) &&
+        StateIs(&srv, MBEDTLS_SSL_HANDSHAKE_OVER) && Exchange();
+
+    PeerFree(&cli);
+    PeerFree(&srv);
+    return ok;
+}
+
+/* Data before the server's reply: WAITING_SERVER_HELLO_RENEGO, then read */
+static int RenegoClientData(void)
+{
+    unsigned char buf[8];
+    int verified;
+    int ok = RenegoPeers(&verified) &&
+        mbedtls_ssl_renegotiate(&cli.ssl) == MBEDTLS_ERR_SSL_WANT_READ &&
+        mbedtls_ssl_write(&srv.ssl, (const unsigned char*)"pong", 4) == 4 &&
+        mbedtls_ssl_renegotiate(&cli.ssl) ==
+            MBEDTLS_ERR_SSL_WAITING_SERVER_HELLO_RENEGO &&
+        mbedtls_ssl_read(&cli.ssl, buf, sizeof(buf)) == 4 &&
+        memcmp(buf, "pong", 4) == 0 &&
+        RenegoRun(&cli, &srv) == 0 && verified == 2 && Exchange();
+
+    PeerFree(&cli);
+    PeerFree(&srv);
+    return ok;
+}
+
+/* HelloRequest, its rest after WANT_WRITE, then the reads renegotiate */
+static int RenegoServer(void)
+{
+    int verified;
+    int ok = RenegoPeers(&verified);
+
+    srv.sendRoom = 3;
+    ok = ok && mbedtls_ssl_renegotiate(&srv.ssl) ==
+            MBEDTLS_ERR_SSL_WANT_WRITE &&
+        toClient.len == 3;
+    srv.sendRoom = -1;
+    ok = ok && mbedtls_ssl_renegotiate(&srv.ssl) == 0 &&
+        toClient.len == RecordSize(&toClient) &&
+        mbedtls_ssl_is_handshake_over(&srv.ssl);
+    if (ok) {
+        mbedtls_ssl_conf_renegotiation(&cli.conf,
+            MBEDTLS_SSL_RENEGOTIATION_ENABLED);
+        ok = Exchange() && Settle() && verified == 2 && Exchange();
+    }
+    PeerFree(&cli);
+    PeerFree(&srv);
+    return ok;
+}
+
+/* By default the client refuses with a warning alert and goes on */
+static int RenegoRefused(void)
+{
+    int verified;
+    int ok = RenegoPeers(&verified) &&
+        mbedtls_ssl_renegotiate(&srv.ssl) == 0 && Exchange() && Exchange() &&
+        verified == 1 && mbedtls_ssl_is_handshake_over(&cli.ssl);
+
+    PeerFree(&cli);
+    PeerFree(&srv);
+    return ok;
+}
+
+/* The server's config when the request arrives decides */
+static int RenegoRefusedServer(void)
+{
+    unsigned char buf[8];
+    int verified;
+    int ok = RenegoPeers(&verified);
+
+    if (ok) {
+        mbedtls_ssl_conf_renegotiation(&srv.conf,
+            MBEDTLS_SSL_RENEGOTIATION_DISABLED);
+        ok = mbedtls_ssl_renegotiate(&cli.ssl) == MBEDTLS_ERR_SSL_WANT_READ &&
+            mbedtls_ssl_read(&srv.ssl, buf, sizeof(buf)) ==
+                MBEDTLS_ERR_SSL_WANT_READ &&
+            mbedtls_ssl_is_handshake_over(&srv.ssl) &&
+            mbedtls_ssl_write(&srv.ssl, (const unsigned char*)"pong",
+                4) == 4 &&
+            mbedtls_ssl_renegotiate(&cli.ssl) ==
+                MBEDTLS_ERR_SSL_WAITING_SERVER_HELLO_RENEGO &&
+            mbedtls_ssl_read(&cli.ssl, buf, sizeof(buf)) == 4 &&
+            verified == 1;
+    }
+    PeerFree(&cli);
+    PeerFree(&srv);
+    return ok;
+}
+
+static int RenegoNotOver(void)
+{
+    int ok = mbedtls_ssl_renegotiate(NULL) == MBEDTLS_ERR_SSL_BAD_INPUT_DATA &&
+        PeersVersion(MBEDTLS_SSL_VERSION_TLS1_2) &&
+        mbedtls_ssl_renegotiate(&cli.ssl) == MBEDTLS_ERR_SSL_BAD_INPUT_DATA &&
+        mbedtls_ssl_renegotiate(&srv.ssl) == MBEDTLS_ERR_SSL_BAD_INPUT_DATA &&
+        Connected();
+
+    PeerFree(&cli);
+    PeerFree(&srv);
+    return ok;
+}
+
+#ifdef MBEDTLS_SSL_PROTO_TLS1_3
+/* TLS 1.3 has no renegotiation. Nothing is sent and the connection goes on. */
+static int RenegoTls13(void)
+{
+    int ok = PeersVersion(MBEDTLS_SSL_VERSION_TLS1_3) && Connected() &&
+        mbedtls_ssl_renegotiate(&cli.ssl) ==
+            MBEDTLS_ERR_SSL_FEATURE_UNAVAILABLE &&
+        mbedtls_ssl_renegotiate(&srv.ssl) ==
+            MBEDTLS_ERR_SSL_FEATURE_UNAVAILABLE &&
+        Exchange();
+
+    PeerFree(&cli);
+    PeerFree(&srv);
+    return ok;
+}
+#endif /* MBEDTLS_SSL_PROTO_TLS1_3 */
+
+/* p's certificate changes: its peer fails the renegotiation */
+static int CertChanged(Peer* p)
+{
+    unsigned char buf[8];
+    int c = MBEDTLS_ERR_SSL_WANT_READ;
+    int s = 0;
+    int i;
+    int ok = PeerNew(&cli, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_VERIFY_NONE, 0,
+            NULL) == 0 &&
+        PeerNew(&srv, MBEDTLS_SSL_IS_SERVER, MBEDTLS_SSL_VERIFY_OPTIONAL, 0,
+            NULL) == 0;
+
+    if (ok) {
+        mbedtls_ssl_conf_max_tls_version(&cli.conf,
+            MBEDTLS_SSL_VERSION_TLS1_2);
+        mbedtls_ssl_conf_renegotiation(&srv.conf,
+            MBEDTLS_SSL_RENEGOTIATION_ENABLED);
+        /* ipSan has the key of cert */
+        ok = mbedtls_ssl_conf_own_cert(&cli.conf, &cert, &key) == 0 &&
+            Handshake(&s) == 0 && s == 0 &&
+            wolfSSL_use_certificate_buffer(p->ssl.ssl, ipSan.raw.p,
+                (long)ipSan.raw.len, WOLFSSL_FILETYPE_ASN1) ==
+                WOLFSSL_SUCCESS;
+    }
+    s = MBEDTLS_ERR_SSL_WANT_READ;
+    for (i = 0; ok && i < MAX_STEPS && Waiting(c) && Waiting(s); i++) {
+        c = mbedtls_ssl_renegotiate(&cli.ssl);
+        s = mbedtls_ssl_read(&srv.ssl, buf, sizeof(buf));
+    }
+    ok = ok && ((p == &srv) ? c : s) == MBEDTLS_ERR_SSL_BAD_CERTIFICATE;
+    PeerFree(&cli);
+    PeerFree(&srv);
+    return ok;
+}
+
+static int RenegoServerCertChanged(void)
+{
+    return CertChanged(&srv);
+}
+
+/* Mbed TLS's server does not check */
+static int RenegoClientCertChanged(void)
+{
+    return CertChanged(&cli);
+}
+
+/* The layer's callback for a server that parsed the ClientHello */
+static CertSetupCallback layerCertCb;
+
+/* As a server without RFC 5746: no renegotiation_info in its ServerHello */
+static int LegacyServerCb(WOLFSSL* ssl, void* arg)
+{
+    TLSX* ext;
+
+    for (ext = ssl->extensions; ext != NULL; ext = ext->next) {
+        if (ext->type == TLSX_RENEGOTIATION_INFO) {
+            ext->resp = 0;
+        }
+    }
+    return layerCertCb(ssl, arg);
+}
+
+/* As a server whose client has no RFC 5746 */
+static int LegacyClientCb(WOLFSSL* ssl, void* arg)
+{
+    if (ssl->secure_renegotiation != NULL) {
+        ssl->secure_renegotiation->enabled = 0;
+    }
+    return layerCertCb(ssl, arg);
+}
+
+/* The setting of end, whose peer has no RFC 5746, and the results */
+static const struct {
+    int end;
+    int legacy;
+    int cliRet;
+    int srvRet;
+} legacyCases[] = {
+    /* Unlike Mbed TLS, as in wolfSSL: the client refuses the server */
+    { MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_LEGACY_NO_RENEGOTIATION,
+        MBEDTLS_ERR_SSL_HANDSHAKE_FAILURE,
+        MBEDTLS_ERR_SSL_FATAL_ALERT_MESSAGE },
+    { MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_LEGACY_ALLOW_RENEGOTIATION, 0, 0 },
+    { MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_LEGACY_BREAK_HANDSHAKE,
+        MBEDTLS_ERR_SSL_HANDSHAKE_FAILURE,
+        MBEDTLS_ERR_SSL_FATAL_ALERT_MESSAGE },
+    { MBEDTLS_SSL_IS_SERVER, MBEDTLS_SSL_LEGACY_NO_RENEGOTIATION, 0, 0 },
+    { MBEDTLS_SSL_IS_SERVER, MBEDTLS_SSL_LEGACY_ALLOW_RENEGOTIATION, 0, 0 },
+    { MBEDTLS_SSL_IS_SERVER, MBEDTLS_SSL_LEGACY_BREAK_HANDSHAKE,
+        MBEDTLS_ERR_SSL_FATAL_ALERT_MESSAGE,
+        MBEDTLS_ERR_SSL_HANDSHAKE_FAILURE }
+};
+
+/* A connection that is made does not renegotiate */
+static int LegacyCase(size_t i)
+{
+    const int isClient = legacyCases[i].end == MBEDTLS_SSL_IS_CLIENT;
+    Peer* p = isClient ? &cli : &srv;
+    int c = -1;
+    int s = 0;
+    int ok = PeerNew(&cli, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_VERIFY_REQUIRED,
+            1, HOST_NAME) == 0 &&
+        PeerNew(&srv, MBEDTLS_SSL_IS_SERVER, MBEDTLS_SSL_VERIFY_NONE, 0,
+            NULL) == 0;
+
+    if (ok) {
+        mbedtls_ssl_conf_max_tls_version(&cli.conf,
+            MBEDTLS_SSL_VERSION_TLS1_2);
+        mbedtls_ssl_conf_legacy_renegotiation(&p->conf, legacyCases[i].legacy);
+        layerCertCb = srv.conf.ctx->certSetupCb;
+        wolfSSL_CTX_set_cert_cb(srv.conf.ctx,
+            isClient ? LegacyServerCb : LegacyClientCb, NULL);
+        c = Handshake(&s);
+        ok = c == legacyCases[i].cliRet && s == legacyCases[i].srvRet;
+    }
+    if (ok && c == 0) {
+        ok = mbedtls_ssl_renegotiate(&p->ssl) ==
+            MBEDTLS_ERR_SSL_FEATURE_UNAVAILABLE && Exchange();
+    }
+    PeerFree(&cli);
+    PeerFree(&srv);
+    return ok;
+}
+
+static int Legacy(void)
+{
+    size_t i;
+    int ok = 1;
+
+    for (i = 0; ok && i < sizeof(legacyCases) / sizeof(legacyCases[0]); i++) {
+        ok = LegacyCase(i);
+    }
+    return ok;
+}
+#endif /* MBEDTLS_SSL_RENEGOTIATION */
+
 /* The tests below change the config between mbedtls_ssl_setup and the
  * handshake, which Mbed TLS reads the config in */
 
@@ -3701,6 +4055,26 @@ static int Reconnect(const mbedtls_ssl_session* session)
     }
     return wolfSSL_session_reused(cli.ssl.ssl);
 }
+
+#ifdef MBEDTLS_SSL_RENEGOTIATION
+/* The server's certificate is checked against the resumed session's */
+static int RenegoResumed(void)
+{
+    mbedtls_ssl_session session;
+    int verified;
+    int ok;
+
+    mbedtls_ssl_session_init(&session);
+    ok = RenegoPeers(&verified) &&
+        mbedtls_ssl_get_session(&cli.ssl, &session) == 0 &&
+        Reconnect(&session) == 1 && verified == 1 &&
+        RenegoRun(&cli, &srv) == 0 && verified == 2 && Exchange();
+    mbedtls_ssl_session_free(&session);
+    PeerFree(&cli);
+    PeerFree(&srv);
+    return ok;
+}
+#endif /* MBEDTLS_SSL_RENEGOTIATION */
 
 #ifdef MBEDTLS_SSL_PROTO_TLS1_2
 /* Turns client tickets on or off, only when that changes them */
@@ -5771,6 +6145,23 @@ static const struct {
     { "ALPN, ClientHello longer than a record, TLS 1.3", AlpnHelloTls13 },
 #endif /* MBEDTLS_SSL_PROTO_TLS1_3 */
 #endif /* MBEDTLS_SSL_ALPN */
+#ifdef MBEDTLS_SSL_RENEGOTIATION
+    { "renegotiation by the client", RenegoClient },
+    { "renegotiation by the client, data before the server's reply",
+        RenegoClientData },
+    { "renegotiation requested by the server, after WANT_WRITE",
+        RenegoServer },
+    { "server's renegotiation request refused by default", RenegoRefused },
+    { "client's renegotiation refused by the server's config",
+        RenegoRefusedServer },
+    { "renegotiation before the handshake is over", RenegoNotOver },
+#ifdef MBEDTLS_SSL_PROTO_TLS1_3
+    { "no renegotiation in TLS 1.3", RenegoTls13 },
+#endif /* MBEDTLS_SSL_PROTO_TLS1_3 */
+    { "renegotiation, server certificate changed", RenegoServerCertChanged },
+    { "renegotiation, client certificate changed", RenegoClientCertChanged },
+    { "legacy renegotiation settings, peer without RFC 5746", Legacy },
+#endif /* MBEDTLS_SSL_RENEGOTIATION */
     { "client certificate set after setup", ClientCertAfterSetup },
     { "server certificate replaced after setup", ServerCertReplaced },
     { "cipher suites set after setup", SuitesAfterSetup },
@@ -5818,6 +6209,9 @@ static const struct {
     { "flush of a resumed TLS 1.2 client's last Finished",
         FlushFinishedResumed },
 #endif /* MBEDTLS_SSL_SESSION_TICKETS && MBEDTLS_SSL_PROTO_TLS1_2 */
+#if defined(MBEDTLS_SSL_SESSION_TICKETS) && defined(MBEDTLS_SSL_RENEGOTIATION)
+    { "renegotiation of a resumed session", RenegoResumed },
+#endif /* MBEDTLS_SSL_SESSION_TICKETS && MBEDTLS_SSL_RENEGOTIATION */
 #if defined(MBEDTLS_SSL_SESSION_TICKETS) && defined(MBEDTLS_SSL_PROTO_TLS1_3)
     { "TLS 1.3 ticket read before data, saved and resumed",
         Tls13TicketSignaled },

@@ -412,6 +412,10 @@ __WPSA_EMIT__MBEDTLS_KEY_EXCHANGE_PSK_ENABLED
 __WPSA_EMIT__MBEDTLS_KEY_EXCHANGE_ECDHE_PSK_ENABLED
 #endif /* a TLS_ECDHE_PSK_WITH_* suite */
 #endif /* !WOLFSSL_NO_TLS12 */
+/* TLS 1.2 only, with peers that have RFC 5746 */
+#if defined(HAVE_SECURE_RENEGOTIATION) && !defined(WOLFSSL_NO_TLS12)
+__WPSA_EMIT__MBEDTLS_SSL_RENEGOTIATION
+#endif /* HAVE_SECURE_RENEGOTIATION && !WOLFSSL_NO_TLS12 */
 /* A TLS 1.3 ticket is signaled from wolfSSL's session cache callback */
 #if defined(HAVE_SESSION_TICKET) && defined(HAVE_EXT_CACHE) && \
     !defined(NO_SESSION_CACHE)

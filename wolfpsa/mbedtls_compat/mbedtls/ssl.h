@@ -58,6 +58,8 @@
 #define MBEDTLS_SSL_MAX_FRAG_LEN_2048     3
 #define MBEDTLS_SSL_MAX_FRAG_LEN_4096     4
 #define MBEDTLS_SSL_MAX_FRAG_LEN_INVALID  5
+#define MBEDTLS_SSL_RENEGOTIATION_DISABLED     0
+#define MBEDTLS_SSL_RENEGOTIATION_ENABLED      1
 #define MBEDTLS_SSL_LEGACY_NO_RENEGOTIATION    0
 #define MBEDTLS_SSL_LEGACY_ALLOW_RENEGOTIATION 1
 #define MBEDTLS_SSL_LEGACY_BREAK_HANDSHAKE     2
@@ -314,6 +316,8 @@ typedef struct mbedtls_ssl_config {
     int (*f_psk)(void*, struct mbedtls_ssl_context*, const unsigned char*,
         size_t);
     void* p_psk;
+    int renegotiation; /* enable flag, MBEDTLS_SSL_RENEGOTIATION_* */
+    int allow_legacy; /* enable flag, MBEDTLS_SSL_LEGACY_* */
     mbedtls_ssl_user_data_t user_data;
 } mbedtls_ssl_config;
 
@@ -421,6 +425,12 @@ void mbedtls_ssl_conf_cert_profile(mbedtls_ssl_config* conf,
 void mbedtls_ssl_conf_verify(mbedtls_ssl_config* conf,
     int (*f_vrfy)(void*, mbedtls_x509_crt*, int, uint32_t*), void* p_vrfy);
 void mbedtls_ssl_conf_read_timeout(mbedtls_ssl_config* conf, uint32_t timeout);
+#ifdef MBEDTLS_SSL_RENEGOTIATION
+void mbedtls_ssl_conf_renegotiation(mbedtls_ssl_config* conf,
+    int renegotiation);
+#endif /* MBEDTLS_SSL_RENEGOTIATION */
+void mbedtls_ssl_conf_legacy_renegotiation(mbedtls_ssl_config* conf,
+    int allow_legacy);
 #if defined(MBEDTLS_SSL_SESSION_TICKETS) && defined(MBEDTLS_SSL_CLI_C)
 void mbedtls_ssl_conf_session_tickets(mbedtls_ssl_config* conf,
     int use_tickets);
@@ -544,6 +554,9 @@ int mbedtls_ssl_get_record_expansion(const mbedtls_ssl_context* ssl);
 int mbedtls_ssl_send_alert_message(mbedtls_ssl_context* ssl,
     unsigned char level, unsigned char message);
 int mbedtls_ssl_close_notify(mbedtls_ssl_context* ssl);
+#ifdef MBEDTLS_SSL_RENEGOTIATION
+int mbedtls_ssl_renegotiate(mbedtls_ssl_context* ssl);
+#endif /* MBEDTLS_SSL_RENEGOTIATION */
 
 #ifdef MBEDTLS_SSL_KEYING_MATERIAL_EXPORT
 #define MBEDTLS_SSL_EXPORT_MAX_KEY_LEN 8160
