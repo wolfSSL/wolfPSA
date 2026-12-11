@@ -268,7 +268,7 @@ endef
 
 # Used by programs.sh
 export BUILD_DIR WOLFSSL_PATH WOLFSSL_SERVER WOLFSSL_CLIENT MBEDTLS_PATH \
-	MBEDTLS_THREADING_C WOLFPSA_PATH
+	MBEDTLS_THREADING_C WOLFPSA_PATH PSA_CONFIG_DIR
 # With ASAN=1: let a preloaded library, such as faketime's, come first
 ASAN_LINK_ORDER := verify_asan_link_order=0
 export ASAN_OPTIONS := $(if $(ASAN_OPTIONS),$(ASAN_OPTIONS):)$(ASAN_LINK_ORDER)

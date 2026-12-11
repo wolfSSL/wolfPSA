@@ -87,20 +87,39 @@ static mbedtls_ssl_cache_entry** MbedCacheFind(
     return link;
 }
 
-/* Unlinks id's entry, else the oldest if expired or full, else makes one */
+/* Unlinks and frees the expired entries, with their secrets */
+static void MbedCachePrune(mbedtls_ssl_cache_context* cache)
+{
+    mbedtls_ssl_cache_entry** link = &cache->chain;
+    mbedtls_ssl_cache_entry* entry;
+
+    while (*link != NULL) {
+        entry = *link;
+        if (MbedCacheExpired(cache, entry)) {
+            *link = entry->next;
+            MbedCacheEntryFree(entry);
+        }
+        else {
+            link = &entry->next;
+        }
+    }
+}
+
+/* Unlinks id's entry, else the oldest if full, else makes one */
 static int MbedCacheTake(mbedtls_ssl_cache_context* cache,
     const unsigned char* id, size_t len, mbedtls_ssl_cache_entry** entry)
 {
-    mbedtls_ssl_cache_entry** link = MbedCacheFind(cache, id, len);
+    mbedtls_ssl_cache_entry** link;
     const mbedtls_ssl_cache_entry* e;
     int count = 0;
 
+    MbedCachePrune(cache);
+    link = MbedCacheFind(cache, id, len);
     for (e = cache->chain; e != NULL; e = e->next) {
         count++;
     }
     if (*link == NULL && cache->chain != NULL &&
-            (count >= cache->max_entries ||
-             MbedCacheExpired(cache, cache->chain))) {
+            count >= cache->max_entries) {
         link = &cache->chain;
     }
     *entry = *link;
@@ -171,8 +190,9 @@ int mbedtls_ssl_cache_get(void* data, unsigned char const* session_id,
     }
     ret = MBED_LOCK(&cache->mutex);
     if (ret == 0) {
+        MbedCachePrune(cache);
         entry = *MbedCacheFind(cache, session_id, session_id_len);
-        if (entry == NULL || MbedCacheExpired(cache, entry)) {
+        if (entry == NULL) {
             ret = MBEDTLS_ERR_SSL_CACHE_ENTRY_NOT_FOUND;
         }
         else {

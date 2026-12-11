@@ -12,7 +12,8 @@
 # programs. Run by the Makefile in this directory, which sets the paths.
 
 : "${BUILD_DIR:?}" "${WOLFSSL_PATH:?}" "${WOLFSSL_SERVER:?}" \
-    "${WOLFSSL_CLIENT:?}" "${MBEDTLS_PATH:?}" "${WOLFPSA_PATH:?}"
+    "${WOLFSSL_CLIENT:?}" "${MBEDTLS_PATH:?}" "${WOLFPSA_PATH:?}" \
+    "${PSA_CONFIG_DIR:?}"
 
 DATA=$MBEDTLS_PATH/framework/data_files
 READY=$BUILD_DIR/server-ready
@@ -186,10 +187,23 @@ THREADED=
 if [ "$MBEDTLS_THREADING_C" = 1 ]; then
     # ssl_pthread_server's limit, MAX_NUM_THREADS
     FIVE="-v 4&-v 3&-v 4&-v 3&$P/ssl_client1"
-    # A new server for -r: a slot is free only once its thread is done
-    THREADED="ssl_pthread_server, 5 clients at once|$P/ssl_pthread_server|$FIVE
+    THREADED="ssl_pthread_server, 5 clients at once|$P/ssl_pthread_server|$FIVE"
+fi
+# The servers set their cache only with MBEDTLS_SSL_CACHE_C
+CACHED=
+if grep -q '^#define MBEDTLS_SSL_CACHE_C' \
+        "$PSA_CONFIG_DIR/crypto_config_generated.h"; then
+    CACHED="ssl_server, TLS 1.2 session resumed from its cache|\
+$P/ssl_server|-v 3 -r"
+    if [ "$MBEDTLS_THREADING_C" = 1 ]; then
+        # A new server for -r: a slot is free only once its thread is done
+        CACHED="$CACHED
 ssl_pthread_server, TLS 1.2 session resumed from its cache|\
 $P/ssl_pthread_server|-v 3 -r"
+    fi
+else
+    echo "SKIP: session resumption: MBEDTLS_SSL_CACHE_C not defined"
+    SKIPS=$((SKIPS + 1))
 fi
 
 # Prints the output of a client that does not get the expected result. A
@@ -258,10 +272,10 @@ server: $(cat "$LOG")"
     fi
 done <<CASES
 ssl_server, TLS 1.3 and 1.2|$P/ssl_server|-v 4;-v 3;$P/ssl_client1
-ssl_server, TLS 1.2 session resumed from its cache|$P/ssl_server|-v 3 -r
 ssl_server, reset after a failure|$P/ssl_server|!-v 4 -A certs/ca-cert.pem;-v 4
 ssl_fork_server, TLS 1.3 and 1.2|$P/ssl_fork_server|-v 4;-v 3
 $THREADED
+$CACHED
 CASES
 
 # udp_proxy between the wolfSSL example DTLS client and server
