@@ -282,6 +282,16 @@ typedef union {
     void* p;
 } mbedtls_ssl_user_data_t;
 
+struct mbedtls_ssl_session;
+
+/* A server's session cache, by session ID */
+typedef int mbedtls_ssl_cache_get_t(void* data,
+    unsigned char const* session_id, size_t session_id_len,
+    struct mbedtls_ssl_session* session);
+typedef int mbedtls_ssl_cache_set_t(void* data,
+    unsigned char const* session_id, size_t session_id_len,
+    const struct mbedtls_ssl_session* session);
+
 typedef struct mbedtls_ssl_config {
     struct WOLFSSL_CTX* ctx;
     int err[3]; /* by kind of conf call, returned at setup and reset */
@@ -303,6 +313,9 @@ typedef struct mbedtls_ssl_config {
     const mbedtls_x509_crt_profile* cert_profile; /* NULL for the default */
     int (*f_vrfy)(void*, mbedtls_x509_crt*, int, uint32_t*);
     void* p_vrfy;
+    mbedtls_ssl_cache_get_t* f_get_cache; /* server's, NULL for none */
+    mbedtls_ssl_cache_set_t* f_set_cache;
+    void* p_cache;
     uint32_t read_timeout; /* ms, passed to f_recv_timeout */
     int session_tickets; /* MBEDTLS_SSL_SESSION_TICKETS_*, TLS 1.2 client */
     int signal_tickets; /* mbedtls_ssl_read() reports new TLS 1.3 tickets */
@@ -333,7 +346,9 @@ typedef struct mbedtls_ssl_context {
     int hostname_changed; /* ssl needs a new WOLFSSL for the host name */
     int hostname_at_start; /* hostname_set when the handshake started */
     int session_set; /* mbedtls_ssl_set_session() was called */
-    uint32_t session_verify; /* verify_result of the session set */
+    int session_cached; /* a server's session is from the cache */
+    struct WOLFSSL_SESSION* cache_session; /* to cache once all is sent */
+    uint32_t session_verify; /* verify_result of the session set or cached */
     void* p_bio;
     mbedtls_ssl_send_t* f_send;
     mbedtls_ssl_recv_t* f_recv;
@@ -421,6 +436,10 @@ void mbedtls_ssl_conf_cert_profile(mbedtls_ssl_config* conf,
 void mbedtls_ssl_conf_verify(mbedtls_ssl_config* conf,
     int (*f_vrfy)(void*, mbedtls_x509_crt*, int, uint32_t*), void* p_vrfy);
 void mbedtls_ssl_conf_read_timeout(mbedtls_ssl_config* conf, uint32_t timeout);
+#ifdef MBEDTLS_SSL_SRV_C
+void mbedtls_ssl_conf_session_cache(mbedtls_ssl_config* conf, void* p_cache,
+    mbedtls_ssl_cache_get_t* f_get_cache, mbedtls_ssl_cache_set_t* f_set_cache);
+#endif /* MBEDTLS_SSL_SRV_C */
 #if defined(MBEDTLS_SSL_SESSION_TICKETS) && defined(MBEDTLS_SSL_CLI_C)
 void mbedtls_ssl_conf_session_tickets(mbedtls_ssl_config* conf,
     int use_tickets);

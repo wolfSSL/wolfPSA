@@ -186,7 +186,10 @@ THREADED=
 if [ "$MBEDTLS_THREADING_C" = 1 ]; then
     # ssl_pthread_server's limit, MAX_NUM_THREADS
     FIVE="-v 4&-v 3&-v 4&-v 3&$P/ssl_client1"
-    THREADED="ssl_pthread_server, 5 clients at once|$P/ssl_pthread_server|$FIVE"
+    # A new server for -r: a slot is free only once its thread is done
+    THREADED="ssl_pthread_server, 5 clients at once|$P/ssl_pthread_server|$FIVE
+ssl_pthread_server, TLS 1.2 session resumed from its cache|\
+$P/ssl_pthread_server|-v 3 -r"
 fi
 
 # Prints the output of a client that does not get the expected result. A
@@ -197,10 +200,16 @@ check_client() {
     case "$c" in
         !*) want=1; c=${c#!} ;;
     esac
+    resume=$RESPONSE
+    # -r: the second connection must resume the first's session
+    case " $c " in
+        *" -r "*) resume="reused session id" ;;
+    esac
     cout=$(cd "$WOLFSSL_PATH" && run_client $c 2>&1)
     rc=$?
     got=1
-    if [ $rc -eq 0 ] && echo "$cout" | grep -qF -- "$RESPONSE"; then
+    if [ $rc -eq 0 ] && echo "$cout" | grep -qF -- "$RESPONSE" &&
+            echo "$cout" | grep -qF -- "$resume"; then
         got=0
     fi
     if [ $got -ne $want ]; then
@@ -249,6 +258,7 @@ server: $(cat "$LOG")"
     fi
 done <<CASES
 ssl_server, TLS 1.3 and 1.2|$P/ssl_server|-v 4;-v 3;$P/ssl_client1
+ssl_server, TLS 1.2 session resumed from its cache|$P/ssl_server|-v 3 -r
 ssl_server, reset after a failure|$P/ssl_server|!-v 4 -A certs/ca-cert.pem;-v 4
 ssl_fork_server, TLS 1.3 and 1.2|$P/ssl_fork_server|-v 4;-v 3
 $THREADED

@@ -173,6 +173,9 @@ typedef struct {
     int sendRoom;
     uint32_t timeout; /* the last one PipeRecvTimeout got */
     mbedtls_net_context* net; /* when set, polled before handshake steps */
+#ifdef MBEDTLS_SSL_CACHE_C
+    mbedtls_ssl_cache_context cache; /* a server's, as in Mbed TLS's tests */
+#endif /* MBEDTLS_SSL_CACHE_C */
 } Peer;
 
 /* The CAs a peer trusts, and the certificates and key a server sends */
@@ -302,6 +305,9 @@ static void PeerInit(Peer* p, int endpoint)
     p->net = NULL;
     memset(p->tx, 0, sizeof(*p->tx));
     mbedtls_ssl_set_bio(&p->ssl, p, PipeSend, PipeRecv, NULL);
+#ifdef MBEDTLS_SSL_CACHE_C
+    mbedtls_ssl_cache_init(&p->cache);
+#endif /* MBEDTLS_SSL_CACHE_C */
 }
 
 /* A client sets host, NULL included, unless setHost is 0 */
@@ -318,6 +324,10 @@ static int PeerNewCerts(Peer* p, int endpoint, int authmode,
         mbedtls_ssl_conf_ca_chain(&p->conf, certs->ca, NULL);
         if (endpoint == MBEDTLS_SSL_IS_SERVER) {
             ret = mbedtls_ssl_conf_own_cert(&p->conf, certs->own, certs->key);
+#ifdef MBEDTLS_SSL_CACHE_C
+            mbedtls_ssl_conf_session_cache(&p->conf, &p->cache,
+                mbedtls_ssl_cache_get, mbedtls_ssl_cache_set);
+#endif /* MBEDTLS_SSL_CACHE_C */
         }
     }
     if (ret == 0) {
@@ -339,6 +349,9 @@ static void PeerFree(Peer* p)
 {
     mbedtls_ssl_free(&p->ssl);
     mbedtls_ssl_config_free(&p->conf);
+#ifdef MBEDTLS_SSL_CACHE_C
+    mbedtls_ssl_cache_free(&p->cache);
+#endif /* MBEDTLS_SSL_CACHE_C */
 }
 
 /* The call is made again after these */
@@ -1997,11 +2010,9 @@ static int PeersVersion(mbedtls_ssl_protocol_version version)
 }
 
 #ifdef MBEDTLS_SSL_PROTO_TLS1_2
-/* p's handshake is over with its TLS 1.2 Finished queued, which peer waits
- * for. A flush sends the Finished once. */
-static int FlushFinished(Peer* p, Peer* peer)
+/* p's handshake is over with its TLS 1.2 Finished queued */
+static int FinishedQueued(Peer* p)
 {
-    unsigned char buf[16];
     int ok;
 
     /* Room for the ChangeCipherSpec only */
@@ -2009,7 +2020,24 @@ static int FlushFinished(Peer* p, Peer* peer)
     ok = mbedtls_ssl_handshake(&p->ssl) == MBEDTLS_ERR_SSL_WANT_WRITE &&
         StateIs(p, MBEDTLS_SSL_HANDSHAKE_OVER);
     p->sendRoom = -1;
-    return ok && mbedtls_ssl_flush_output(&p->ssl) == 0 &&
+    return ok;
+}
+
+/* The client's TLS 1.2 Finished sent, the server's last flight next */
+static int ServerFlightNext(void)
+{
+    return mbedtls_ssl_handshake(&cli.ssl) == MBEDTLS_ERR_SSL_WANT_READ &&
+        mbedtls_ssl_handshake(&srv.ssl) == MBEDTLS_ERR_SSL_WANT_READ &&
+        mbedtls_ssl_handshake(&cli.ssl) == MBEDTLS_ERR_SSL_WANT_READ;
+}
+
+/* p's handshake is over with its TLS 1.2 Finished queued, which peer waits
+ * for. A flush sends the Finished once. */
+static int FlushFinished(Peer* p, Peer* peer)
+{
+    unsigned char buf[16];
+
+    return FinishedQueued(p) && mbedtls_ssl_flush_output(&p->ssl) == 0 &&
         mbedtls_ssl_handshake(&peer->ssl) == 0 &&
         mbedtls_ssl_read(&p->ssl, buf, sizeof(buf)) ==
             MBEDTLS_ERR_SSL_WANT_READ &&
@@ -2021,10 +2049,7 @@ static int FlushFinished(Peer* p, Peer* peer)
 
 static int FlushFinishedServer(void)
 {
-    int ok = PeersVersion(MBEDTLS_SSL_VERSION_TLS1_2) &&
-        mbedtls_ssl_handshake(&cli.ssl) == MBEDTLS_ERR_SSL_WANT_READ &&
-        mbedtls_ssl_handshake(&srv.ssl) == MBEDTLS_ERR_SSL_WANT_READ &&
-        mbedtls_ssl_handshake(&cli.ssl) == MBEDTLS_ERR_SSL_WANT_READ &&
+    int ok = PeersVersion(MBEDTLS_SSL_VERSION_TLS1_2) && ServerFlightNext() &&
         FlushFinished(&srv, &cli);
 
     PeerFree(&cli);
@@ -3403,17 +3428,11 @@ static const mbedtls_x509_crt* ResumedPeer(const mbedtls_x509_crt* crt)
 static int Resume(int authmode, const Certs* certs, int srvAuthmode,
     int saved, int want, uint32_t flags, const mbedtls_x509_crt* peer)
 {
-#ifdef MBEDTLS_SSL_CACHE_C
-    mbedtls_ssl_cache_context cache;
-#endif /* MBEDTLS_SSL_CACHE_C */
     mbedtls_ssl_session session;
     Verify v;
     int s = 0;
     int ok;
 
-#ifdef MBEDTLS_SSL_CACHE_C
-    mbedtls_ssl_cache_init(&cache);
-#endif /* MBEDTLS_SSL_CACHE_C */
     mbedtls_ssl_session_init(&session);
     VerifyInit(&v);
     ok = PeerNewCerts(&cli, MBEDTLS_SSL_IS_CLIENT, authmode, certs, 1,
@@ -3422,10 +3441,6 @@ static int Resume(int authmode, const Certs* certs, int srvAuthmode,
             certs, 0, NULL) == 0;
     if (ok) {
         mbedtls_ssl_conf_max_tls_version(&cli.conf, MBEDTLS_SSL_VERSION_TLS1_2);
-#ifdef MBEDTLS_SSL_CACHE_C
-        mbedtls_ssl_conf_session_cache(&srv.conf, &cache,
-            mbedtls_ssl_cache_get, mbedtls_ssl_cache_set);
-#endif /* MBEDTLS_SSL_CACHE_C */
         ok = mbedtls_ssl_session_reset(&cli.ssl) == 0 &&
             mbedtls_ssl_session_reset(&srv.ssl) == 0 &&
             Handshake(&s) == 0 && s == 0 &&
@@ -3452,9 +3467,6 @@ static int Resume(int authmode, const Certs* certs, int srvAuthmode,
     mbedtls_ssl_session_free(&session);
     PeerFree(&cli);
     PeerFree(&srv);
-#ifdef MBEDTLS_SSL_CACHE_C
-    mbedtls_ssl_cache_free(&cache);
-#endif /* MBEDTLS_SSL_CACHE_C */
     return ok;
 }
 
@@ -3550,9 +3562,21 @@ static int ResumeLargeLeaf(void)
     return ok;
 }
 
-/* The server resumes, as MISSING shows, with the client's certificate. With
- * io, a client write and a server read run the resumed handshake. */
-static int ResumeServerPeerOf(int io)
+/* A resumed server's verify result: the first handshake's, from the cache */
+static uint32_t ResumedFlags(uint32_t flags)
+{
+#ifdef MBEDTLS_SSL_CACHE_C
+    return flags;
+#else
+    (void)flags;
+    return MBEDTLS_X509_BADCERT_MISSING;
+#endif /* MBEDTLS_SSL_CACHE_C */
+}
+
+/* The server resumes with the client's certificate, which gets flags with
+ * authmode and srvCa. With io, a write and a read run the resumed handshake. */
+static int ResumeServerPeerOf(int io, mbedtls_x509_crt* srvCa, int authmode,
+    uint32_t flags)
 {
     mbedtls_ssl_session session;
     int s = 0;
@@ -3562,11 +3586,12 @@ static int ResumeServerPeerOf(int io)
     ok = PeerNew(&cli, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_VERIFY_REQUIRED, 1,
             HOST_NAME) == 0 &&
         mbedtls_ssl_conf_own_cert(&cli.conf, &cert, &key) == 0 &&
-        PeerNew(&srv, MBEDTLS_SSL_IS_SERVER, MBEDTLS_SSL_VERIFY_REQUIRED, 0,
-            NULL) == 0;
+        PeerNew(&srv, MBEDTLS_SSL_IS_SERVER, authmode, 0, NULL) == 0;
     if (ok) {
+        mbedtls_ssl_conf_ca_chain(&srv.conf, srvCa, NULL);
         mbedtls_ssl_conf_max_tls_version(&cli.conf, MBEDTLS_SSL_VERSION_TLS1_2);
         ok = Handshake(&s) == 0 && s == 0 &&
+            mbedtls_ssl_get_verify_result(&srv.ssl) == flags &&
             mbedtls_ssl_get_session(&cli.ssl, &session) == 0;
     }
     if (ok) {
@@ -3576,8 +3601,8 @@ static int ResumeServerPeerOf(int io)
             mbedtls_ssl_session_reset(&srv.ssl) == 0 &&
             mbedtls_ssl_set_session(&cli.ssl, &session) == 0 &&
             (io ? HandshakeIo() : (Handshake(&s) == 0 && s == 0)) &&
-            mbedtls_ssl_get_verify_result(&srv.ssl) ==
-                MBEDTLS_X509_BADCERT_MISSING &&
+            wolfSSL_session_reused(srv.ssl.ssl) &&
+            mbedtls_ssl_get_verify_result(&srv.ssl) == ResumedFlags(flags) &&
             SameList(mbedtls_ssl_get_peer_cert(&srv.ssl), ResumedPeer(&cert)) &&
             SameList(mbedtls_ssl_get_peer_cert(&cli.ssl), ResumedPeer(&cert));
     }
@@ -3589,12 +3614,18 @@ static int ResumeServerPeerOf(int io)
 
 static int ResumeServerPeer(void)
 {
-    return ResumeServerPeerOf(0);
+    return ResumeServerPeerOf(0, &ca, MBEDTLS_SSL_VERIFY_REQUIRED, 0);
 }
 
 static int ResumeServerPeerIo(void)
 {
-    return ResumeServerPeerOf(1);
+    return ResumeServerPeerOf(1, &ca, MBEDTLS_SSL_VERIFY_REQUIRED, 0);
+}
+
+static int ResumeServerUntrusted(void)
+{
+    return ResumeServerPeerOf(0, &root, MBEDTLS_SSL_VERIFY_OPTIONAL,
+        MBEDTLS_X509_BADCERT_NOT_TRUSTED);
 }
 
 #ifdef SESSION_CERTS
@@ -3716,20 +3747,7 @@ static int SaveTls13(void)
 }
 #endif /* MBEDTLS_SSL_PROTO_TLS1_3 */
 
-#ifdef MBEDTLS_SSL_SESSION_TICKETS
-/* The server sends tickets, as a wolfSSL server does by default, and
- * resumes only with them */
-static int ServerTickets(void)
-{
-    srv.conf.ctx->noTicketTls12 = 0;
-#ifdef WOLFSSL_TLS13
-    srv.conf.ctx->noTicketTls13 = 0;
-#endif /* WOLFSSL_TLS13 */
-    (void)wolfSSL_CTX_set_session_cache_mode(srv.conf.ctx,
-        WOLFSSL_SESS_CACHE_OFF);
-    return mbedtls_ssl_session_reset(&srv.ssl);
-}
-
+#ifdef MBEDTLS_SSL_CACHE_C
 /* Resets both peers for a new handshake with session */
 static int Restart(const mbedtls_ssl_session* session)
 {
@@ -3747,6 +3765,454 @@ static int Reconnect(const mbedtls_ssl_session* session)
         return -1;
     }
     return wolfSSL_session_reused(cli.ssl.ssl);
+}
+
+/* The server's cache callbacks, around the stock ones on the server's cache */
+typedef struct {
+    mbedtls_ssl_cache_context* cache;
+    int gets;
+    int sets;
+    int found; /* the last get had the session ID of the last set */
+    unsigned char id[32];
+    size_t idLen;
+    word32 age; /* seconds taken off the start of a session got */
+    int expire; /* the entries expire before a get */
+} CacheCalls;
+
+static int CacheCount(const mbedtls_ssl_cache_context* cache)
+{
+    const mbedtls_ssl_cache_entry* e;
+    int n = 0;
+
+    for (e = cache->MBEDTLS_PRIVATE(chain); e != NULL;
+            e = e->MBEDTLS_PRIVATE(next)) {
+        n++;
+    }
+    return n;
+}
+
+#ifdef MBEDTLS_HAVE_TIME
+/* Makes each entry older than the cache's timeout */
+static void CacheExpire(mbedtls_ssl_cache_context* cache)
+{
+    mbedtls_ssl_cache_entry* e;
+
+    for (e = cache->MBEDTLS_PRIVATE(chain); e != NULL;
+            e = e->MBEDTLS_PRIVATE(next)) {
+        e->MBEDTLS_PRIVATE(timestamp) -= cache->MBEDTLS_PRIVATE(timeout) + 1;
+    }
+}
+#endif /* MBEDTLS_HAVE_TIME */
+
+static int CacheGet(void* data, unsigned char const* id, size_t len,
+    mbedtls_ssl_session* session)
+{
+    CacheCalls* c = (CacheCalls*)data;
+    int ret;
+
+    c->gets++;
+    c->found = len == c->idLen && memcmp(id, c->id, len) == 0;
+#ifdef MBEDTLS_HAVE_TIME
+    if (c->expire) {
+        CacheExpire(c->cache);
+    }
+#endif /* MBEDTLS_HAVE_TIME */
+    ret = mbedtls_ssl_cache_get(c->cache, id, len, session);
+    if (ret == 0) {
+        session->session->bornOn -= c->age;
+    }
+    return ret;
+}
+
+static int CacheSet(void* data, unsigned char const* id, size_t len,
+    const mbedtls_ssl_session* session)
+{
+    CacheCalls* c = (CacheCalls*)data;
+
+    c->sets++;
+    c->idLen = (len <= sizeof(c->id)) ? len : 0;
+    memcpy(c->id, id, c->idLen);
+    return mbedtls_ssl_cache_set(c->cache, id, len, session);
+}
+
+/* Peers of version, the server with c's callbacks, or no cache without c */
+static int CachePeers(CacheCalls* c, mbedtls_ssl_protocol_version version)
+{
+    int ok = PeersVersion(version);
+
+    if (ok) {
+        if (c != NULL) {
+            c->cache = &srv.cache;
+        }
+        mbedtls_ssl_conf_session_cache(&srv.conf, c,
+            (c != NULL) ? CacheGet : NULL, (c != NULL) ? CacheSet : NULL);
+    }
+    return ok;
+}
+
+/* TLS 1.2, then the session again: 1 when resumed, 0 when not, -1 on error */
+static int CacheResume(CacheCalls* c)
+{
+    mbedtls_ssl_session session;
+    int ret = -1;
+
+    mbedtls_ssl_session_init(&session);
+    if (CachePeers(c, MBEDTLS_SSL_VERSION_TLS1_2) && Connected() &&
+            mbedtls_ssl_get_session(&cli.ssl, &session) == 0) {
+        ret = Reconnect(&session);
+    }
+    mbedtls_ssl_session_free(&session);
+    PeerFree(&cli);
+    PeerFree(&srv);
+    return ret;
+}
+
+/* As in Mbed TLS, set after a full handshake, got by the next one by ID */
+static int CacheResumed(void)
+{
+    CacheCalls c;
+
+    memset(&c, 0, sizeof(c));
+    return CacheResume(&c) == 1 && c.sets == 1 && c.gets == 1 && c.found &&
+        c.idLen == 32;
+}
+
+/* As in Mbed TLS, a server without a cache does not resume */
+static int CacheNone(void)
+{
+    return CacheResume(NULL) == 0;
+}
+
+/* The cache keeps sessions longer than wolfSSL's session timeout */
+static int CacheOld(void)
+{
+    CacheCalls c;
+
+    memset(&c, 0, sizeof(c));
+    c.age = WOLFSSL_SESSION_TIMEOUT + 1;
+    return CacheResume(&c) == 1;
+}
+
+#ifdef MBEDTLS_HAVE_TIME
+/* An expired session is not got, so a full handshake sets a new one */
+static int CacheExpired(void)
+{
+    CacheCalls c;
+
+    memset(&c, 0, sizeof(c));
+    c.expire = 1;
+    return CacheResume(&c) == 0 && c.gets == 1 && c.sets == 2;
+}
+#endif /* MBEDTLS_HAVE_TIME */
+
+#ifdef MBEDTLS_SSL_PROTO_TLS1_3
+/* As in Mbed TLS, TLS 1.3 sessions are not cached */
+static int CacheTls13(void)
+{
+    CacheCalls c;
+    int ok;
+
+    memset(&c, 0, sizeof(c));
+    ok = CachePeers(&c, MBEDTLS_SSL_VERSION_TLS1_3) && Connected() &&
+        c.sets == 0;
+    PeerFree(&cli);
+    PeerFree(&srv);
+    return ok;
+}
+#endif /* MBEDTLS_SSL_PROTO_TLS1_3 */
+
+/* As in Mbed TLS, not resumed with a suite the config no longer has */
+static int CacheSuiteRemoved(void)
+{
+    static const int before[] = {
+        MBEDTLS_TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384, 0
+    };
+    static const int after[] = {
+        MBEDTLS_TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256, 0
+    };
+    mbedtls_ssl_session session;
+    CacheCalls c;
+    int ok;
+
+    memset(&c, 0, sizeof(c));
+    mbedtls_ssl_session_init(&session);
+    ok = CachePeers(&c, MBEDTLS_SSL_VERSION_TLS1_2);
+    if (ok) {
+        mbedtls_ssl_conf_ciphersuites(&srv.conf, before);
+        ok = Connected() && mbedtls_ssl_get_session(&cli.ssl, &session) == 0;
+    }
+    if (ok) {
+        mbedtls_ssl_conf_ciphersuites(&srv.conf, after);
+        ok = Reconnect(&session) == 0 && c.gets == 1 && c.found &&
+            mbedtls_ssl_get_ciphersuite_id_from_ssl(&srv.ssl) == after[0];
+    }
+    mbedtls_ssl_session_free(&session);
+    PeerFree(&cli);
+    PeerFree(&srv);
+    return ok;
+}
+
+#ifdef MBEDTLS_SSL_PROTO_TLS1_2
+/* As in Mbed TLS, set once the server's last flight is all sent */
+static int CacheSetWhenSent(void)
+{
+    CacheCalls c;
+    int ok;
+
+    memset(&c, 0, sizeof(c));
+    ok = CachePeers(&c, MBEDTLS_SSL_VERSION_TLS1_2) && ServerFlightNext() &&
+        FinishedQueued(&srv) && c.sets == 0 &&
+        mbedtls_ssl_handshake(&srv.ssl) == 0 && c.sets == 1 &&
+        mbedtls_ssl_handshake(&cli.ssl) == 0 && CacheCount(&srv.cache) == 1;
+    PeerFree(&cli);
+    PeerFree(&srv);
+    return ok;
+}
+
+/* Not set when the last flight fails to send, though a send works later */
+static int CacheSendFailed(void)
+{
+    CacheCalls c;
+    int ok;
+
+    memset(&c, 0, sizeof(c));
+    ok = CachePeers(&c, MBEDTLS_SSL_VERSION_TLS1_2) && ServerFlightNext() &&
+        FinishedQueued(&srv);
+    if (ok) {
+        srv.sendErr = MBEDTLS_ERR_NET_SEND_FAILED;
+        ok = mbedtls_ssl_handshake(&srv.ssl) == MBEDTLS_ERR_NET_SEND_FAILED;
+        srv.sendErr = 0;
+        (void)mbedtls_ssl_flush_output(&srv.ssl);
+        ok = ok && c.sets == 0 && CacheCount(&srv.cache) == 0;
+    }
+    PeerFree(&cli);
+    PeerFree(&srv);
+    return ok;
+}
+#endif /* MBEDTLS_SSL_PROTO_TLS1_2 */
+
+static int CacheSetId(mbedtls_ssl_cache_context* cache, unsigned char n,
+    const mbedtls_ssl_session* session)
+{
+    unsigned char id[32];
+
+    memset(id, n, sizeof(id));
+    return mbedtls_ssl_cache_set(cache, id, sizeof(id), session);
+}
+
+static int CacheGetId(mbedtls_ssl_cache_context* cache, unsigned char n)
+{
+    mbedtls_ssl_session got;
+    unsigned char id[32];
+    int ret;
+
+    memset(id, n, sizeof(id));
+    mbedtls_ssl_session_init(&got);
+    ret = mbedtls_ssl_cache_get(cache, id, sizeof(id), &got);
+    mbedtls_ssl_session_free(&got);
+    return ret;
+}
+
+/* A client's TLS 1.2 session, from a handshake */
+static int CacheSession(mbedtls_ssl_session* session)
+{
+    int ok = PeersVersion(MBEDTLS_SSL_VERSION_TLS1_2) && Connected() &&
+        mbedtls_ssl_get_session(&cli.ssl, session) == 0;
+
+    PeerFree(&cli);
+    PeerFree(&srv);
+    return ok;
+}
+
+/* Set again replaces its entry, when full the oldest. Bad input refused. */
+static int CacheEntries(void)
+{
+    mbedtls_ssl_cache_context cache;
+    mbedtls_ssl_session session;
+    mbedtls_ssl_session empty;
+    unsigned char id[33];
+    int ok;
+
+    mbedtls_ssl_cache_init(&cache);
+    mbedtls_ssl_session_init(&session);
+    mbedtls_ssl_session_init(&empty);
+    memset(id, 1, sizeof(id));
+    mbedtls_ssl_cache_set_max_entries(&cache, 2);
+    ok = CacheSession(&session) &&
+        CacheSetId(&cache, 1, &session) == 0 &&
+        CacheSetId(&cache, 2, &session) == 0 &&
+        CacheSetId(&cache, 1, &session) == 0 && CacheCount(&cache) == 2 &&
+        CacheSetId(&cache, 3, &session) == 0 && CacheCount(&cache) == 2 &&
+        CacheGetId(&cache, 2) == MBEDTLS_ERR_SSL_CACHE_ENTRY_NOT_FOUND &&
+        CacheGetId(&cache, 1) == 0 && CacheGetId(&cache, 3) == 0 &&
+        mbedtls_ssl_cache_remove(&cache, id, 32) == 0 &&
+        mbedtls_ssl_cache_remove(&cache, id, 32) == 0 &&
+        CacheGetId(&cache, 1) == MBEDTLS_ERR_SSL_CACHE_ENTRY_NOT_FOUND &&
+        mbedtls_ssl_cache_set(&cache, id, sizeof(id), &session) ==
+            MBEDTLS_ERR_SSL_BAD_INPUT_DATA &&
+        CacheSetId(&cache, 4, &empty) == MBEDTLS_ERR_SSL_FEATURE_UNAVAILABLE &&
+        CacheCount(&cache) == 1;
+    /* As in Mbed TLS, a negative maximum is 0, which still replaces */
+    if (ok) {
+        mbedtls_ssl_cache_set_max_entries(&cache, -1);
+        ok = CacheSetId(&cache, 4, &session) == 0 && CacheCount(&cache) == 1 &&
+            CacheGetId(&cache, 4) == 0;
+    }
+    /* Freed and made again, with no room */
+    if (ok) {
+        mbedtls_ssl_cache_free(&cache);
+        mbedtls_ssl_cache_init(&cache);
+        mbedtls_ssl_cache_set_max_entries(&cache, 0);
+        ok = CacheSetId(&cache, 1, &session) ==
+            MBEDTLS_ERR_SSL_INTERNAL_ERROR && CacheCount(&cache) == 0;
+    }
+    mbedtls_ssl_session_free(&session);
+    mbedtls_ssl_cache_free(&cache);
+    return ok;
+}
+
+/* Each allocation of a set fails in turn, keeping the cache as it was */
+static int CacheNoMemory(void)
+{
+    mbedtls_ssl_cache_context cache;
+    mbedtls_ssl_session session;
+    wolfSSL_Free_cb ff;
+    wolfSSL_Realloc_cb rf;
+    int ret = -1;
+    int i;
+    int ok;
+
+    mbedtls_ssl_cache_init(&cache);
+    mbedtls_ssl_session_init(&session);
+    ok = CacheSession(&session) && CacheSetId(&cache, 1, &session) == 0;
+    (void)wolfSSL_GetAllocators(&realMalloc, &ff, &rf);
+    (void)wolfSSL_SetAllocators(FailMalloc, ff, rf);
+    for (i = 1; ok && ret != 0 && i <= NO_MEMORY_TRIES; i++) {
+        allocs = 0;
+        failAt = i;
+        ret = CacheSetId(&cache, 2, &session);
+        failAt = 0;
+        ok = (ret == 0 || ret == MBEDTLS_ERR_SSL_ALLOC_FAILED) &&
+            CacheGetId(&cache, 1) == 0 &&
+            CacheCount(&cache) == ((ret == 0) ? 2 : 1);
+    }
+    (void)wolfSSL_SetAllocators(realMalloc, ff, rf);
+    /* The session's data and the entry */
+    ok = ok && ret == 0 && i == 4 && CacheGetId(&cache, 2) == 0;
+    mbedtls_ssl_session_free(&session);
+    mbedtls_ssl_cache_free(&cache);
+    return ok;
+}
+
+#ifdef MBEDTLS_HAVE_TIME
+/* Expired entries are not got and are replaced first. 0 never expires. */
+static int CacheTimeout(void)
+{
+    mbedtls_ssl_cache_context cache;
+    mbedtls_ssl_session session;
+    int ok;
+
+    mbedtls_ssl_cache_init(&cache);
+    mbedtls_ssl_session_init(&session);
+    ok = mbedtls_ssl_cache_get_timeout(&cache) ==
+            MBEDTLS_SSL_CACHE_DEFAULT_TIMEOUT &&
+        CacheSession(&session) &&
+        CacheSetId(&cache, 1, &session) == 0 &&
+        CacheSetId(&cache, 2, &session) == 0;
+    if (ok) {
+        CacheExpire(&cache);
+        ok = CacheGetId(&cache, 1) == MBEDTLS_ERR_SSL_CACHE_ENTRY_NOT_FOUND &&
+            CacheSetId(&cache, 3, &session) == 0 && CacheCount(&cache) == 2 &&
+            CacheGetId(&cache, 3) == 0;
+    }
+    if (ok) {
+        mbedtls_ssl_cache_set_timeout(&cache, -1);
+        CacheExpire(&cache);
+        ok = mbedtls_ssl_cache_get_timeout(&cache) == 0 &&
+            CacheGetId(&cache, 2) == 0 && CacheGetId(&cache, 3) == 0;
+    }
+    mbedtls_ssl_session_free(&session);
+    mbedtls_ssl_cache_free(&cache);
+    return ok;
+}
+#endif /* MBEDTLS_HAVE_TIME */
+
+#ifdef MBEDTLS_THREADING_C
+#define CACHE_THREADS 8
+#define CACHE_ROUNDS  50
+
+typedef struct {
+    mbedtls_ssl_cache_context* cache;
+    const mbedtls_ssl_session* session;
+    unsigned char n;
+    int ok;
+} CacheThreadArg;
+
+/* Sets and gets its own ID, which the others may push out */
+static void* CacheThread(void* arg)
+{
+    CacheThreadArg* a = (CacheThreadArg*)arg;
+    int ret;
+    int i;
+
+    for (i = 0; a->ok && i < CACHE_ROUNDS; i++) {
+        ret = CacheGetId(a->cache, a->n);
+        a->ok = CacheSetId(a->cache, a->n, a->session) == 0 &&
+            (ret == 0 || ret == MBEDTLS_ERR_SSL_CACHE_ENTRY_NOT_FOUND);
+    }
+    return NULL;
+}
+
+/* Threads that share a cache smaller than their number */
+static int CacheThreads(void)
+{
+    mbedtls_ssl_cache_context cache;
+    mbedtls_ssl_session session;
+    pthread_t threads[CACHE_THREADS];
+    CacheThreadArg args[CACHE_THREADS];
+    int started = 0;
+    int i;
+    int ok;
+
+    mbedtls_ssl_cache_init(&cache);
+    mbedtls_ssl_cache_set_max_entries(&cache, CACHE_THREADS / 2);
+    mbedtls_ssl_session_init(&session);
+    ok = CacheSession(&session);
+    for (; ok && started < CACHE_THREADS; started++) {
+        args[started].cache = &cache;
+        args[started].session = &session;
+        args[started].n = (unsigned char)started;
+        args[started].ok = 1;
+        if (pthread_create(&threads[started], NULL, CacheThread,
+                &args[started]) != 0) {
+            ok = 0;
+            break;
+        }
+    }
+    for (i = 0; i < started; i++) {
+        (void)pthread_join(threads[i], NULL);
+        ok = ok && args[i].ok;
+    }
+    ok = ok && CacheCount(&cache) == CACHE_THREADS / 2;
+    mbedtls_ssl_session_free(&session);
+    mbedtls_ssl_cache_free(&cache);
+    return ok;
+}
+#endif /* MBEDTLS_THREADING_C */
+#endif /* MBEDTLS_SSL_CACHE_C */
+
+#ifdef MBEDTLS_SSL_SESSION_TICKETS
+/* The server sends tickets, as a wolfSSL server does by default, and
+ * resumes only with them */
+static int ServerTickets(void)
+{
+    srv.conf.ctx->noTicketTls12 = 0;
+#ifdef WOLFSSL_TLS13
+    srv.conf.ctx->noTicketTls13 = 0;
+#endif /* WOLFSSL_TLS13 */
+    (void)wolfSSL_CTX_set_session_cache_mode(srv.conf.ctx,
+        WOLFSSL_SESS_CACHE_OFF);
+    return mbedtls_ssl_session_reset(&srv.ssl);
 }
 
 #ifdef MBEDTLS_SSL_PROTO_TLS1_2
@@ -5952,6 +6418,31 @@ static const struct {
     { "session resumed, leaf too large for the session", ResumeLargeLeaf },
     { "session resumed by the server, client certificate", ResumeServerPeer },
     { "session resumed through a write and a read", ResumeServerPeerIo },
+    { "session resumed by the server, untrusted client certificate",
+        ResumeServerUntrusted },
+#ifdef MBEDTLS_SSL_CACHE_C
+    { "session cache, TLS 1.2 session set and got", CacheResumed },
+    { "session cache not set, not resumed", CacheNone },
+    { "session cache, older than wolfSSL's timeout", CacheOld },
+#ifdef MBEDTLS_HAVE_TIME
+    { "session cache, expired, not resumed", CacheExpired },
+    { "session cache, expiry and timeout", CacheTimeout },
+#endif /* MBEDTLS_HAVE_TIME */
+#ifdef MBEDTLS_SSL_PROTO_TLS1_3
+    { "session cache, TLS 1.3 session not set", CacheTls13 },
+#endif /* MBEDTLS_SSL_PROTO_TLS1_3 */
+    { "session cache, suite removed from the config, not resumed",
+        CacheSuiteRemoved },
+#ifdef MBEDTLS_SSL_PROTO_TLS1_2
+    { "session cache, set once the last flight is sent", CacheSetWhenSent },
+    { "session cache, not set when the last flight fails", CacheSendFailed },
+#endif /* MBEDTLS_SSL_PROTO_TLS1_2 */
+    { "session cache, entries replaced, removed and refused", CacheEntries },
+    { "session cache, allocation failures", CacheNoMemory },
+#ifdef MBEDTLS_THREADING_C
+    { "session cache, threads", CacheThreads },
+#endif /* MBEDTLS_THREADING_C */
+#endif /* MBEDTLS_SSL_CACHE_C */
 #ifdef SESSION_CERTS
     { "session resumed, allocation failures for the peer certificate",
         ResumeNoMemory },
