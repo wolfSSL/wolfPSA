@@ -224,11 +224,13 @@ TF-PSA-Crypto, in every build:
 
 - `mbedtls_pk_*`: init, free, parse_key, parse_keyfile, parse_public_key,
   parse_public_keyfile, get_bitlen, get_key_type, can_do_psa. Private keys
-  are RSA, EC and ML-DSA, PEM or DER, traditional or PKCS #8. Public keys
-  are RSA, EC, X25519, X448 and ML-DSA, PEM or DER, SubjectPublicKeyInfo
-  or, for RSA, PKCS #1. EC keys are on the curves the PSA engine has. PEM
-  needs wolfCrypt's `WOLFSSL_PEM_TO_DER` and certificate code: with
-  `NO_CERTS`, keys are DER.
+  are RSA, EC and ML-DSA, PEM or DER, traditional or PKCS #8. A PKCS #8 key
+  can be encrypted with a password: PBES2 with PBKDF2 and DES, 3DES,
+  AES-128 or AES-256 in CBC mode, or PKCS #12 PBE. Public keys are RSA, EC,
+  X25519, X448 and ML-DSA, PEM or DER, SubjectPublicKeyInfo or, for RSA,
+  PKCS #1. EC keys are on the curves the PSA engine has. PEM needs
+  wolfCrypt's `WOLFSSL_PEM_TO_DER` and certificate code: with `NO_CERTS`,
+  keys are DER.
 - ML-DSA keys need wolfCrypt's `WOLFSSL_HAVE_MLDSA`, without
   `WOLFSSL_MLDSA_NO_ASN1` or `NO_ASN`. Private keys are PKCS #8 with the
   seed, the expanded key or both, or with the expanded key and then the
@@ -558,8 +560,13 @@ Other:
   as `MBEDTLS_ERR_SSL_BAD_INPUT_DATA`, are unknown.
 - `mbedtls_pem_read_buffer` returns `MBEDTLS_ERR_PEM_FEATURE_UNAVAILABLE`
   for encrypted PEM. No `mbedtls_pem_write_buffer`.
-- `mbedtls_pk_parse_key` and `mbedtls_pk_parse_public_key` do not take
-  encrypted keys or EC keys with a compressed public key.
+- `mbedtls_pk_parse_key` and `mbedtls_pk_parse_public_key` do not take EC
+  keys with a compressed public key. `mbedtls_pk_parse_key` returns
+  `MBEDTLS_ERR_PK_FEATURE_UNAVAILABLE` for a traditional encrypted PEM key
+  (`Proc-Type: 4,ENCRYPTED`) and for an encrypted PKCS #8 key with
+  AES-192. It takes a PBKDF2 PRF other than HMAC-SHA256 as HMAC-SHA1, so
+  a key with HMAC-SHA224, -SHA384 or -SHA512 returns
+  `MBEDTLS_ERR_PK_PASSWORD_MISMATCH`.
 - `MBEDTLS_PEM_WRITE_C` is not defined, as there is no
   `mbedtls_pem_write_buffer`, but `mbedtls_pk_write_key_pem` and
   `mbedtls_pk_write_pubkey_pem` are there with `MBEDTLS_PK_WRITE_C`.
@@ -754,6 +761,15 @@ openssl for the key pins, and network access to fetch the OpenLDAP release
 in `test/mbedtls_compat/openldap/fetch.sh`. That script applies the
 patches in the same directory, fixes to OpenLDAP that are not in the
 release.
+
+`mbedtls-compat-gauche`, not part of `mbedtls-compat-test` either, builds
+the Gauche release in `test/mbedtls_compat/gauche/fetch.sh` with its TLS
+module, `rfc.tls.mbed`, on `libwolfpsa.so` and `WOLFPSA_MBEDTLS_3`, and
+runs the module's test: a server thread on localhost with a self-signed
+certificate and an encrypted PKCS #8 key, clients that verify it, a 64 KB
+line, and polls. It needs `MBEDTLS_THREADING_C=1` for the test's threads,
+and network access to fetch Gauche. With `ASAN=1`, Gauche is built with
+ASan too.
 
 Notes:
 

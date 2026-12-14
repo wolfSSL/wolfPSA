@@ -170,6 +170,29 @@ jobs:
           make -j"$(nproc)" MBEDTLS_COMPAT=1 MBEDTLS_THREADING_C=1 ASAN=1 \
             mbedtls-compat-openldap
 
+  # make MBEDTLS_COMPAT=1 mbedtls-compat-gauche: Gauche's TLS test, its TLS
+  # module on libwolfpsa.so
+  mbedtls-compat-gauche:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Check out wolfPSA
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential
+
+      - name: Clone sibling wolfSSL
+        run: git clone --depth 1 https://github.com/wolfSSL/wolfssl ../wolfssl
+
+      - name: Build Gauche and run its TLS test
+        run: |
+          make -j"$(nproc)" MBEDTLS_COMPAT=1 MBEDTLS_THREADING_C=1 ASAN=1 \
+            mbedtls-compat-gauche
+
   # make MBEDTLS_COMPAT=1 mbedtls-compat-suite-ref: the same ssl suite on Mbed
   # TLS's own libraries, where every case must pass. No wolfSSL.
   mbedtls-compat-suite-ref:

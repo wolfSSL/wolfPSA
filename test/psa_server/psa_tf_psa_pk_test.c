@@ -55,7 +55,7 @@ static const ParseCase parseCases[] = {
     { CERT("ecc-keyPkcs8.der"), 0 },
     { CERT("ca-ecc384-key.pem"), 0 },
     { CERT("server-keyEnc.pem"), ENCRYPTED },
-    { CERT("server-keyPkcs8Enc.pem"), ENCRYPTED },
+    { CERT("server-keyPkcs8Enc.pem"), MBEDTLS_ERR_PK_PASSWORD_REQUIRED },
     { CERT("server-cert.pem"), INVALID },
 #ifdef TEST_MLDSA
     { MLDSA("mldsa44_priv-only.der"), 0 },

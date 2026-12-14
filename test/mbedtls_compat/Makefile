@@ -11,11 +11,13 @@ CFLAGS ?= -O2
 # Mbed TLS's pointer types fails, as it does by default from GCC 14.
 WARNFLAGS ?= -Wall -Werror=incompatible-pointer-types
 
-# Tests use the layer in libwolfpsa.a. WOLFPSA_LDFLAGS has what its build
-# needs at link, such as -fsanitize=address with ASAN=1, and SANITIZE_FLAGS
-# what the tests need to compile with it. PSA_CONFIG_DIR has the generated
-# PSA_WANT_* header.
+# Tests use the layer in libwolfpsa.a, or in WOLFPSA_SHLIB when an
+# application loads it from a shared library. WOLFPSA_LDFLAGS has what its
+# build needs at link, such as -fsanitize=address with ASAN=1, and
+# SANITIZE_FLAGS what the tests need to compile with it. PSA_CONFIG_DIR has
+# the generated PSA_WANT_* header.
 WOLFPSA_LIB := $(WOLFPSA_PATH)/libwolfpsa.a
+WOLFPSA_SHLIB := $(WOLFPSA_PATH)/libwolfpsa.so
 LAYER_FLAGS := -I$(WOLFPSA_PATH)/wolfpsa \
 	-I$(WOLFPSA_PATH)/wolfpsa/mbedtls_compat -I$(PSA_CONFIG_DIR)
 LAYER_LIBS := $(WOLFPSA_LIB) -lm $(WOLFPSA_LDFLAGS)
@@ -222,6 +224,13 @@ OPENLDAP_BUILD := $(BUILD_DIR)/openldap
 # Made once build.sh has built it all. build.sh removes the directory first.
 OPENLDAP_DONE := $(OPENLDAP_BUILD)/build.done
 
+# Gauche from gauche/fetch.sh, its TLS module rfc.tls.mbed on WOLFPSA_SHLIB
+GAUCHE := $(CURDIR)/gauche
+GAUCHE_SRC := $(BUILD_DIR)/gauche-src
+GAUCHE_STAMP := $(GAUCHE_SRC).stamp
+GAUCHE_BUILD := $(BUILD_DIR)/gauche
+GAUCHE_TLS := $(GAUCHE_BUILD)/ext/tls/rfc--tls--mbed.so
+
 # $(call run_suite,title,check.py options) runs the suite $< from the clone's
 # tests/, for the .data's ../framework/data_files paths. check.py compares
 # each case with cases.txt, and the exit status with the outcomes.
@@ -276,7 +285,7 @@ export ASAN_OPTIONS := $(if $(ASAN_OPTIONS),$(ASAN_OPTIONS):)$(ASAN_LINK_ORDER)
 export PYTHONDONTWRITEBYTECODE := 1
 
 .PHONY: test unit programs suite suite-ref suite-patch freertos libgit2 \
-	curl ixwebsocket openldap data-check wolfssl-check FORCE
+	curl ixwebsocket openldap gauche data-check wolfssl-check FORCE
 
 # Everything that tests wolfPSA
 test: unit programs suite
@@ -324,6 +333,14 @@ ixwebsocket: $(IXWEBSOCKET_TESTS)
 # OpenLDAP's TLS tests on localhost; the key pins need openssl
 openldap: $(OPENLDAP_DONE)
 	sh $(OPENLDAP)/run.sh $(OPENLDAP_BUILD)
+
+# Gauche's TLS test, a server thread and clients on localhost. With ASAN=1:
+# Gauche's collector does not scan ASan's fake stack, and leaves objects to
+# finalizers, which do not run at exit.
+gauche: ASAN_OPTIONS := \
+	$(ASAN_OPTIONS):detect_stack_use_after_return=0:detect_leaks=0
+gauche: $(GAUCHE_TLS)
+	sh $(GAUCHE)/run.sh $(GAUCHE_BUILD)
 
 # Saves the clone's changes to mbedtls.patch, below its license lines. A
 # clone that only unit or programs used has none.
@@ -531,6 +548,21 @@ $(OPENLDAP_DONE): $(OPENLDAP_STAMP) $(OPENLDAP)/build.sh $(LAYER_SHIM_LIBS)
 		LDFLAGS="-L$(LAYER_SHIM) $(WOLFPSA_LDFLAGS)" \
 		sh $(OPENLDAP)/build.sh $(OPENLDAP_SRC) $(OPENLDAP_BUILD)
 	touch $@
+
+$(GAUCHE_STAMP): $(GAUCHE)/fetch.sh
+	rm -rf $(GAUCHE_SRC)
+	sh $< $(GAUCHE_SRC)
+	touch $@
+
+# The test's threads share the library. A new library builds it all again,
+# as the module's structs come from wolfPSA's headers.
+$(GAUCHE_TLS): $(GAUCHE_STAMP) $(GAUCHE)/build.sh $(WOLFPSA_SHLIB)
+	@if [ "$(MBEDTLS_THREADING_C)" != 1 ]; then \
+		echo "Run with MBEDTLS_THREADING_C=1 for the test's threads"; exit 1; \
+	fi
+	+MBEDTLS_CFLAGS="$(LAYER_FLAGS) -DWOLFPSA_MBEDTLS_3" \
+		CFLAGS="-g $(CFLAGS) $(SANITIZE_FLAGS)" LDFLAGS="$(WOLFPSA_LDFLAGS)" \
+		sh $(GAUCHE)/build.sh $(GAUCHE_SRC) $(GAUCHE_BUILD) $(WOLFPSA_SHLIB)
 
 # configure refuses a clone that is configured in place. autogen.sh only adds
 # files git ignores.
