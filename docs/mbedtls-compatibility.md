@@ -801,15 +801,16 @@ test's files until it is unloaded with
 `mbedtls-compat-libgit2`, also not part of `mbedtls-compat-test`, builds
 libgit2 with its Mbed TLS backend on `libwolfpsa.a`, with
 `WOLFPSA_MBEDTLS_3`, and runs its online tests as libgit2's CI does. They
-clone over HTTPS from GitHub, GitLab, Azure DevOps and googlesource, check
-bad certificates at badssl.com and custom CA files at test.libgit2.org.
-Before the tests, `test/mbedtls_compat/libgit2/run.sh` checks each server in
-`servers.txt` with curl, on the system's TLS library, and skips the test
-suites of a server curl cannot connect to, so that a server that is down
-does not fail the run. It fails when no server is reachable. As in
-libgit2's CI, each run is tried up to 5 times. It needs cmake, curl and
-openssl, and network access to fetch libgit2 at `LIBGIT2_REF` in
-`test/mbedtls_compat/Makefile`.
+clone over HTTPS from GitHub, GitLab, Azure DevOps and googlesource, and
+check custom CA files at test.libgit2.org. `online::badssl`, which checks
+bad certificates at badssl.com, is skipped, as that site resets connections
+from CI runners for hours at a time. Before the tests,
+`test/mbedtls_compat/libgit2/run.sh` checks each server in `servers.txt`
+with curl, on the system's TLS library, and skips the test suites of a
+server curl cannot connect to, so that a server that is down does not fail
+the run. It fails when no server is reachable. As in libgit2's CI, each run
+is tried up to 5 times. It needs cmake, curl and openssl, and network access
+to fetch libgit2 at `LIBGIT2_REF` in `test/mbedtls_compat/Makefile`.
 
 `mbedtls-compat-curl`, also not part of `mbedtls-compat-test`, builds curl
 with its Mbed TLS backend on `libwolfpsa.a`, curl's other optional libraries

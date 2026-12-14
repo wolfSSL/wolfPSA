@@ -47,8 +47,8 @@ while read -r suite url; do
     case " $skip " in
         *" -x$suite "*) continue ;;
     esac
-    # -k: the badssl.com servers have bad certificates on purpose. Without
-    # -f, an HTTP error, such as 403 or 429, shows the server is up.
+    # -k: the test.libgit2.org servers have self-signed certificates.
+    # Without -f, an HTTP error, such as 403 or 429, shows the server is up.
     if ! curl -k -s -S -o /dev/null --max-time 30 "$url"; then
         warn "Skipping $suite, curl cannot connect to $url"
         skip="$skip -x$suite"
@@ -60,7 +60,9 @@ if [ "$(echo $skip | wc -w)" -eq "$(echo $suites | wc -w)" ]; then
 fi
 
 fails=0
-run -sonline -xonline::customcert $skip || fails=$((fails + 1))
+# badssl.com resets connections from CI runners for hours at a time
+run -sonline -xonline::customcert -xonline::badssl $skip ||
+    fails=$((fails + 1))
 case " $skip " in
     *" -xonline::customcert "*) ;;
     *) run -sonline::customcert || fails=$((fails + 1)) ;;
