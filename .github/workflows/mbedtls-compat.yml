@@ -195,6 +195,30 @@ jobs:
           make -j"$(nproc)" MBEDTLS_COMPAT=1 MBEDTLS_THREADING_C=1 ASAN=1 \
             mbedtls-compat-gauche
 
+  # make MBEDTLS_COMPAT=1 mbedtls-compat-eepp: eepp's TLS tests, eepp on
+  # libwolfpsa.so
+  mbedtls-compat-eepp:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Check out wolfPSA
+        uses: actions/checkout@v4
+
+      # SDL3 for eepp's window backend, uuid-dev and unzip for premake
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential libsdl3-dev uuid-dev unzip
+
+      - name: Clone sibling wolfSSL
+        run: git clone --depth 1 https://github.com/wolfSSL/wolfssl ../wolfssl
+
+      - name: Build eepp and run its TLS tests
+        run: |
+          make -j"$(nproc)" MBEDTLS_COMPAT=1 MBEDTLS_THREADING_C=1 \
+            mbedtls-compat-eepp
+
   # make MBEDTLS_COMPAT=1 mbedtls-compat-suite-ref: the same ssl suite on Mbed
   # TLS's own libraries, where every case must pass. No wolfSSL.
   mbedtls-compat-suite-ref:

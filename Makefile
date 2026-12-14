@@ -345,6 +345,7 @@ unit-run: all
 ## mbedtls-compat-ixwebsocket: IXWebSocket's tests, on its Mbed TLS backend
 ## mbedtls-compat-openldap: OpenLDAP's TLS tests (MBEDTLS_THREADING_C=1)
 ## mbedtls-compat-gauche: Gauche's TLS test (MBEDTLS_THREADING_C=1)
+## mbedtls-compat-eepp: eepp's TLS tests (MBEDTLS_THREADING_C=1)
 MBEDTLS_COMPAT_MAKE = $(MAKE) -C test/mbedtls_compat WOLFPSA_PATH=$(CURDIR) \
 	WOLFPSA_LIB=$(abspath $(LIBNAME)) WOLFPSA_SHLIB=$(abspath $(SHLIBNAME)) \
 	WOLFSSL_PATH=$(abspath $(WOLFSSL_PATH)) \
@@ -359,7 +360,7 @@ MBEDTLS_COMPAT_MAKE = $(MAKE) -C test/mbedtls_compat WOLFPSA_PATH=$(CURDIR) \
 # suite-patch use neither.
 MBEDTLS_COMPAT_TESTS := $(addprefix mbedtls-compat-,test unit programs suite \
 	freertos libgit2 curl ixwebsocket openldap)
-MBEDTLS_COMPAT_SHARED := mbedtls-compat-gauche
+MBEDTLS_COMPAT_SHARED := $(addprefix mbedtls-compat-,gauche eepp)
 MBEDTLS_COMPAT_TARGETS := $(MBEDTLS_COMPAT_TESTS) $(MBEDTLS_COMPAT_SHARED) \
 	$(addprefix mbedtls-compat-,suite-ref suite-patch)
 .PHONY: $(MBEDTLS_COMPAT_TARGETS)

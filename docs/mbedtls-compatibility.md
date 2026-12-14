@@ -11,7 +11,8 @@ of the TF-PSA-Crypto parts that every build has. See
   Changing the option rebuilds everything.
 - The feature macros, such as `MBEDTLS_SSL_TLS_C`, `MBEDTLS_NET_C` and
   `MBEDTLS_PEM_PARSE_C`, are in the generated config in `build/include`, so
-  a build without the option does not define them.
+  a build without the option does not define them. `mbedtls/build_info.h`
+  and `mbedtls/mbedtls_config.h` include it.
 - The same library has the Mbed TLS 3.6 API, for applications that support
   only 3.x. They define `WOLFPSA_MBEDTLS_3` when they compile, which gives
   the 3.6 names and version macros (3.6.8) in place of 4.x. Files compiled
@@ -860,6 +861,16 @@ certificate and an encrypted PKCS #8 key, clients that verify it, a 64 KB
 line, and polls. It needs `MBEDTLS_THREADING_C=1` for the test's threads,
 and network access to fetch Gauche. With `ASAN=1`, Gauche is built with
 ASan too.
+
+`mbedtls-compat-eepp`, not part of `mbedtls-compat-test` either, builds the
+eepp commit in `test/mbedtls_compat/eepp/fetch.sh` and its unit tests with
+`WOLFPSA_MBEDTLS_3`, on `libwolfpsa.so` in place of eepp's own copy of Mbed
+TLS, and runs the tests of its HTTPS client: against `openssl s_server` on
+localhost, TLS 1.2 and 1.3, a trusted certificate, a wrong host name, an
+untrusted certificate and session resumption, and a failed handshake. It
+needs `MBEDTLS_THREADING_C=1`, as eepp's Mbed TLS has it, SDL3, libuuid
+and unzip for the build, openssl, and network access to fetch eepp and
+premake. The build is large: the eepp library and its modules.
 
 Notes:
 
