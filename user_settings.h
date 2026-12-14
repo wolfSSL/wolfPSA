@@ -183,6 +183,8 @@
  * as in Mbed TLS */
 #define WOLFSSL_STATIC_PSK
 #define WOLFSSL_PSK_IDENTITY_ALERT
+/* Renegotiation, on by default in Mbed TLS */
+#define HAVE_SECURE_RENEGOTIATION
 /* mbedtls_ssl_conf_ciphersuites() takes cipher suite IDs */
 #define WOLFSSL_SET_CIPHER_BYTES
 /* Mbed TLS takes host names without a dot, such as "router" */
