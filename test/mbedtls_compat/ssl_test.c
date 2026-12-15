@@ -6758,6 +6758,27 @@ static int SuitesThreads(void)
     }
     return ok;
 }
+#else
+/* Only a suite's info and name need memory. A failed lookup can be retried. */
+static int SuitesNoMemory(void)
+{
+    wolfSSL_Free_cb ff;
+    wolfSSL_Realloc_cb rf;
+    int ok;
+
+    (void)wolfSSL_GetAllocators(&realMalloc, &ff, &rf);
+    (void)wolfSSL_SetAllocators(FailMalloc, ff, rf);
+    allocs = 0;
+    failAt = 1;
+    ok = mbedtls_ssl_list_ciphersuites()[0] != 0 &&
+        mbedtls_ssl_get_ciphersuite_id(SUITE_NAME) == SUITE_ID &&
+        allocs == 0 && mbedtls_ssl_ciphersuite_from_id(SUITE_ID) == NULL &&
+        strcmp(mbedtls_ssl_get_ciphersuite_name(SUITE_ID), SUITE_NAME) == 0 &&
+        mbedtls_ssl_ciphersuite_from_id(SUITE_ID) != NULL && allocs == 2;
+    failAt = 0;
+    (void)wolfSSL_SetAllocators(realMalloc, ff, rf);
+    return ok;
+}
 #endif /* MBEDTLS_THREADING_C */
 
 static int IsNonBlocking(int fd)
@@ -7435,6 +7456,9 @@ static const struct {
 #ifdef MBEDTLS_THREADING_C
     /* First: the list is made on the first lookup */
     { "cipher suite lookups, threads at once", SuitesThreads },
+#else
+    /* First: the names are allocated on the first lookup */
+    { "cipher suite lookups, no memory", SuitesNoMemory },
 #endif /* MBEDTLS_THREADING_C */
     { "no client certificate, OPTIONAL", NoClientCertOptional },
     { "no client certificate, REQUIRED", NoClientCertRequired },
