@@ -129,6 +129,7 @@ static const ParseCase keyCases[] = {
     { "missing.key", MBEDTLS_ERR_PK_FILE_IO_ERROR, 0 }
 };
 
+#if defined(MBEDTLS_PKCS5_C)
 /* With the password PWD */
 static const ParseCase pwdCases[] = {
     { "rsa_pkcs8_pbes2_pbkdf2_1024_aes128cbc.pem", 0, 1024 },
@@ -146,7 +147,10 @@ static const ParseCase pwdCases[] = {
     /* DES and PKCS #12, from Mbed TLS 3.6's cases */
     { "rsa_pkcs8_pbes2_pbkdf2_1024_3des_sha256.pem", 0, 1024 },
     { "rsa_pkcs8_pbes2_pbkdf2_2048_des.der", 0, 2048 },
-    { "rsa_pkcs8_pbe_sha1_1024_3des.pem", 0, 1024 }
+    { "rsa_pkcs8_pbe_sha1_1024_3des.pem", 0, 1024 },
+    /* Not an EncryptedPrivateKeyInfo */
+    { "server5.crt.der", INVALID, 0 },
+    { "ec_256_pub.der", INVALID, 0 }
 };
 
 /* With the password BAD_PWD */
@@ -156,6 +160,7 @@ static const ParseCase badPwdCases[] = {
     { "rsa_pkcs8_pbes2_pbkdf2_1024_aes128cbc.der",
         MBEDTLS_ERR_PK_PASSWORD_MISMATCH, 0 }
 };
+#endif /* MBEDTLS_PKCS5_C */
 
 static const ParseCase publicCases[] = {
     { "rsa_pkcs8_2048_public.pem", 0, 2048 },
@@ -782,10 +787,12 @@ int main(void)
     }
     Parse(keyCases, sizeof(keyCases) / sizeof(keyCases[0]),
         mbedtls_pk_parse_keyfile, "parse_keyfile", NULL);
+#if defined(MBEDTLS_PKCS5_C)
     Parse(pwdCases, sizeof(pwdCases) / sizeof(pwdCases[0]),
         mbedtls_pk_parse_keyfile, "parse_keyfile", PWD);
     Parse(badPwdCases, sizeof(badPwdCases) / sizeof(badPwdCases[0]),
         mbedtls_pk_parse_keyfile, "parse_keyfile", BAD_PWD);
+#endif /* MBEDTLS_PKCS5_C */
     Parse(publicCases, sizeof(publicCases) / sizeof(publicCases[0]),
         ParsePublicKeyFile, "parse_public_keyfile", NULL);
     CanDo();

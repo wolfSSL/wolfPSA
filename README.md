@@ -45,7 +45,9 @@ top of wolfSSL. wolfPSA already provides the TF-PSA-Crypto side (`psa_*`,
 Build wolfPSA with `MBEDTLS_COMPAT=1` as in [Build](#build). Applications
 then use `-I<wolfPSA>/wolfpsa`, `-I<wolfPSA>/wolfpsa/mbedtls_compat` and
 `-I<wolfPSA>/build/include`, and link `libwolfpsa.a`, in place of Mbed TLS's
-libraries. The headers include no wolfSSL header.
+libraries. The headers include no wolfSSL header. `libwolfpsa.so` has the
+layer too, and can take the place of all three of Mbed TLS's shared
+libraries. Its link uses GNU ld options (`--version-script`), as on Linux.
 
 Applications that support only Mbed TLS 3.x define `WOLFPSA_MBEDTLS_3` when
 they compile, for the Mbed TLS 3.6 API of the same library. Most of the

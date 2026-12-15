@@ -328,6 +328,11 @@ __WPSA_EMIT__MBEDTLS_CTR_DRBG_C
 #if !defined(NO_CODING)
 __WPSA_EMIT__MBEDTLS_BASE64_C
 #endif /* !NO_CODING */
+/* pk decrypts PKCS #8 keys with wolfCrypt. Keep in sync with
+ * src/psa_tf_psa.c. */
+#if defined(HAVE_PKCS8) && !defined(NO_PWDBASED)
+__WPSA_EMIT__MBEDTLS_PKCS5_C
+#endif /* HAVE_PKCS8 && !NO_PWDBASED */
 /* pk writing encodes RSA or EC keys with wolfCrypt. Keep in sync with
  * src/psa_tf_psa.c. */
 #if !defined(NO_ASN) && \

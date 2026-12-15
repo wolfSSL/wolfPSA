@@ -19,8 +19,10 @@ jobs:
         options:
           - ""
           - "MBEDTLS_THREADING_C=1 ASAN=1"
-          # Keep the peer's certificate on resume
-          - "WOLFSSL_CPPFLAGS='-DWOLFSSL_USER_SETTINGS -DSESSION_CERTS'"
+          # Keep the peer's certificate on resume. wolfCrypt's PEM code
+          # decrypts keys, as with OPENSSL_EXTRA.
+          - "WOLFSSL_CPPFLAGS='-DWOLFSSL_USER_SETTINGS -DSESSION_CERTS
+            -DWOLFSSL_ENCRYPTED_KEYS'"
 
     steps:
       - name: Check out wolfPSA

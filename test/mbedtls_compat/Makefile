@@ -229,7 +229,8 @@ GAUCHE := $(CURDIR)/gauche
 GAUCHE_SRC := $(BUILD_DIR)/gauche-src
 GAUCHE_STAMP := $(GAUCHE_SRC).stamp
 GAUCHE_BUILD := $(BUILD_DIR)/gauche
-GAUCHE_TLS := $(GAUCHE_BUILD)/ext/tls/rfc--tls--mbed.so
+# Made once build.sh has built it all. build.sh removes the directory first.
+GAUCHE_DONE := $(GAUCHE_BUILD)/build.done
 
 # $(call run_suite,title,check.py options) runs the suite $< from the clone's
 # tests/, for the .data's ../framework/data_files paths. check.py compares
@@ -339,7 +340,7 @@ openldap: $(OPENLDAP_DONE)
 # finalizers, which do not run at exit.
 gauche: ASAN_OPTIONS := \
 	$(ASAN_OPTIONS):detect_stack_use_after_return=0:detect_leaks=0
-gauche: $(GAUCHE_TLS)
+gauche: $(GAUCHE_DONE)
 	sh $(GAUCHE)/run.sh $(GAUCHE_BUILD)
 
 # Saves the clone's changes to mbedtls.patch, below its license lines. A
@@ -556,13 +557,14 @@ $(GAUCHE_STAMP): $(GAUCHE)/fetch.sh
 
 # The test's threads share the library. A new library builds it all again,
 # as the module's structs come from wolfPSA's headers.
-$(GAUCHE_TLS): $(GAUCHE_STAMP) $(GAUCHE)/build.sh $(WOLFPSA_SHLIB)
+$(GAUCHE_DONE): $(GAUCHE_STAMP) $(GAUCHE)/build.sh $(WOLFPSA_SHLIB)
 	@if [ "$(MBEDTLS_THREADING_C)" != 1 ]; then \
 		echo "Run with MBEDTLS_THREADING_C=1 for the test's threads"; exit 1; \
 	fi
 	+MBEDTLS_CFLAGS="$(LAYER_FLAGS) -DWOLFPSA_MBEDTLS_3" \
 		CFLAGS="-g $(CFLAGS) $(SANITIZE_FLAGS)" LDFLAGS="$(WOLFPSA_LDFLAGS)" \
 		sh $(GAUCHE)/build.sh $(GAUCHE_SRC) $(GAUCHE_BUILD) $(WOLFPSA_SHLIB)
+	touch $@
 
 # configure refuses a clone that is configured in place. autogen.sh only adds
 # files git ignores.
