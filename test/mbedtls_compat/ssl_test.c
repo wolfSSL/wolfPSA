@@ -59,8 +59,10 @@ int mbedtls_ssl_ciphersuite_uses_psk(const mbedtls_ssl_ciphersuite_t* info);
 int mbedtls_ssl_flush_output(mbedtls_ssl_context* ssl);
 
 #define CA_FILE   "test-ca2.crt"
-/* A CRL of CA_FILE's CA */
+/* A CRL of CA_FILE's CA, which revokes REVOKED_FILE */
 #define CRL_FILE  "crl-ec-sha256.pem"
+#define REVOKED_FILE "server6.crt"
+#define REVOKED_KEY_FILE "server6.key"
 /* A CA_FILE that is not valid until 2029, then CA_FILE */
 #define FUTURE_CA_FILE "test-ca2_cat-future-present.crt"
 #define CERT_FILE "server5.crt"
@@ -74,10 +76,15 @@ int mbedtls_ssl_flush_output(mbedtls_ssl_context* ssl);
 #define LEAF_FILE  "server10.crt"
 #define LEAF_KEY_FILE "server10.key"
 #define ROOT_FILE  "test-ca.crt"
+/* An expired CRL of ROOT_FILE's CA */
+#define ROOT_CRL_FILE "crl_expired.pem"
 /* localhost, then intermediate CA 3 with a bad signature */
 #define BAD_SIG_FILE "server10_int3-bs.pem"
 /* The issuer of CA 3, the last intermediate CA of CHAIN_FILE */
 #define INT_CA2_FILE "test-int-ca2.crt"
+#define INT_CA3_FILE "test-int-ca3.crt"
+/* CHAIN_FILE with a CA that issued none of them before its last one */
+#define SPURIOUS_FILE "server10_int3_spurious_int-ca2.crt"
 /* Self-signed with server5.key, IP address SANs 97.98.99.100 and
  * 6162:6364:2E65:7861:6D70:6C65:2E63:6F6D, the bytes of abcd.example.com */
 #define IP_SAN_FILE "server5-tricky-ip-san.crt.der"
@@ -98,6 +105,25 @@ int mbedtls_ssl_flush_output(mbedtls_ssl_context* ssl);
 #define RSA4096_FILE WOLFSSL_CERTS_DIR "/4096/client-cert.pem"
 #define RSA4096_KEY_FILE WOLFSSL_CERTS_DIR "/4096/client-key.pem"
 #define RSA4096_HOST "example.com"
+/* wolfSSL's server certificate, intermediate CAs 2 and 1, its key and their
+ * root. CRLs of the root, the second revoking CA 1, and of CAs 1 and 2. */
+#define WOLF_CHAIN_FILE WOLFSSL_CERTS_DIR "/intermediate/server-chain.pem"
+#define WOLF_CHAIN_KEY_FILE WOLFSSL_CERTS_DIR "/server-key.pem"
+#define WOLF_ROOT_FILE WOLFSSL_CERTS_DIR "/ca-cert.pem"
+#define WOLF_ROOT_CRL_FILE WOLFSSL_CERTS_DIR "/crl/crl.pem"
+#define WOLF_INT_REVOKED_CRL_FILE \
+    WOLFSSL_CERTS_DIR "/crl/extra-crls/ca-int-cert-revoked.pem"
+#define WOLF_INT_CRL_FILE WOLFSSL_CERTS_DIR "/crl/ca-int.pem"
+#define WOLF_INT2_CRL_FILE WOLFSSL_CERTS_DIR "/crl/ca-int2.pem"
+/* wolfSSL's RSASSA-PSS CA, its CRL, a P-256 certificate it issued and one
+ * with an RSASSA-PSS key that the CRL revokes */
+#define RSAPSS_CA_FILE WOLFSSL_CERTS_DIR "/rsapss/ca-rsapss.pem"
+#define RSAPSS_CRL_FILE WOLFSSL_CERTS_DIR "/crl/crl_rsapss.pem"
+#define RSAPSS_LEAF_FILE WOLFSSL_CERTS_DIR "/rsapss/ecc-leaf-rsapss.pem"
+#define RSAPSS_LEAF_KEY_FILE WOLFSSL_CERTS_DIR "/ecc-key.pem"
+#define RSAPSS_REVOKED_FILE WOLFSSL_CERTS_DIR "/rsapss/server-rsapss.pem"
+#define RSAPSS_REVOKED_KEY_FILE \
+    WOLFSSL_CERTS_DIR "/rsapss/server-rsapss-priv.pem"
 /* RSA-4096 intermediate CA, and the P-256 localhost certificate it issued */
 #define RSA4096_CA_FILE "test-int-ca.crt"
 #define RSA4096_LEAF_FILE "server7.crt"
@@ -178,11 +204,13 @@ typedef struct {
 #endif /* MBEDTLS_SSL_CACHE_C */
 } Peer;
 
-/* The CAs a peer trusts, and the certificates and key a server sends */
+/* The CAs and CRLs a peer trusts, and the certificates and key a server
+ * sends */
 typedef struct {
     mbedtls_x509_crt* ca;
     mbedtls_x509_crt* own;
     mbedtls_pk_context* key;
+    mbedtls_x509_crl* crl;
 } Certs;
 
 /* What a verify callback saw and what it does. want is the certificate
@@ -215,7 +243,11 @@ static mbedtls_x509_crt ekuSrv;
 static mbedtls_x509_crt ipSan;
 static mbedtls_x509_crt singleLabel;
 static mbedtls_pk_context singleLabelKey;
+static mbedtls_x509_crt revoked;
+static mbedtls_pk_context revokedKey;
 static const Certs defaultCerts = { &ca, &cert, &key };
+/* The client checks crl, which revokes the server's certificate */
+static const Certs revokedCerts = { &ca, &revoked, &revokedKey, &crl };
 static const Certs ipSanCerts = { &ipSan, &ipSan, &key };
 static const Certs singleLabelCerts = { &singleLabel, &singleLabel,
     &singleLabelKey };
@@ -321,7 +353,7 @@ static int PeerNewCerts(Peer* p, int endpoint, int authmode,
         MBEDTLS_SSL_TRANSPORT_STREAM, MBEDTLS_SSL_PRESET_DEFAULT);
     if (ret == 0) {
         mbedtls_ssl_conf_authmode(&p->conf, authmode);
-        mbedtls_ssl_conf_ca_chain(&p->conf, certs->ca, NULL);
+        mbedtls_ssl_conf_ca_chain(&p->conf, certs->ca, certs->crl);
         if (endpoint == MBEDTLS_SSL_IS_SERVER) {
             ret = mbedtls_ssl_conf_own_cert(&p->conf, certs->own, certs->key);
 #ifdef MBEDTLS_SSL_CACHE_C
@@ -683,27 +715,44 @@ static int SingleLabel(void)
     return ok;
 }
 
-/* ClientVerify with the CA, certificate and key in these files */
-static int ClientVerifyFiles(const char* caFile, const char* ownFile,
-    const char* keyFile, const char* host, int want, uint32_t flags)
+/* ClientVerify with the CA, certificate and key in these files, the CRLs in
+ * crlFile unless NULL, and the server's certificate followed by the one in
+ * aboveFile unless NULL */
+static int ClientVerifyCrlFiles(const char* caFile, const char* crlFile,
+    const char* ownFile, const char* aboveFile, const char* keyFile,
+    const char* host, int want, uint32_t flags)
 {
     mbedtls_x509_crt cas;
+    mbedtls_x509_crl crls;
     mbedtls_x509_crt own;
     mbedtls_pk_context ownKey;
-    const Certs certs = { &cas, &own, &ownKey };
+    const Certs certs = { &cas, &own, &ownKey, &crls };
     int ok;
 
     mbedtls_x509_crt_init(&cas);
+    mbedtls_x509_crl_init(&crls);
     mbedtls_x509_crt_init(&own);
     mbedtls_pk_init(&ownKey);
     ok = mbedtls_x509_crt_parse_file(&cas, caFile) == 0 &&
+        (crlFile == NULL || mbedtls_x509_crl_parse_file(&crls, crlFile) == 0) &&
         mbedtls_x509_crt_parse_file(&own, ownFile) == 0 &&
+        (aboveFile == NULL ||
+            mbedtls_x509_crt_parse_file(&own, aboveFile) == 0) &&
         mbedtls_pk_parse_keyfile(&ownKey, keyFile, NULL) == 0 &&
         ClientVerify(&certs, host, want, flags);
     mbedtls_pk_free(&ownKey);
     mbedtls_x509_crt_free(&own);
+    mbedtls_x509_crl_free(&crls);
     mbedtls_x509_crt_free(&cas);
     return ok;
+}
+
+/* ClientVerify with the CA, certificate and key in these files */
+static int ClientVerifyFiles(const char* caFile, const char* ownFile,
+    const char* keyFile, const char* host, int want, uint32_t flags)
+{
+    return ClientVerifyCrlFiles(caFile, NULL, ownFile, NULL, keyFile, host,
+        want, flags);
 }
 
 #ifdef TEST_RSA_4096
@@ -999,6 +1048,35 @@ static int VerifyTopDown(void)
     return ok;
 }
 
+/* Mbed TLS's chain with a CA that issued none of the others: the callback
+ * gets the server's certificate, CA 3, CA 2 and the root */
+static int VerifySpurious(void)
+{
+    mbedtls_x509_crt own;
+    const Certs certs = { &root, &own, &leafKey };
+    Verify v;
+    int s;
+    int ok;
+
+    mbedtls_x509_crt_init(&own);
+    VerifyInit(&v);
+    ok = mbedtls_x509_crt_parse_file(&own, SPURIOUS_FILE) == 0;
+    if (ok) {
+        v.want[0] = &own;
+        v.want[1] = own.next;
+        v.want[2] = own.next->next->next;
+        v.want[3] = &root;
+        ok = VerifyPeers(MBEDTLS_SSL_VERIFY_REQUIRED, &certs, HOST_NAME,
+                &v) &&
+            Handshake(&s) == 0 && s == 0 && TopDown(&v, 4) && v.same &&
+            (v.flags[0] | v.flags[1] | v.flags[2] | v.flags[3]) == 0;
+    }
+    PeerFree(&cli);
+    PeerFree(&srv);
+    mbedtls_x509_crt_free(&own);
+    return ok;
+}
+
 /* An untrusted chain's NOT_TRUSTED, on the peer's certificate, cleared. The
  * CAs have no flag, as wolfSSL checks no signature above the peer's. */
 static int VerifyClearChain(mbedtls_x509_crt* own)
@@ -1137,14 +1215,15 @@ static void* FailMalloc(size_t size)
     return (realMalloc != NULL) ? realMalloc(size) : malloc(size);
 }
 
-/* Sets *ctx to the allocations before the CA's call */
+/* Sets ctx[depth], of the peer's certificate and the CA, to the allocations
+ * before its call */
 static int AllocsCb(void* ctx, mbedtls_x509_crt* crt, int depth,
     uint32_t* flags)
 {
     (void)crt;
     (void)flags;
-    if (depth == 1) {
-        *(int*)ctx = allocs;
+    if (depth == 0 || depth == 1) {
+        ((int*)ctx)[depth] = allocs;
     }
     return 0;
 }
@@ -1174,7 +1253,7 @@ static int VerifyNoMemory(void)
     wolfSSL_Free_cb ff;
     wolfSSL_Realloc_cb rf;
     int caAllocs = 0;
-    int at;
+    int at[2];
     int ret;
     int s;
     int i;
@@ -1183,21 +1262,21 @@ static int VerifyNoMemory(void)
     (void)wolfSSL_GetAllocators(&realMalloc, &ff, &rf);
     (void)wolfSSL_SetAllocators(FailMalloc, ff, rf);
     for (i = 0; ok && i <= NO_MEMORY_TRIES && i <= caAllocs; i++) {
-        at = -1;
+        at[1] = -1;
         ok = PeerNew(&cli, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_VERIFY_REQUIRED,
                 1, HOST_NAME) == 0 &&
             PeerNew(&srv, MBEDTLS_SSL_IS_SERVER, MBEDTLS_SSL_VERIFY_NONE, 0,
                 NULL) == 0;
         if (ok) {
-            mbedtls_ssl_conf_verify(&cli.conf, AllocsCb, &at);
+            mbedtls_ssl_conf_verify(&cli.conf, AllocsCb, at);
             allocs = 0;
             failAt = (i == 0) ? 0 : caAllocs + 1 - i;
             ret = Handshake(&s);
             failAt = 0;
-            ok = (i == 0) ? (ret == 0 && at > 0) : (ret != 0 || at >= 0);
+            ok = (i == 0) ? (ret == 0 && at[1] > 0) : (ret != 0 || at[1] >= 0);
         }
         if (i == 0) {
-            caAllocs = at;
+            caAllocs = at[1];
         }
         PeerFree(&cli);
         PeerFree(&srv);
@@ -1304,9 +1383,10 @@ static int VerifyContext(void)
     return ok;
 }
 
-/* After a handshake that accepted CA 3 with its bad signature, or rejected
- * it, the next handshake on the config does not trust it */
-static int VerifyNoCaCache(int authmode, uint32_t clear, int want)
+/* A handshake with certs, then one on the same config with a server that
+ * sends only the chain's leaf, which is not trusted */
+static int VerifyNoCaCache(const Certs* certs, int authmode, uint32_t clear,
+    int want)
 {
     const Certs leafCerts = { &ca, &leaf, &leafKey };
     Verify v;
@@ -1315,7 +1395,7 @@ static int VerifyNoCaCache(int authmode, uint32_t clear, int want)
 
     VerifyInit(&v);
     v.clear = clear;
-    ok = VerifyPeers(authmode, &badSigCerts, HOST_NAME, &v) &&
+    ok = VerifyPeers(authmode, certs, HOST_NAME, &v) &&
         Handshake(&s) == want;
     PeerFree(&srv);
     if (ok) {
@@ -1335,21 +1415,38 @@ static int VerifyNoCaCache(int authmode, uint32_t clear, int want)
     return ok;
 }
 
+/* CA 3 with its bad signature, accepted or rejected */
 static int NoCaCacheOptional(void)
 {
-    return VerifyNoCaCache(MBEDTLS_SSL_VERIFY_OPTIONAL, 0, 0);
+    return VerifyNoCaCache(&badSigCerts, MBEDTLS_SSL_VERIFY_OPTIONAL, 0, 0);
 }
 
 static int NoCaCacheCleared(void)
 {
-    return VerifyNoCaCache(MBEDTLS_SSL_VERIFY_REQUIRED,
+    return VerifyNoCaCache(&badSigCerts, MBEDTLS_SSL_VERIFY_REQUIRED,
         MBEDTLS_X509_BADCERT_NOT_TRUSTED, 0);
 }
 
 static int NoCaCacheRejected(void)
 {
-    return VerifyNoCaCache(MBEDTLS_SSL_VERIFY_REQUIRED, 0,
+    return VerifyNoCaCache(&badSigCerts, MBEDTLS_SSL_VERIFY_REQUIRED, 0,
         MBEDTLS_ERR_X509_CERT_VERIFY_FAILED);
+}
+
+/* The chain, rejected for the root's expired CRL. wolfSSL keeps its CAs,
+ * but as in Mbed TLS they do not make the leaf trusted. */
+static int NoCaCacheCrl(void)
+{
+    mbedtls_x509_crl expired;
+    const Certs certs = { &root, &chain, &leafKey, &expired };
+    int ok;
+
+    mbedtls_x509_crl_init(&expired);
+    ok = mbedtls_x509_crl_parse_file(&expired, ROOT_CRL_FILE) == 0 &&
+        VerifyNoCaCache(&certs, MBEDTLS_SSL_VERIFY_REQUIRED, 0,
+            MBEDTLS_ERR_X509_CERT_VERIFY_FAILED);
+    mbedtls_x509_crl_free(&expired);
+    return ok;
 }
 
 /* Clears every flag. The first call runs a handshake of cli2, on the config
@@ -5797,17 +5894,6 @@ static int EndpointSame(void)
     return ok;
 }
 
-/* A CRL is refused */
-static void ConfCrl(mbedtls_ssl_config* conf)
-{
-    mbedtls_ssl_conf_ca_chain(conf, &ca, &crl);
-}
-
-static void ConfCa(mbedtls_ssl_config* conf)
-{
-    mbedtls_ssl_conf_ca_chain(conf, &ca, NULL);
-}
-
 /* MBEDTLS_SSL_VERIFY_UNSET in Mbed TLS, only for SNI */
 static void ConfAuthmodeUnset(mbedtls_ssl_config* conf)
 {
@@ -5849,32 +5935,316 @@ static int ConfError(void (*fail)(mbedtls_ssl_config*), int err,
     return ok;
 }
 
-/* A CRL set before mbedtls_ssl_config_defaults is refused too */
-static int CrlBeforeDefaults(void)
-{
-    int ok;
-
-    PeerInit(&srv, MBEDTLS_SSL_IS_SERVER);
-    ConfCrl(&srv.conf);
-    ok = mbedtls_ssl_config_defaults(&srv.conf, MBEDTLS_SSL_IS_SERVER,
-            MBEDTLS_SSL_TRANSPORT_STREAM, MBEDTLS_SSL_PRESET_DEFAULT) == 0 &&
-        mbedtls_ssl_conf_own_cert(&srv.conf, &cert, &key) == 0 &&
-        mbedtls_ssl_setup(&srv.ssl, &srv.conf) ==
-            MBEDTLS_ERR_SSL_FEATURE_UNAVAILABLE;
-    PeerFree(&srv);
-    return ok;
-}
-
 static int ResetConfError(void)
 {
-    return ConfError(ConfCrl, MBEDTLS_ERR_SSL_FEATURE_UNAVAILABLE,
+    return ConfError(ConfEndpoint, MBEDTLS_ERR_SSL_FEATURE_UNAVAILABLE,
         mbedtls_ssl_session_reset, NULL);
 }
 
 static int HandshakeConfError(void)
 {
-    return ConfError(ConfCrl, MBEDTLS_ERR_SSL_FEATURE_UNAVAILABLE,
+    return ConfError(ConfAuthmodeUnset, MBEDTLS_ERR_SSL_BAD_INPUT_DATA,
         mbedtls_ssl_handshake, NULL);
+}
+
+/* Mbed TLS's x509_verify cases with CRLs, as handshakes, without a host
+ * name. Certificates without an authority key identifier for the CAs without
+ * one, as wolfSSL looks a CA up by its key identifier. */
+static const struct {
+    const char* ca;
+    const char* crl;
+    const char* own;
+    const char* key;
+    uint32_t flags;
+    const char* above; /* sent after own when set */
+} crlCases[] = {
+    { "test-ca2.crt", "crl-ec-sha256.pem", "server5.crt", "server5.key", 0 },
+    { "test-ca2.crt", "crl-ec-sha256.pem", "server6.crt", "server6.key",
+        MBEDTLS_X509_BADCERT_REVOKED },
+    /* The CA must be allowed to sign CRLs, but only its own CRLs count */
+    { "test-ca2.ku-crt_crl.crt", "crl-ec-sha256.pem", "ecdsa_secp256r1.crt",
+        "ecdsa_secp256r1.key", 0 },
+    { "test-ca2.ku-crt.crt", "crl-ec-sha256.pem", "ecdsa_secp256r1.crt",
+        "ecdsa_secp256r1.key", MBEDTLS_X509_BADCRL_NOT_TRUSTED },
+    { "test-ca2.ku-crt.crt", "crl.pem", "ecdsa_secp256r1.crt",
+        "ecdsa_secp256r1.key", 0 },
+    /* A future CRL still revokes. Its issuer has other string types. */
+    { "test-ca2.crt", "crl-future.pem", "server5.crt", "server5.key",
+        MBEDTLS_X509_BADCRL_FUTURE },
+    { "test-ca2.crt", "crl-future.pem", "server6.crt", "server6.key",
+        MBEDTLS_X509_BADCERT_REVOKED | MBEDTLS_X509_BADCRL_FUTURE },
+    /* The root's expired CRL, for intermediate CA 2 */
+    { ROOT_FILE, ROOT_CRL_FILE, CHAIN_FILE, LEAF_KEY_FILE,
+        MBEDTLS_X509_BADCRL_EXPIRED },
+    /* RSASSA-PSS, from wolfSSL: Mbed TLS's salts are longer than the hash */
+    { RSAPSS_CA_FILE, RSAPSS_CRL_FILE, RSAPSS_LEAF_FILE, RSAPSS_LEAF_KEY_FILE,
+        0 },
+    { RSAPSS_CA_FILE, RSAPSS_CRL_FILE, RSAPSS_REVOKED_FILE,
+        RSAPSS_REVOKED_KEY_FILE, MBEDTLS_X509_BADCERT_REVOKED },
+    /* The CRLs of two CAs, either first */
+    { "test-ca_cat12.crt", "crl_cat_rsa-ec.pem", "server6.crt", "server6.key",
+        MBEDTLS_X509_BADCERT_REVOKED },
+    { "test-ca_cat12.crt", "crl_cat_ecfut-rsa.pem", "server6.crt",
+        "server6.key",
+        MBEDTLS_X509_BADCERT_REVOKED | MBEDTLS_X509_BADCRL_FUTURE },
+    /* The other CA from the list, sent after the certificate, is not its
+     * issuer */
+    { "test-ca_cat12.crt", CRL_FILE, REVOKED_FILE, REVOKED_KEY_FILE,
+        MBEDTLS_X509_BADCERT_REVOKED, ROOT_FILE },
+    { "test-ca_cat12.crt", ROOT_CRL_FILE, CERT_FILE, KEY_FILE, 0, ROOT_FILE }
+};
+
+static int CrlCases(void)
+{
+    size_t i;
+    int ok = 1;
+
+    for (i = 0; i < sizeof(crlCases) / sizeof(crlCases[0]); i++) {
+        if (!ClientVerifyCrlFiles(crlCases[i].ca, crlCases[i].crl,
+                crlCases[i].own, crlCases[i].above, crlCases[i].key, NULL,
+                (crlCases[i].flags == 0) ? 0 :
+                    MBEDTLS_ERR_X509_CERT_VERIFY_FAILED,
+                crlCases[i].flags)) {
+            printf("FAIL: CRL case %zu\n", i);
+            ok = 0;
+        }
+    }
+    return ok;
+}
+
+/* Parses the CRL in file into crls, with its signature's last byte changed */
+static int CrlParseBadSig(mbedtls_x509_crl* crls, const char* file)
+{
+    mbedtls_x509_crl good;
+    unsigned char* der = NULL;
+    int ok;
+
+    mbedtls_x509_crl_init(&good);
+    ok = mbedtls_x509_crl_parse_file(&good, file) == 0 &&
+        (der = (unsigned char*)malloc(good.raw.len)) != NULL;
+    if (ok) {
+        memcpy(der, good.raw.p, good.raw.len);
+        der[good.raw.len - 1] ^= 0x01;
+        ok = mbedtls_x509_crl_parse_der(crls, der, good.raw.len) == 0;
+    }
+    free(der);
+    mbedtls_x509_crl_free(&good);
+    return ok;
+}
+
+/* wolfSSL's chain, with rootCrl and the CRLs of the intermediate CAs the
+ * server sends, checked with their keys, CA 2's with a bad signature when
+ * int2BadSig. flag is on the certificate at depth, CA 1 at 2. */
+static int CrlChain(const char* rootCrl, int int2BadSig, int depth,
+    uint32_t flag)
+{
+    mbedtls_x509_crt wolfRoot;
+    mbedtls_x509_crl crls;
+    mbedtls_x509_crt own;
+    mbedtls_pk_context ownKey;
+    const Certs certs = { &wolfRoot, &own, &ownKey, &crls };
+    Verify v;
+    int s;
+    int i;
+    int ok;
+
+    mbedtls_x509_crt_init(&wolfRoot);
+    mbedtls_x509_crl_init(&crls);
+    mbedtls_x509_crt_init(&own);
+    mbedtls_pk_init(&ownKey);
+    VerifyInit(&v);
+    ok = mbedtls_x509_crt_parse_file(&wolfRoot, WOLF_ROOT_FILE) == 0 &&
+        mbedtls_x509_crl_parse_file(&crls, rootCrl) == 0 &&
+        mbedtls_x509_crl_parse_file(&crls, WOLF_INT_CRL_FILE) == 0 &&
+        (int2BadSig ? CrlParseBadSig(&crls, WOLF_INT2_CRL_FILE) :
+            mbedtls_x509_crl_parse_file(&crls, WOLF_INT2_CRL_FILE) == 0) &&
+        mbedtls_x509_crt_parse_file(&own, WOLF_CHAIN_FILE) == 0 &&
+        mbedtls_pk_parse_keyfile(&ownKey, WOLF_CHAIN_KEY_FILE, NULL) == 0 &&
+        VerifyPeers(MBEDTLS_SSL_VERIFY_REQUIRED, &certs, NULL, &v) &&
+        Handshake(&s) ==
+            ((flag == 0) ? 0 : MBEDTLS_ERR_X509_CERT_VERIFY_FAILED) &&
+        TopDown(&v, 4) && mbedtls_ssl_get_verify_result(&cli.ssl) == flag;
+    for (i = 0; ok && i < 4; i++) {
+        ok = v.flags[i] == ((i == 3 - depth) ? flag : 0);
+    }
+    PeerFree(&cli);
+    PeerFree(&srv);
+    mbedtls_pk_free(&ownKey);
+    mbedtls_x509_crt_free(&own);
+    mbedtls_x509_crl_free(&crls);
+    mbedtls_x509_crt_free(&wolfRoot);
+    return ok;
+}
+
+static int CrlIntermediate(void)
+{
+    return CrlChain(WOLF_ROOT_CRL_FILE, 0, 0, 0) &&
+        CrlChain(WOLF_INT_REVOKED_CRL_FILE, 0, 2,
+            MBEDTLS_X509_BADCERT_REVOKED) &&
+        CrlChain(WOLF_ROOT_CRL_FILE, 1, 0, MBEDTLS_X509_BADCRL_NOT_TRUSTED);
+}
+
+/* The verify callback gets REVOKED for the server's certificate. authmode
+ * and the flags the callback clears decide the result. */
+static int CrlRevokedCb(int authmode, uint32_t clear, int want,
+    uint32_t flags)
+{
+    Verify v;
+    int s;
+    int ok;
+
+    VerifyInit(&v);
+    v.clear = clear;
+    ok = VerifyPeers(authmode, &revokedCerts, HOST_NAME, &v) &&
+        Handshake(&s) == want && TopDown(&v, 2) && v.flags[0] == 0 &&
+        v.flags[1] == MBEDTLS_X509_BADCERT_REVOKED &&
+        mbedtls_ssl_get_verify_result(&cli.ssl) == flags;
+    PeerFree(&cli);
+    PeerFree(&srv);
+    return ok;
+}
+
+static int CrlRevoked(void)
+{
+    return CrlRevokedCb(MBEDTLS_SSL_VERIFY_REQUIRED, 0,
+            MBEDTLS_ERR_X509_CERT_VERIFY_FAILED,
+            MBEDTLS_X509_BADCERT_REVOKED) &&
+        CrlRevokedCb(MBEDTLS_SSL_VERIFY_OPTIONAL, 0, 0,
+            MBEDTLS_X509_BADCERT_REVOKED) &&
+        CrlRevokedCb(MBEDTLS_SSL_VERIFY_REQUIRED,
+            MBEDTLS_X509_BADCERT_REVOKED, 0, 0);
+}
+
+/* CRL_FILE with a bad signature revokes nothing */
+static int CrlBadSig(void)
+{
+    mbedtls_x509_crl bad;
+    const Certs certs = { &ca, &revoked, &revokedKey, &bad };
+    int ok;
+
+    mbedtls_x509_crl_init(&bad);
+    ok = CrlParseBadSig(&bad, CRL_FILE) &&
+        ClientVerify(&certs, HOST_NAME, MBEDTLS_ERR_X509_CERT_VERIFY_FAILED,
+            MBEDTLS_X509_BADCRL_NOT_TRUSTED);
+    mbedtls_x509_crl_free(&bad);
+    return ok;
+}
+
+/* As Mbed TLS, the chain ends at the first CA from the list, CA 3. CA 2,
+ * sent after it, is not checked against the root's expired CRL. */
+static int CrlAboveCa(void)
+{
+    mbedtls_x509_crt cas;
+    mbedtls_x509_crl crls;
+    const Certs certs = { &cas, &chain, &leafKey, &crls };
+    int ok;
+
+    mbedtls_x509_crt_init(&cas);
+    mbedtls_x509_crl_init(&crls);
+    ok = mbedtls_x509_crt_parse_file(&cas, INT_CA3_FILE) == 0 &&
+        mbedtls_x509_crt_parse_file(&cas, ROOT_FILE) == 0 &&
+        mbedtls_x509_crl_parse_file(&crls, ROOT_CRL_FILE) == 0 &&
+        ClientVerify(&certs, HOST_NAME, 0, 0);
+    mbedtls_x509_crl_free(&crls);
+    mbedtls_x509_crt_free(&cas);
+    return ok;
+}
+
+/* Fails each allocation after the CA's verify callback, before the one for
+ * the server's certificate, which its CRL check makes. The handshake fails,
+ * also with VERIFY_OPTIONAL, and the verify result is not available. */
+static int CrlNoMemory(int authmode)
+{
+    const Certs certs = { &ca, &cert, &key, &crl };
+    wolfSSL_Free_cb ff;
+    wolfSSL_Realloc_cb rf;
+    int at[2];
+    int from = 0;
+    int to = 0;
+    int ret;
+    int s;
+    int i;
+    int ok = 1;
+
+    (void)wolfSSL_GetAllocators(&realMalloc, &ff, &rf);
+    (void)wolfSSL_SetAllocators(FailMalloc, ff, rf);
+    for (i = 0; ok && (i == 0 || from + i <= to); i++) {
+        at[0] = -1;
+        at[1] = -1;
+        ok = PeerNewCerts(&cli, MBEDTLS_SSL_IS_CLIENT, authmode, &certs, 1,
+                HOST_NAME) == 0 &&
+            PeerNewCerts(&srv, MBEDTLS_SSL_IS_SERVER, MBEDTLS_SSL_VERIFY_NONE,
+                &certs, 0, NULL) == 0;
+        if (ok) {
+            mbedtls_ssl_conf_verify(&cli.conf, AllocsCb, at);
+            allocs = 0;
+            failAt = (i == 0) ? 0 : from + i;
+            ret = Handshake(&s);
+            failAt = 0;
+            ok = (i == 0) ? (ret == 0 && at[0] > at[1] && at[1] > 0) :
+                (ret != 0 &&
+                 mbedtls_ssl_get_verify_result(&cli.ssl) == 0xFFFFFFFF);
+        }
+        if (i == 0) {
+            from = at[1];
+            to = at[0];
+        }
+        PeerFree(&cli);
+        PeerFree(&srv);
+    }
+    (void)wolfSSL_SetAllocators(realMalloc, ff, rf);
+    return ok;
+}
+
+static int CrlNoMemoryModes(void)
+{
+    return CrlNoMemory(MBEDTLS_SSL_VERIFY_REQUIRED) &&
+        CrlNoMemory(MBEDTLS_SSL_VERIFY_OPTIONAL);
+}
+
+/* A server checks the client's certificate against its CRLs */
+static int CrlServer(void)
+{
+    const Certs srvCerts = { &ca, &cert, &key, &crl };
+    int s = 0;
+    int ok = PeerNew(&cli, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_VERIFY_REQUIRED,
+            1, HOST_NAME) == 0 &&
+        mbedtls_ssl_conf_own_cert(&cli.conf, &revoked, &revokedKey) == 0 &&
+        mbedtls_ssl_session_reset(&cli.ssl) == 0 &&
+        PeerNewCerts(&srv, MBEDTLS_SSL_IS_SERVER, MBEDTLS_SSL_VERIFY_REQUIRED,
+            &srvCerts, 0, NULL) == 0;
+
+    if (ok) {
+        (void)Handshake(&s);
+        ok = s == MBEDTLS_ERR_X509_CERT_VERIFY_FAILED &&
+            mbedtls_ssl_get_verify_result(&srv.ssl) ==
+                MBEDTLS_X509_BADCERT_REVOKED;
+    }
+    PeerFree(&cli);
+    PeerFree(&srv);
+    return ok;
+}
+
+/* As the CAs, a CRL set before mbedtls_ssl_config_defaults is kept */
+static int CrlBeforeDefaults(void)
+{
+    int s = 0;
+    int ok;
+
+    PeerInit(&cli, MBEDTLS_SSL_IS_CLIENT);
+    mbedtls_ssl_conf_ca_chain(&cli.conf, &ca, &crl);
+    ok = mbedtls_ssl_config_defaults(&cli.conf, MBEDTLS_SSL_IS_CLIENT,
+            MBEDTLS_SSL_TRANSPORT_STREAM, MBEDTLS_SSL_PRESET_DEFAULT) == 0 &&
+        mbedtls_ssl_setup(&cli.ssl, &cli.conf) == 0 &&
+        mbedtls_ssl_set_hostname(&cli.ssl, HOST_NAME) == 0 &&
+        PeerNewCerts(&srv, MBEDTLS_SSL_IS_SERVER, MBEDTLS_SSL_VERIFY_NONE,
+            &revokedCerts, 0, NULL) == 0 &&
+        Handshake(&s) == MBEDTLS_ERR_X509_CERT_VERIFY_FAILED &&
+        mbedtls_ssl_get_verify_result(&cli.ssl) ==
+            MBEDTLS_X509_BADCERT_REVOKED;
+    PeerFree(&cli);
+    PeerFree(&srv);
+    return ok;
 }
 
 /* As curl and nng pass it: a CRL from mbedtls_x509_crl_init() alone is none */
@@ -5898,56 +6268,47 @@ static int EmptyCrl(void)
     return ok;
 }
 
-/* A CRL parsed into the list after mbedtls_ssl_conf_ca_chain(), before
- * mbedtls_ssl_setup(), is refused too */
-static int CrlParsedBeforeSetup(void)
+/* As Mbed TLS reads the list during the handshake, a CRL parsed into it
+ * after mbedtls_ssl_setup() applies */
+static int CrlParsedLater(void)
 {
     mbedtls_x509_crl later;
-    int ok;
-
-    mbedtls_x509_crl_init(&later);
-    PeerInit(&cli, MBEDTLS_SSL_IS_CLIENT);
-    ok = mbedtls_ssl_config_defaults(&cli.conf, MBEDTLS_SSL_IS_CLIENT,
-        MBEDTLS_SSL_TRANSPORT_STREAM, MBEDTLS_SSL_PRESET_DEFAULT) == 0;
-    if (ok) {
-        mbedtls_ssl_conf_ca_chain(&cli.conf, &ca, &later);
-        ok = mbedtls_x509_crl_parse_file(&later, CRL_FILE) == 0 &&
-            mbedtls_ssl_setup(&cli.ssl, &cli.conf) ==
-                MBEDTLS_ERR_SSL_FEATURE_UNAVAILABLE;
-    }
-    PeerFree(&cli);
-    mbedtls_x509_crl_free(&later);
-    return ok;
-}
-
-/* And one parsed into it after mbedtls_ssl_setup(), at the handshake */
-static int CrlParsedBeforeHandshake(void)
-{
-    mbedtls_x509_crl later;
+    const Certs certs = { &ca, &revoked, &revokedKey, &later };
     int s = 0;
     int ok;
 
     mbedtls_x509_crl_init(&later);
-    ok = PeerNew(&cli, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_VERIFY_REQUIRED, 1,
-            HOST_NAME) == 0 &&
-        PeerNew(&srv, MBEDTLS_SSL_IS_SERVER, MBEDTLS_SSL_VERIFY_NONE, 0,
-            NULL) == 0;
-    if (ok) {
-        mbedtls_ssl_conf_ca_chain(&cli.conf, &ca, &later);
-        ok = mbedtls_ssl_session_reset(&cli.ssl) == 0 &&
-            mbedtls_x509_crl_parse_file(&later, CRL_FILE) == 0 &&
-            Handshake(&s) == MBEDTLS_ERR_SSL_FEATURE_UNAVAILABLE;
-    }
-    PeerFree(&srv);
+    ok = PeerNewCerts(&cli, MBEDTLS_SSL_IS_CLIENT,
+            MBEDTLS_SSL_VERIFY_REQUIRED, &certs, 1, HOST_NAME) == 0 &&
+        PeerNewCerts(&srv, MBEDTLS_SSL_IS_SERVER, MBEDTLS_SSL_VERIFY_NONE,
+            &certs, 0, NULL) == 0 &&
+        mbedtls_x509_crl_parse_file(&later, CRL_FILE) == 0 &&
+        Handshake(&s) == MBEDTLS_ERR_X509_CERT_VERIFY_FAILED &&
+        mbedtls_ssl_get_verify_result(&cli.ssl) ==
+            MBEDTLS_X509_BADCERT_REVOKED;
     PeerFree(&cli);
+    PeerFree(&srv);
     mbedtls_x509_crl_free(&later);
     return ok;
 }
 
-static int CrlCleared(void)
+/* A new CA list without the CRL, set after mbedtls_ssl_setup() */
+static int CrlRemoved(void)
 {
-    return ConfError(ConfCrl, MBEDTLS_ERR_SSL_FEATURE_UNAVAILABLE,
-        mbedtls_ssl_session_reset, ConfCa);
+    int s = 0;
+    int ok = PeerNewCerts(&cli, MBEDTLS_SSL_IS_CLIENT,
+            MBEDTLS_SSL_VERIFY_REQUIRED, &revokedCerts, 1, HOST_NAME) == 0 &&
+        PeerNewCerts(&srv, MBEDTLS_SSL_IS_SERVER, MBEDTLS_SSL_VERIFY_NONE,
+            &revokedCerts, 0, NULL) == 0;
+
+    if (ok) {
+        mbedtls_ssl_conf_ca_chain(&cli.conf, &ca, NULL);
+        ok = Handshake(&s) == 0 && s == 0 &&
+            mbedtls_ssl_get_verify_result(&cli.ssl) == 0;
+    }
+    PeerFree(&cli);
+    PeerFree(&srv);
+    return ok;
 }
 
 static int AuthmodeCleared(void)
@@ -6903,6 +7264,7 @@ static const struct {
     { "chain with intermediate CAs", VerifyChain },
     { "untrusted chain", VerifyUntrusted },
     { "chain ends at a trusted intermediate CA", VerifyToIntermediate },
+    { "chain with a CA that issued none of the others", VerifySpurious },
     { "IP address SANs", IpSan },
     { "wrong IP address or DNS name", IpSanWrong },
     { "host name without a dot", SingleLabel },
@@ -6935,6 +7297,7 @@ static const struct {
     { "accepted chain CA not kept, OPTIONAL", NoCaCacheOptional },
     { "accepted chain CA not kept, cleared", NoCaCacheCleared },
     { "accepted chain CA not kept, rejected", NoCaCacheRejected },
+    { "chain CA kept, not trusted without the chain", NoCaCacheCrl },
     { "accepted chain CA not used during the verify callback",
         NoCaCacheDuringVerify },
     { "peer certificate, client, each authmode", PeerCertClient },
@@ -7149,13 +7512,20 @@ static const struct {
     { "same endpoint and transport set again", EndpointSame },
     { "session reset after a conf error", ResetConfError },
     { "handshake after a conf error", HandshakeConfError },
-    { "CRL error cleared by a new CA list", CrlCleared },
+    { "CRLs, verify cases as handshakes", CrlCases },
+    { "CRLs of the CAs sent, revoking CA 1 or with a bad signature",
+        CrlIntermediate },
+    { "CRL revoking the server, verify callback and authmode", CrlRevoked },
+    { "CRL with a bad signature", CrlBadSig },
+    { "CRL of a CA above the first CA from the list", CrlAboveCa },
+    { "allocation failures in a CRL check", CrlNoMemoryModes },
+    { "CRL of a server revoking the client", CrlServer },
     { "empty CRL, as from mbedtls_x509_crl_init", EmptyCrl },
-    { "CRL parsed before setup", CrlParsedBeforeSetup },
-    { "CRL parsed before the handshake", CrlParsedBeforeHandshake },
+    { "CRL set before config_defaults", CrlBeforeDefaults },
+    { "CRL parsed after setup", CrlParsedLater },
+    { "CRL removed by a new CA list after setup", CrlRemoved },
     { "authmode error cleared by a new authmode", AuthmodeCleared },
     { "server without a certificate", ServerNoCert },
-    { "CRL set before config_defaults", CrlBeforeDefaults },
     { "endpoint changed after config_defaults", EndpointChanged },
     { "transport changed after config_defaults", TransportChanged },
     { "own key too small", OwnKeyTooSmall },
@@ -7215,6 +7585,8 @@ int main(void)
     mbedtls_x509_crt_init(&ipSan);
     mbedtls_x509_crt_init(&singleLabel);
     mbedtls_pk_init(&singleLabelKey);
+    mbedtls_x509_crt_init(&revoked);
+    mbedtls_pk_init(&revokedKey);
     if (psa_crypto_init() != PSA_SUCCESS ||
             mbedtls_x509_crt_parse_file(&ca, CA_FILE) != 0 ||
             mbedtls_x509_crl_parse_file(&crl, CRL_FILE) != 0 ||
@@ -7230,6 +7602,9 @@ int main(void)
             mbedtls_x509_crt_parse_file(&ipSan, IP_SAN_FILE) != 0 ||
             mbedtls_x509_crt_parse_file(&singleLabel, SINGLE_LABEL_FILE) != 0 ||
             mbedtls_pk_parse_keyfile(&singleLabelKey, SINGLE_LABEL_KEY_FILE,
+                NULL) != 0 ||
+            mbedtls_x509_crt_parse_file(&revoked, REVOKED_FILE) != 0 ||
+            mbedtls_pk_parse_keyfile(&revokedKey, REVOKED_KEY_FILE,
                 NULL) != 0) {
         printf("FAIL: loading the certificates and keys\n");
         return 1;
@@ -7246,6 +7621,8 @@ int main(void)
 #ifndef TEST_RSA_4096
     printf("SKIP: RSA-4096 cases, RSA_MAX_SIZE below 4096\n");
 #endif /* !TEST_RSA_4096 */
+    mbedtls_pk_free(&revokedKey);
+    mbedtls_x509_crt_free(&revoked);
     mbedtls_pk_free(&singleLabelKey);
     mbedtls_x509_crt_free(&singleLabel);
     mbedtls_x509_crt_free(&ipSan);

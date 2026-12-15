@@ -46,11 +46,6 @@ of the TF-PSA-Crypto parts that every build has. See
 - The X.509 API needs wolfCrypt's certificate parsing: without it (`NO_ASN`
   or `NO_CERTS`), `MBEDTLS_X509_CRT_PARSE_C` and `MBEDTLS_X509_CRL_PARSE_C`
   are not defined.
-- `MBEDTLS_X509_CRL_PARSE_C` means CRL parsing only. TLS refuses a parsed
-  CRL (see Known differences): an application that offers CRLs when the
-  macro is defined, such as curl with a CRL file, gets
-  `MBEDTLS_ERR_SSL_FEATURE_UNAVAILABLE` from `mbedtls_ssl_setup` and the
-  handshake.
 - `mbedtls_ssl_session_save` and `mbedtls_ssl_session_load` need
   `HAVE_EXT_CACHE`, which wolfPSA's `user_settings.h` defines. Without it,
   they return `MBEDTLS_ERR_SSL_FEATURE_UNAVAILABLE`. As TLS 1.3 resumes only
@@ -120,6 +115,14 @@ TLS:
   get_user_data_p, get_user_data_n, get_peer_cert
 - An `mbedtls_ssl_context` can be moved between calls: copied to a new
   address, with the old copy no longer used.
+- CRLs through `mbedtls_ssl_conf_ca_chain`, with `MBEDTLS_X509_CRL_PARSE_C`.
+  As in Mbed TLS, the list is read each time the peer's chain is verified,
+  so a CRL parsed into it later counts, though not for a resumed session,
+  which keeps its verify result. Each certificate in the chain below the CA
+  from the CA list is checked against the CRLs of the CA that signed it, with
+  `MBEDTLS_X509_BADCERT_REVOKED` and `MBEDTLS_X509_BADCRL_NOT_TRUSTED`,
+  `_EXPIRED` and `_FUTURE`. A CRL from `mbedtls_x509_crl_init` alone has
+  none.
 - Cipher suite lookup: `mbedtls_ssl_list_ciphersuites`,
   `mbedtls_ssl_get_ciphersuite_name`, `mbedtls_ssl_get_ciphersuite_id`,
   `mbedtls_ssl_ciphersuite_from_id`, `mbedtls_ssl_ciphersuite_from_string`,
@@ -318,7 +321,6 @@ TLS:
   `mbedtls_ssl_conf_new_session_tickets` and
   `mbedtls_ssl_session_get_ticket_creation_time` are placeholders so server
   code builds: the first two do nothing and the last returns an error.
-- CRLs through `mbedtls_ssl_conf_ca_chain`
 - Opaque keys, and opaque PSKs (`mbedtls_ssl_conf_psk_opaque`,
   `mbedtls_ssl_set_hs_psk_opaque`)
 - `mbedtls_ssl_conf_tls13_key_exchange_modes`. Until then, a TLS 1.3
@@ -541,10 +543,6 @@ Certificate verification:
   the peer's own, such as the host name. So the verify callback and
   `mbedtls_ssl_get_verify_result` can report fewer flags than Mbed TLS: an
   untrusted certificate that has also expired is only `NOT_TRUSTED`.
-- The verify callback gets the certificates the peer sent, in that order,
-  then above them the CA from the CA list that issued the last one. Mbed TLS
-  builds the chain itself, and leaves out a certificate the peer sent once
-  it reaches a CA from the list.
 - For a chain that reaches no CA from the CA list, `NOT_TRUSTED` is on the
   peer's own certificate, at depth 0, and wolfSSL checks no signature or
   date in the chain. Mbed TLS sets `NOT_TRUSTED` on the top of the chain,
@@ -553,15 +551,6 @@ Certificate verification:
   certificate, also accepts a CA in such a chain that has expired or has a
   bad signature. A callback that clears it only on the top, for example to
   pin a root, does not accept such a chain: add the root to the CA list.
-- A certificate the peer sends above a CA from the CA list is checked
-  against its own issuer when that issuer is in the list too, and fails the
-  chain if that check fails. Mbed TLS stops at the first CA from the list.
-  For example, a root cross-signed by an RSA-4096 CA in the list fails
-  while RSA keys are limited to 3072 bits.
-- `mbedtls_ssl_conf_ca_chain` refuses a CRL: `mbedtls_ssl_setup` and the
-  handshake then return `MBEDTLS_ERR_SSL_FEATURE_UNAVAILABLE` until a CA
-  list without one is set. A CRL list from `mbedtls_x509_crl_init` alone has
-  no CRL, and is taken until a CRL is parsed into it.
 - `mbedtls_ssl_conf_ca_chain` leaves out a CA that wolfSSL does not load,
   such as an expired one. A peer certificate from that CA then fails as
   `NOT_TRUSTED`, where Mbed TLS reports `EXPIRED`.
@@ -580,9 +569,6 @@ Certificate verification:
   takes a wildcard only as a whole first label, as in `*.example.com`.
 - A trailing dot in the host name or a DNS SAN is ignored, so `router.`
   matches `router`. Mbed TLS compares the names as they are.
-- wolfSSL keeps the intermediate CAs of a chain that verifies, for the
-  config's later handshakes. A peer that then leaves them out still
-  verifies, where Mbed TLS reports `NOT_TRUSTED`.
 
 X.509:
 
@@ -599,7 +585,7 @@ X.509:
 - `mbedtls_x509_crt_info` and `mbedtls_x509_crl_info` do not name the hash
   of an RSASSA-PSS signature, as Mbed TLS without
   `MBEDTLS_X509_RSASSA_PSS_SUPPORT`. A CRL's RSASSA-PSS parameters are not
-  checked.
+  checked when it is parsed.
 - `mbedtls_x509_crl` has the public fields, and `sig_oid2` and `sig`. A CRL
   that does not parse returns the high-level error alone, such as
   `MBEDTLS_ERR_X509_INVALID_FORMAT`, without Mbed TLS's low-level part.
@@ -607,9 +593,6 @@ X.509:
   `MBEDTLS_ERR_PEM_NO_HEADER_FOOTER_PRESENT`. A CRL that does not parse is
   not added, where Mbed TLS adds an empty node to the list. As in Mbed TLS,
   the CRLs of earlier PEM blocks stay in the list.
-- Nothing checks a parsed CRL's signature, issuer or dates, and
-  `mbedtls_x509_crt_verify` is not offered, so
-  `mbedtls_x509_crt_is_revoked` trusts any CRL it is given.
 - `mbedtls_x509_crt_info` prints each IPv6 group as one 16-bit value, such
   as `2001:DB8:0:0:0:0:0:1`. Mbed TLS prints the two bytes of a group
   without padding, as `201:DB8:00:00:00:00:00:01`.
@@ -627,7 +610,11 @@ X.509:
   `MBEDTLS_X509_BADCERT_BAD_KEY` for a shorter RSA key and
   `MBEDTLS_X509_BADCERT_BAD_PK` when the key's type is not allowed.
   RSASSA-PSS counts as RSA. The hashes, curves and other key types are not
-  checked, and wolfSSL's own limits hold too.
+  checked, nor a CRL's signature algorithm (no `MBEDTLS_X509_BADCRL_BAD_MD`
+  or `_BAD_PK`), and wolfSSL's own limits hold too.
+- An RSASSA-PSS signature with a salt longer than its hash does not verify,
+  as wolfSSL is built without `WOLFSSL_PSS_LONG_SALT`. Mbed TLS's RSASSA-PSS
+  test certificates and CRLs have such salts.
 - wolfSSL parses some certificates differently. For example, it rejects a
   pathlen above `WOLFSSL_MAX_PATH_LEN` and accepts spaces in PEM.
 - An empty authority key identifier is accepted, as in Mbed TLS releases
@@ -780,8 +767,9 @@ runs these against `libwolfpsa.a`. Each is also a target of its own;
   the cases of Mbed TLS's pkwrite suite. `x509_crt_test.c` also parses CRLs,
   and runs the `x509_cert_info` and CRL cases of Mbed TLS's x509parse suite.
   `ssl_test.c` checks return codes, verify results and the verify callbacks,
-  client and server in one process. `timing_test.c` checks the timers and
-  `mbedtls_ms_time`, and `version_test.c` the version macros and functions.
+  with CRLs too, client and server in one process. `timing_test.c` checks
+  the timers and `mbedtls_ms_time`, and `version_test.c` the version macros
+  and functions.
   `mbedtls3_test.c` checks the Mbed TLS 3.6 API, built with
   `WOLFPSA_MBEDTLS_3`.
 - `mbedtls-compat-programs`: the Mbed TLS migration guide client
@@ -825,10 +813,10 @@ to fetch libgit2 at `LIBGIT2_REF` in `test/mbedtls_compat/Makefile`.
 `mbedtls-compat-curl`, also not part of `mbedtls-compat-test`, builds curl
 with its Mbed TLS backend on `libwolfpsa.a`, curl's other optional libraries
 off, and no default CA file or directory, as the tests use their own. It
-runs curl's test suite as curl's CI does, except for test 313, which needs
-CRLs. It needs cmake, perl, openssl and stunnel, and network access to fetch
-curl at `CURL_REF` in `test/mbedtls_compat/Makefile`. CI builds the library
-with `MBEDTLS_THREADING_C=1`, which curl's tests do not need.
+runs curl's test suite as curl's CI does. It needs cmake, perl, openssl and
+stunnel, and network access to fetch curl at `CURL_REF` in
+`test/mbedtls_compat/Makefile`. CI builds the library with
+`MBEDTLS_THREADING_C=1`, which curl's tests do not need.
 
 `mbedtls-compat-ixwebsocket`, also not part of `mbedtls-compat-test`, builds
 IXWebSocket with its Mbed TLS backend on `libwolfpsa.a` twice: for the 4.x

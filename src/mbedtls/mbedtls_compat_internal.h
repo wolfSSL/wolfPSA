@@ -88,6 +88,17 @@ typedef struct {
 WOLFSSL_LOCAL const MbedSigAlg* MbedSigAlgFind(
     const struct mbedtls_asn1_buf* oid);
 
+#if defined(MBEDTLS_X509_CRL_PARSE_C)
+struct mbedtls_x509_crt;
+struct mbedtls_x509_crl;
+/* Checks crt against the CRLs in the list crl that ca issued, as Mbed TLS
+ * does. Adds MBEDTLS_X509_BADCRL_* and MBEDTLS_X509_BADCERT_REVOKED flags to
+ * *flags, none when ca is NULL. Returns 0, or MBEDTLS_ERR_X509_ALLOC_FAILED. */
+WOLFSSL_LOCAL int MbedCrlFlags(const struct mbedtls_x509_crt* crt,
+    const struct mbedtls_x509_crt* ca, const struct mbedtls_x509_crl* crl,
+    uint32_t* flags);
+#endif /* MBEDTLS_X509_CRL_PARSE_C */
+
 /* Not in the public headers, as in Mbed TLS: applications declare them */
 struct mbedtls_ssl_context;
 struct mbedtls_ssl_ciphersuite_t;

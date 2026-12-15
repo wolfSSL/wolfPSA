@@ -1584,6 +1584,123 @@ int mbedtls_x509_crt_is_revoked(const mbedtls_x509_crt* crt,
     }
     return 0;
 }
+
+/* As Mbed TLS: the same, or UTF8String or PrintableString values that differ
+ * only in letter case */
+static int MbedValueSame(const mbedtls_x509_buf* a, const mbedtls_x509_buf* b)
+{
+    static const byte text[] = {
+        MBEDTLS_ASN1_UTF8_STRING, MBEDTLS_ASN1_PRINTABLE_STRING
+    };
+    size_t i;
+    int same;
+
+    if (a->len != b->len) {
+        return 0;
+    }
+    same = a->tag == b->tag && XMEMCMP(a->p, b->p, a->len) == 0;
+    if (!same && MbedByteIn((byte)a->tag, text, sizeof(text)) &&
+            MbedByteIn((byte)b->tag, text, sizeof(text))) {
+        for (i = 0, same = 1; same && i < a->len; i++) {
+            /* 0x20 apart, and a letter */
+            same = a->p[i] == b->p[i] || ((a->p[i] ^ b->p[i]) == 0x20 &&
+                (a->p[i] | 0x20) >= 'a' && (a->p[i] | 0x20) <= 'z');
+        }
+    }
+    return same;
+}
+
+/* As Mbed TLS: the same attribute types and values, in the same sets */
+static int MbedNameSame(const mbedtls_x509_name* a, const mbedtls_x509_name* b)
+{
+    for (; a != NULL && b != NULL; a = a->next, b = b->next) {
+        if (a->oid.tag != b->oid.tag || a->oid.len != b->oid.len ||
+                XMEMCMP(a->oid.p, b->oid.p, a->oid.len) != 0 ||
+                !MbedValueSame(&a->val, &b->val) ||
+                a->next_merged != b->next_merged) {
+            return 0;
+        }
+    }
+    return a == NULL && b == NULL;
+}
+
+/* Sets *good to whether ca's key signed crl. Returns 0, or
+ * MBEDTLS_ERR_X509_ALLOC_FAILED. */
+static int MbedCrlSigned(const mbedtls_x509_crl* crl,
+    const mbedtls_x509_crt* ca, int* good)
+{
+    unsigned char* der = crl->raw.p;
+    word32 idx = (word32)(crl->tbs.p + crl->tbs.len - der);
+    mbedtls_x509_buf oid;
+    mbedtls_x509_buf params;
+    const byte* sigParams = NULL;
+    word32 sigParamsSz = 0;
+    SignatureCtx sigCtx;
+    DecodedCert* cert = NULL;
+    int ret;
+
+    /* The algorithm after the TBS, with its parameters' header */
+    ret = MbedAlgParse(der, &idx, (word32)crl->raw.len, &oid, &params);
+    if (ret == 0 && params.tag != 0) {
+        sigParams = oid.p + oid.len;
+        sigParamsSz = (word32)(params.p + params.len - sigParams);
+    }
+    if (ret == 0) {
+        cert = (DecodedCert*)XMALLOC(sizeof(*cert), NULL, DYNAMIC_TYPE_DCERT);
+        ret = (cert == NULL) ? MEMORY_E :
+            MbedCertDecode(cert, ca->raw.p, (word32)ca->raw.len);
+    }
+    if (ret == 0) {
+        InitSignatureCtx(&sigCtx, NULL, INVALID_DEVID);
+        ret = ConfirmSignature(&sigCtx, crl->tbs.p, (word32)crl->tbs.len,
+            cert->publicKey, cert->pubKeySize, cert->keyOID, crl->sig.p,
+            (word32)crl->sig.len, wc_oid_sum(oid.p, (int)oid.len), sigParams,
+            sigParamsSz, NULL);
+    }
+    if (cert != NULL) {
+        wc_FreeDecodedCert(cert);
+        XFREE(cert, NULL, DYNAMIC_TYPE_DCERT);
+    }
+    *good = ret == 0;
+    return (ret == WC_NO_ERR_TRACE(MEMORY_E)) ?
+        MBEDTLS_ERR_X509_ALLOC_FAILED : 0;
+}
+
+int MbedCrlFlags(const mbedtls_x509_crt* crt, const mbedtls_x509_crt* ca,
+    const mbedtls_x509_crl* crl, uint32_t* flags)
+{
+    int good;
+    int ret = 0;
+
+    for (; ca != NULL && crl != NULL; crl = crl->next) {
+        if (crl->version == 0 || !MbedNameSame(&crl->issuer, &ca->subject)) {
+            continue;
+        }
+        good = mbedtls_x509_crt_check_key_usage(ca,
+            MBEDTLS_X509_KU_CRL_SIGN) == 0;
+        if (good) {
+            ret = MbedCrlSigned(crl, ca, &good);
+        }
+        if (ret != 0) {
+            break;
+        }
+        if (!good) {
+            *flags |= MBEDTLS_X509_BADCRL_NOT_TRUSTED;
+            break;
+        }
+        if (mbedtls_x509_time_is_past(&crl->next_update)) {
+            *flags |= MBEDTLS_X509_BADCRL_EXPIRED;
+        }
+        if (mbedtls_x509_time_is_future(&crl->this_update)) {
+            *flags |= MBEDTLS_X509_BADCRL_FUTURE;
+        }
+        if (mbedtls_x509_crt_is_revoked(crt, crl)) {
+            *flags |= MBEDTLS_X509_BADCERT_REVOKED;
+            break;
+        }
+    }
+    return ret;
+}
 #endif /* MBEDTLS_X509_CRL_PARSE_C */
 
 /* Moves p and n past what XSNPRINTF wrote, as MBEDTLS_X509_SAFE_SNPRINTF */
