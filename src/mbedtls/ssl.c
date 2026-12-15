@@ -436,128 +436,6 @@ static void MbedChainFree(mbedtls_ssl_context* ssl)
     ssl->chain_len = 0;
 }
 
-/* How wolfSSL finds a certificate as a signer */
-typedef struct wolfPSA_MbedCaId {
-    byte loaded;
-    byte subjectHash[KEYID_SIZE];
-    byte skid[KEYID_SIZE];
-} MbedCaId;
-
-/* Identifies a certificate the peer sent, and its issuer */
-typedef struct {
-    MbedCaId id;
-    byte issuerHash[KEYID_SIZE];
-    byte akid[KEYID_SIZE];
-    byte akidSet;
-    int issuer; /* index in the chain sent, -1 for none */
-} MbedPeerId;
-
-static void MbedCaIdSet(MbedCaId* id, const DecodedCert* cert)
-{
-    id->loaded = 1;
-    XMEMCPY(id->subjectHash, cert->subjectHash, sizeof(id->subjectHash));
-    XMEMCPY(id->skid, cert->extSubjKeyId, sizeof(id->skid));
-}
-
-/* Whether ca is the signer wolfSSL finds for child */
-static int MbedIssued(const MbedCaId* ca, const MbedPeerId* child)
-{
-    return ca->loaded &&
-        XMEMCMP(ca->subjectHash, child->issuerHash,
-            sizeof(ca->subjectHash)) == 0 &&
-        (!child->akidSet ||
-         XMEMCMP(ca->skid, child->akid, sizeof(ca->skid)) == 0);
-}
-
-/* The CA of conf's list that issued child, NULL for none */
-static mbedtls_x509_crt* MbedListIssuer(const mbedtls_ssl_config* conf,
-    const MbedPeerId* child)
-{
-    mbedtls_x509_crt* crt;
-    size_t i;
-
-    for (crt = conf->ca_chain, i = 0; crt != NULL && i < conf->ca_count;
-            crt = crt->next, i++) {
-        if (MbedIssued(&conf->ca_ids[i], child)) {
-            return crt;
-        }
-    }
-    return NULL;
-}
-
-/* Whether der is a CA of conf's list */
-static int MbedInList(const mbedtls_ssl_config* conf,
-    const WOLFSSL_BUFFER_INFO* der)
-{
-    const mbedtls_x509_crt* crt;
-    size_t i;
-
-    for (crt = conf->ca_chain, i = 0; crt != NULL && i < conf->ca_count;
-            crt = crt->next, i++) {
-        if (conf->ca_ids[i].loaded && crt->raw.len == der->length &&
-                XMEMCMP(crt->raw.p, der->buffer, der->length) == 0) {
-            return 1;
-        }
-    }
-    return 0;
-}
-
-/* Decodes each certificate the peer sent into ids */
-static int MbedPeerIds(const WOLFSSL_X509_STORE_CTX* store, MbedPeerId* ids)
-{
-    DecodedCert* cert;
-    int i;
-    int ret = 0;
-
-    cert = (DecodedCert*)XMALLOC(sizeof(*cert), NULL, DYNAMIC_TYPE_DCERT);
-    if (cert == NULL) {
-        ret = MBEDTLS_ERR_X509_ALLOC_FAILED;
-    }
-    for (i = 0; ret == 0 && i < store->totalCerts; i++) {
-        ret = MbedCertDecode(cert, store->certs[i].buffer,
-            store->certs[i].length);
-        if (ret == 0) {
-            MbedCaIdSet(&ids[i].id, cert);
-            XMEMCPY(ids[i].issuerHash, cert->issuerHash,
-                sizeof(ids[i].issuerHash));
-            XMEMCPY(ids[i].akid, cert->extAuthKeyId, sizeof(ids[i].akid));
-            ids[i].akidSet = cert->extAuthKeyIdSet;
-            ids[i].issuer = -1;
-        }
-        wc_FreeDecodedCert(cert);
-        ret = wolfPSA_MbedRet(ret, MBEDTLS_ERR_X509_FATAL_ERROR);
-    }
-    XFREE(cert, NULL, DYNAMIC_TYPE_DCERT);
-    return ret;
-}
-
-/* Finds the path from the peer's certificate to a CA in conf's list. As in
- * Mbed TLS, each issuer is looked up in the list first, then in the rest of
- * the chain sent. Sets *ca to the CA found, or NULL. Sets *trusted if a CA is
- * found or the peer's certificate is itself in the list. */
-static int MbedChainPath(const mbedtls_ssl_config* conf,
-    const WOLFSSL_X509_STORE_CTX* store, MbedPeerId* ids,
-    mbedtls_x509_crt** ca, int* trusted)
-{
-    int i;
-    int j;
-    int ret = MbedPeerIds(store, ids);
-
-    *ca = NULL;
-    *trusted = ret == 0 && MbedInList(conf, &store->certs[0]);
-    for (i = 0; ret == 0 && !*trusted && i >= 0; i = ids[i].issuer) {
-        *ca = MbedListIssuer(conf, &ids[i]);
-        *trusted = *ca != NULL;
-        for (j = i + 1; !*trusted && ids[i].issuer < 0 &&
-                j < store->totalCerts; j++) {
-            if (MbedIssued(&ids[j].id, &ids[i])) {
-                ids[i].issuer = j;
-            }
-        }
-    }
-    return ret;
-}
-
 /* Keeps the chain the peer sent, for the verify callback and get_peer_cert */
 static int MbedPeerCertSet(mbedtls_ssl_context* ssl,
     const WOLFSSL_X509_STORE_CTX* store)
@@ -606,14 +484,13 @@ static uint32_t MbedKeyFlags(const mbedtls_x509_crt_profile* profile,
 /* As Mbed TLS does once it has checked the chain: calls the verify callback
  * for each certificate on the path from the top down, with its flags and the
  * certificates the peer sent after it, the CA from the CA list first */
-static int MbedVerifyChain(mbedtls_ssl_context* ssl,
-    const WOLFSSL_X509_STORE_CTX* store)
+static int MbedVerifyChain(mbedtls_ssl_context* ssl)
 {
     int (*f_vrfy)(void*, mbedtls_x509_crt*, int, uint32_t*) = ssl->f_vrfy;
     void* p_vrfy = ssl->p_vrfy;
     const mbedtls_x509_crt_profile* profile = ssl->conf->cert_profile;
     const uint32_t* chain = ssl->chain_flags;
-    MbedPeerId* ids;
+    MbedPathCert* path;
     mbedtls_x509_crt* ca = NULL;
     mbedtls_x509_crt* parent;
     mbedtls_x509_crt* crt;
@@ -625,7 +502,6 @@ static int MbedVerifyChain(mbedtls_ssl_context* ssl,
     int len = 0;
     int depth;
     int i;
-    int k;
     int ret;
 
     if (f_vrfy == NULL) {
@@ -635,13 +511,14 @@ static int MbedVerifyChain(mbedtls_ssl_context* ssl,
     if (profile == NULL) {
         profile = &mbedtls_x509_crt_profile_default;
     }
-    ids = (MbedPeerId*)XMALLOC((size_t)ssl->chain_len * sizeof(*ids), NULL,
+    path = (MbedPathCert*)XMALLOC((size_t)ssl->chain_len * sizeof(*path), NULL,
         DYNAMIC_TYPE_TMP_BUFFER);
-    ret = (ids == NULL) ? MBEDTLS_ERR_X509_ALLOC_FAILED :
-        MbedChainPath(ssl->conf, store, ids, &ca, &trusted);
-    for (i = 0; ret == 0 && i >= 0; i = ids[i].issuer) {
-        len++;
-        pathFlags |= chain[i];
+    ret = (path == NULL) ? MBEDTLS_ERR_X509_ALLOC_FAILED :
+        MbedCertPath(&ssl->peer_cert, ssl->chain_len, ssl->conf->ca_chain,
+            ssl->conf->ca_loaded, ssl->conf->ca_count, path, &len, &ca,
+            &trusted);
+    for (i = 0; ret == 0 && i < len; i++) {
+        pathFlags |= chain[path[i].at];
     }
     /* wolfSSL also trusts CAs kept from earlier handshakes, Mbed TLS does not.
      * Nothing to add if wolfSSL already flagged the path as not trusted. */
@@ -653,12 +530,8 @@ static int MbedVerifyChain(mbedtls_ssl_context* ssl,
     ssl->verify_flags = flags;
 
     for (depth = len - 1, parent = ca; ret == 0 && depth >= 0; depth--) {
-        for (i = 0, k = 0; k < depth; k++) {
-            i = ids[i].issuer;
-        }
-        for (crt = &ssl->peer_cert, k = 0; k < i; k++) {
-            crt = crt->next;
-        }
+        crt = path[depth].crt;
+        i = path[depth].at;
         usage = (depth == 0) ? (chain[0] & MBED_USAGE_FLAGS) : 0;
         /* As Mbed TLS: the key that signed each one, and the peer's own */
         flags = (chain[i] & ~usage) | MbedKeyFlags(profile, parent);
@@ -678,7 +551,7 @@ static int MbedVerifyChain(mbedtls_ssl_context* ssl,
         ssl->verify_flags |= flags | usage;
         parent = crt;
     }
-    XFREE(ids, NULL, DYNAMIC_TYPE_TMP_BUFFER);
+    XFREE(path, NULL, DYNAMIC_TYPE_TMP_BUFFER);
 
     /* As in Mbed TLS, so it does not read as a failed verify */
     return (ret == MBEDTLS_ERR_X509_CERT_VERIFY_FAILED) ?
@@ -737,7 +610,7 @@ static int MbedVerifyCb(int preverify, WOLFSSL_X509_STORE_CTX* store)
     }
     /* As in Mbed TLS, VERIFY_NONE keeps the chain without checking it */
     if (ret == 0 && s->authmode != MBEDTLS_SSL_VERIFY_NONE) {
-        ret = MbedVerifyChain(s, store);
+        ret = MbedVerifyChain(s);
     }
     MbedChainFree(s);
     if (ret != 0) {
@@ -763,7 +636,7 @@ void mbedtls_ssl_config_free(mbedtls_ssl_config* conf)
 
     if (conf != NULL) {
         wolfSSL_CTX_free(conf->ctx);
-        XFREE(conf->ca_ids, NULL, DYNAMIC_TYPE_TMP_BUFFER);
+        XFREE(conf->ca_loaded, NULL, DYNAMIC_TYPE_TMP_BUFFER);
         /* The identity is in the same allocation */
         mbedtls_platform_zeroize(conf->psk, conf->psk_len);
         XFREE(conf->psk, NULL, DYNAMIC_TYPE_SECRET);
@@ -807,39 +680,30 @@ void mbedtls_ssl_conf_authmode(mbedtls_ssl_config* conf, int authmode)
     }
 }
 
-/* Loads crt into ctx and sets id, all zero when crt is not loaded. cert is
- * for decoding crt. */
+/* Loads crt into ctx and sets *loaded to whether wolfSSL took it */
 static int MbedCaLoad(WOLFSSL_CTX* ctx, const mbedtls_x509_crt* crt,
-    DecodedCert* cert, MbedCaId* id)
+    byte* loaded)
 {
-    int ret = (crt->raw.p == NULL) ? WOLFSSL_FAILURE :
+    const int ret = (crt->raw.p == NULL) ? WOLFSSL_FAILURE :
         wolfSSL_CTX_load_verify_buffer(ctx, crt->raw.p, (long)crt->raw.len,
             WOLFSSL_FILETYPE_ASN1);
 
-    XMEMSET(id, 0, sizeof(*id));
-    if (ret == WOLFSSL_SUCCESS) {
-        ret = MbedCertDecode(cert, crt->raw.p, (word32)crt->raw.len);
-        if (ret == 0) {
-            MbedCaIdSet(id, cert);
-        }
-        wc_FreeDecodedCert(cert);
-    }
+    *loaded = ret == WOLFSSL_SUCCESS;
     return (ret == WC_NO_ERR_TRACE(MEMORY_E)) ?
         MBEDTLS_ERR_SSL_ALLOC_FAILED : 0;
 }
 
 /* Loads conf->ca_chain into the WOLFSSL_CTX. Mbed TLS checks a CA only when
  * it is used, so a CA that wolfSSL rejects on load, such as an expired one,
- * is left out. ca_ids keeps the ones loaded, for MbedChainPath(). */
+ * is left out. ca_loaded has the ones loaded, for MbedCertPath(). */
 static void MbedConfCAs(mbedtls_ssl_config* conf)
 {
     const mbedtls_x509_crt* crt;
-    DecodedCert* cert = NULL;
     size_t n = 0;
     int ret;
 
-    XFREE(conf->ca_ids, NULL, DYNAMIC_TYPE_TMP_BUFFER);
-    conf->ca_ids = NULL;
+    XFREE(conf->ca_loaded, NULL, DYNAMIC_TYPE_TMP_BUFFER);
+    conf->ca_loaded = NULL;
     conf->ca_count = 0;
     for (crt = conf->ca_chain; crt != NULL; crt = crt->next) {
         n++;
@@ -847,18 +711,15 @@ static void MbedConfCAs(mbedtls_ssl_config* conf)
     ret = MbedRet(wolfSSL_CTX_UnloadCAs(conf->ctx),
         MBEDTLS_ERR_SSL_BAD_INPUT_DATA);
     if (ret == 0 && n > 0) {
-        conf->ca_ids = (MbedCaId*)XMALLOC(n * sizeof(*conf->ca_ids), NULL,
-            DYNAMIC_TYPE_TMP_BUFFER);
-        cert = (DecodedCert*)XMALLOC(sizeof(*cert), NULL, DYNAMIC_TYPE_DCERT);
-        if (conf->ca_ids == NULL || cert == NULL) {
+        conf->ca_loaded = (byte*)XMALLOC(n, NULL, DYNAMIC_TYPE_TMP_BUFFER);
+        if (conf->ca_loaded == NULL) {
             ret = MBEDTLS_ERR_SSL_ALLOC_FAILED;
         }
     }
     for (crt = conf->ca_chain; ret == 0 && crt != NULL; crt = crt->next) {
-        ret = MbedCaLoad(conf->ctx, crt, cert,
-            &conf->ca_ids[conf->ca_count++]);
+        ret = MbedCaLoad(conf->ctx, crt,
+            &conf->ca_loaded[conf->ca_count++]);
     }
-    XFREE(cert, NULL, DYNAMIC_TYPE_DCERT);
     conf->err[MBED_CONF_ERR_CA] = ret;
 }
 

@@ -88,8 +88,21 @@ typedef struct {
 WOLFSSL_LOCAL const MbedSigAlg* MbedSigAlgFind(
     const struct mbedtls_asn1_buf* oid);
 
-#if defined(MBEDTLS_X509_CRL_PARSE_C)
 struct mbedtls_x509_crt;
+/* A certificate of a path, and its position in the chain sent */
+typedef struct {
+    struct mbedtls_x509_crt* crt;
+    int at;
+} MbedPathCert;
+
+/* Finds the path from chain's first certificate to a CA marked in loaded, by
+ * name and signature. path has room for chainLen. *ca is NULL for none, and
+ * also when the first is itself a trusted, self-issued CA. */
+WOLFSSL_LOCAL int MbedCertPath(struct mbedtls_x509_crt* chain, int chainLen,
+    struct mbedtls_x509_crt* cas, const byte* loaded, int caCount,
+    MbedPathCert* path, int* len, struct mbedtls_x509_crt** ca, int* trusted);
+
+#if defined(MBEDTLS_X509_CRL_PARSE_C)
 struct mbedtls_x509_crl;
 /* Checks crt against the CRLs in the list crl that ca issued, as Mbed TLS
  * does. Adds MBEDTLS_X509_BADCRL_* and MBEDTLS_X509_BADCERT_REVOKED flags to

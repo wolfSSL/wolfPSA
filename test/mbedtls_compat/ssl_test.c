@@ -78,11 +78,22 @@ int mbedtls_ssl_flush_output(mbedtls_ssl_context* ssl);
 #define ROOT_FILE  "test-ca.crt"
 /* An expired CRL of ROOT_FILE's CA */
 #define ROOT_CRL_FILE "crl_expired.pem"
+/* A current one, which revokes serial numbers 1 and 3 */
+#define ROOT_CURRENT_CRL_FILE "crl.pem"
 /* localhost, then intermediate CA 3 with a bad signature */
 #define BAD_SIG_FILE "server10_int3-bs.pem"
 /* The issuer of CA 3, the last intermediate CA of CHAIN_FILE */
 #define INT_CA2_FILE "test-int-ca2.crt"
 #define INT_CA3_FILE "test-int-ca3.crt"
+/* Self-signed, with CA 3's name and another key */
+#define FORGED_CA3_FILE "server5-ss-forgeca.crt"
+/* ROOT_FILE's key, and a CA with its name and another key */
+#define ROOT_KEY_FILE "test-ca_unenc.key"
+#define ALT_ROOT_FILE "test-ca-alt.crt"
+#define ALT_ROOT_KEY_FILE "test-ca-alt.key"
+/* Issued by ROOT_FILE's CA, without an authority key identifier */
+#define NO_AKID_FILE "server1.noauthid.crt"
+#define NO_AKID_KEY_FILE "server1.key"
 /* CHAIN_FILE with a CA that issued none of them before its last one */
 #define SPURIOUS_FILE "server10_int3_spurious_int-ca2.crt"
 /* Self-signed with server5.key, IP address SANs 97.98.99.100 and
@@ -6150,6 +6161,188 @@ static int CrlAboveCa(void)
     return ok;
 }
 
+/* The certificate at position n of the list crt */
+static const mbedtls_x509_crt* ListAt(const mbedtls_x509_crt* crt, int n)
+{
+    for (; crt != NULL && n > 0; n--) {
+        crt = crt->next;
+    }
+    return crt;
+}
+
+/* path has the positions in own, the server's first, up to the CA at caAt */
+static int VerifyPath(mbedtls_x509_crt* cas, int caAt, mbedtls_x509_crl* crls,
+    mbedtls_x509_crt* own, const char* keyFile, const int* path, int len,
+    uint32_t flags)
+{
+    mbedtls_pk_context ownKey;
+    const Certs certs = { cas, own, &ownKey, crls };
+    const int want = (flags == 0) ? 0 : MBEDTLS_ERR_X509_CERT_VERIFY_FAILED;
+    Verify v;
+    int s;
+    int i;
+    int ok;
+
+    mbedtls_pk_init(&ownKey);
+    VerifyInit(&v);
+    v.want[len] = ListAt(cas, caAt);
+    for (i = 0; i < len; i++) {
+        v.want[i] = ListAt(own, path[i]);
+    }
+    ok = mbedtls_pk_parse_keyfile(&ownKey, keyFile, NULL) == 0 &&
+        VerifyPeers(MBEDTLS_SSL_VERIFY_REQUIRED, &certs, NULL, &v) &&
+        Handshake(&s) == want && TopDown(&v, len + 1) && v.same &&
+        mbedtls_ssl_get_verify_result(&cli.ssl) == flags;
+    PeerFree(&cli);
+    PeerFree(&srv);
+    mbedtls_pk_free(&ownKey);
+    return ok;
+}
+
+static const struct {
+    const char* cas[2];
+    const char* crl;
+    const char* own[4];
+    const char* key;
+    int len;
+    int path[3];
+    uint32_t flags;
+} pathCases[] = {
+    /* A CA sent with CA 3's name but another key is not on the path */
+    { { ROOT_FILE }, ROOT_CRL_FILE,
+        { LEAF_FILE, FORGED_CA3_FILE, INT_CA3_FILE, INT_CA2_FILE },
+        LEAF_KEY_FILE, 3, { 0, 2, 3 }, MBEDTLS_X509_BADCRL_EXPIRED },
+    /* A server certificate in the CA list is checked against its CA's CRL */
+    { { CA_FILE, REVOKED_FILE }, CRL_FILE, { REVOKED_FILE },
+        REVOKED_KEY_FILE, 1, { 0 }, MBEDTLS_X509_BADCERT_REVOKED }
+};
+
+static int ParseFiles(mbedtls_x509_crt* crts, const char* const* files,
+    size_t n)
+{
+    size_t i;
+
+    for (i = 0; i < n && files[i] != NULL; i++) {
+        if (mbedtls_x509_crt_parse_file(crts, files[i]) != 0) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static int PathCases(void)
+{
+    mbedtls_x509_crt cas;
+    mbedtls_x509_crl crls;
+    mbedtls_x509_crt own;
+    size_t i;
+    int ok = 1;
+
+    for (i = 0; i < sizeof(pathCases) / sizeof(pathCases[0]); i++) {
+        mbedtls_x509_crt_init(&cas);
+        mbedtls_x509_crl_init(&crls);
+        mbedtls_x509_crt_init(&own);
+        if (!ParseFiles(&cas, pathCases[i].cas, 2) ||
+                mbedtls_x509_crl_parse_file(&crls, pathCases[i].crl) != 0 ||
+                !ParseFiles(&own, pathCases[i].own, 4) ||
+                !VerifyPath(&cas, 0, &crls, &own, pathCases[i].key,
+                    pathCases[i].path, pathCases[i].len, pathCases[i].flags)) {
+            printf("FAIL: path case %zu\n", i);
+            ok = 0;
+        }
+        mbedtls_x509_crt_free(&own);
+        mbedtls_x509_crl_free(&crls);
+        mbedtls_x509_crt_free(&cas);
+    }
+    return ok;
+}
+
+/* Parses file with a 1-byte serial, and akid if not NULL, signed by keyFile */
+static int ParseResigned(mbedtls_x509_crt* crts, const char* file,
+    const char* keyFile, unsigned char serial, const mbedtls_x509_buf* akid)
+{
+    const psa_algorithm_t alg = PSA_ALG_RSA_PKCS1V15_SIGN(PSA_ALG_SHA_256);
+    psa_key_attributes_t attr = PSA_KEY_ATTRIBUTES_INIT;
+    psa_key_id_t id = PSA_KEY_ID_NULL;
+    mbedtls_x509_crt from;
+    mbedtls_pk_context caKey;
+    unsigned char keyDer[2048];
+    unsigned char* der = NULL;
+    unsigned char* tbs;
+    size_t oidEnd;
+    size_t sigSz;
+    size_t len;
+    int keyLen = 0;
+    int ok;
+
+    mbedtls_x509_crt_init(&from);
+    mbedtls_pk_init(&caKey);
+    ok = mbedtls_x509_crt_parse_file(&from, file) == 0 &&
+        mbedtls_pk_parse_keyfile(&caKey, keyFile, NULL) == 0 &&
+        (keyLen = mbedtls_pk_write_key_der(&caKey, keyDer,
+            sizeof(keyDer))) > 0 &&
+        (der = (unsigned char*)malloc(from.raw.len)) != NULL;
+    if (ok) {
+        memcpy(der, from.raw.p, from.raw.len);
+        tbs = der + (from.tbs.p - from.raw.p);
+        /* sha256WithRSAEncryption, in the TBS and after it past 2 headers */
+        oidEnd = (size_t)(from.sig_oid.p - from.raw.p) + from.sig_oid.len;
+        der[oidEnd - 1] = 0x0B;
+        tbs[from.tbs.len + 4 + from.sig_oid.len - 1] = 0x0B;
+        der[from.serial.p - from.raw.p] = serial;
+        if (akid != NULL) {
+            memcpy(der + (from.authority_key_id.keyIdentifier.p - from.raw.p),
+                akid->p, akid->len);
+        }
+        psa_set_key_type(&attr, PSA_KEY_TYPE_RSA_KEY_PAIR);
+        psa_set_key_usage_flags(&attr, PSA_KEY_USAGE_SIGN_MESSAGE);
+        psa_set_key_algorithm(&attr, alg);
+        /* keyDer ends with the key, and der with the signature */
+        sigSz = PSA_BITS_TO_BYTES(mbedtls_pk_get_bitlen(&caKey));
+        ok = psa_import_key(&attr, keyDer + sizeof(keyDer) - keyLen,
+                (size_t)keyLen, &id) == PSA_SUCCESS &&
+            psa_sign_message(id, alg, tbs, from.tbs.len,
+                der + from.raw.len - sigSz, sigSz, &len) == PSA_SUCCESS &&
+            mbedtls_x509_crt_parse_der(crts, der, from.raw.len) == 0;
+    }
+    (void)psa_destroy_key(id);
+    free(der);
+    mbedtls_pk_free(&caKey);
+    mbedtls_x509_crt_free(&from);
+    return ok;
+}
+
+/* Two CAs with one name. The second issued the server's certificate. */
+static int PathSameName(void)
+{
+    static const int path[] = { 0, 1 };
+    mbedtls_x509_crt cas;
+    mbedtls_x509_crl crls;
+    mbedtls_x509_crt own;
+    int ok;
+
+    mbedtls_x509_crt_init(&cas);
+    mbedtls_x509_crl_init(&crls);
+    mbedtls_x509_crt_init(&own);
+    ok = mbedtls_x509_crt_parse_file(&cas, ROOT_FILE) == 0 &&
+        mbedtls_x509_crl_parse_file(&crls, ROOT_CURRENT_CRL_FILE) == 0 &&
+        ParseResigned(&own, NO_AKID_FILE, ALT_ROOT_KEY_FILE, 2, NULL) &&
+        ParseResigned(&own, ALT_ROOT_FILE, ROOT_KEY_FILE, 1,
+            &root.subject_key_id) &&
+        /* The first in the CA list, the second sent and issued by it */
+        VerifyPath(&cas, 0, NULL, &own, NO_AKID_KEY_FILE, path, 2, 0) &&
+        /* Revoked by the first's CRL, which has the second's name too */
+        VerifyPath(&cas, 0, &crls, &own, NO_AKID_KEY_FILE, path, 2,
+            MBEDTLS_X509_BADCERT_REVOKED | MBEDTLS_X509_BADCRL_NOT_TRUSTED) &&
+        /* Both in the CA list */
+        mbedtls_x509_crt_parse_file(&cas, ALT_ROOT_FILE) == 0 &&
+        VerifyPath(&cas, 1, NULL, &own, NO_AKID_KEY_FILE, path, 1, 0);
+    mbedtls_x509_crt_free(&own);
+    mbedtls_x509_crl_free(&crls);
+    mbedtls_x509_crt_free(&cas);
+    return ok;
+}
+
 /* Fails each allocation after the CA's verify callback, before the one for
  * the server's certificate, which its CRL check makes. The handshake fails,
  * also with VERIFY_OPTIONAL, and the verify result is not available. */
@@ -7518,6 +7711,9 @@ static const struct {
     { "CRL revoking the server, verify callback and authmode", CrlRevoked },
     { "CRL with a bad signature", CrlBadSig },
     { "CRL of a CA above the first CA from the list", CrlAboveCa },
+    { "path past a CA sent with another key, and server in the CA list",
+        PathCases },
+    { "path with two CAs of the same name", PathSameName },
     { "allocation failures in a CRL check", CrlNoMemoryModes },
     { "CRL of a server revoking the client", CrlServer },
     { "empty CRL, as from mbedtls_x509_crl_init", EmptyCrl },

@@ -554,6 +554,11 @@ Certificate verification:
 - `mbedtls_ssl_conf_ca_chain` leaves out a CA that wolfSSL does not load,
   such as an expired one. A peer certificate from that CA then fails as
   `NOT_TRUSTED`, where Mbed TLS reports `EXPIRED`.
+- wolfSSL tries one CA for each certificate: the one with its authority key
+  identifier, or without one, the first found with its issuer's name. Mbed
+  TLS tries each CA with that name. So a certificate can fail as
+  `NOT_TRUSTED` if it has no authority key identifier and two CAs have its
+  issuer's name, or if it has one and its CA has no subject key identifier.
 - A certificate's issuer name must match its CA's subject name exactly, as
   encoded. Mbed TLS also takes names that differ only in letter case or in
   string type (PrintableString or UTF8String). Such a certificate fails as

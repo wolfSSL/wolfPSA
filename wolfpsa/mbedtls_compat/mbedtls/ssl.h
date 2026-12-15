@@ -269,7 +269,6 @@ typedef enum {
 struct WOLFSSL_CTX;
 struct WOLFSSL;
 struct WOLFSSL_SESSION;
-struct wolfPSA_MbedCaId;
 struct mbedtls_ssl_context;
 
 typedef int mbedtls_ssl_send_t(void* ctx, const unsigned char* buf,
@@ -309,8 +308,8 @@ typedef struct mbedtls_ssl_config {
     const int* ciphersuites; /* the application's, NULL for the default */
     const char* const* alpn_list; /* the application's, NULL for none */
     mbedtls_x509_crt* ca_chain; /* the application's */
-    struct wolfPSA_MbedCaId* ca_ids; /* per CA of ca_chain */
-    size_t ca_count; /* of ca_ids */
+    unsigned char* ca_loaded; /* per CA of ca_chain, whether wolfSSL has it */
+    int ca_count; /* of ca_loaded */
     mbedtls_x509_crl* ca_crl; /* the application's, read at each handshake */
     mbedtls_x509_crt* own_cert; /* the application's, loaded per connection */
     mbedtls_pk_context* own_key;
