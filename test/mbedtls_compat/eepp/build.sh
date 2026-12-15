@@ -35,6 +35,13 @@ cd "$dir/eepp"
 # Without SFTP: eepp's libssh2 calls Mbed TLS's crypto
 step generate "$premake/bin/release/premake5" --disable-static-build \
     --with-backend=SDL3 --without-vfs-sftp gmake
-libdir=$(dirname "$lib")
-export LDFLAGS="-L$libdir -lwolfpsa -Wl,-rpath,$libdir ${LDFLAGS:-}"
-step make make -C make/linux config="release_$arch" eepp-unit_tests
+# premake's makefiles do not follow flag changes: new flags build all again
+flags="$lib ${CPPFLAGS:-} ${CFLAGS:-} ${CXXFLAGS:-} ${LDFLAGS:-}"
+if [ "$(cat "$dir/build.flags" 2>/dev/null)" != "$flags" ]; then
+    step clean make -C make/linux config="release_$arch" clean
+    echo "$flags" > "$dir/build.flags"
+fi
+# Arguments, as the caller's make passes its command line variables down
+step make make -C make/linux config="release_$arch" \
+    CPPFLAGS="${CPPFLAGS:-}" CFLAGS="${CFLAGS:-}" CXXFLAGS="${CXXFLAGS:-}" \
+    LDFLAGS="$lib ${LDFLAGS:-}" eepp-unit_tests

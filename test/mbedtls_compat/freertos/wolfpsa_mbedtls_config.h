@@ -19,9 +19,9 @@
  * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1335, USA
  */
 
-/* MBEDTLS_CONFIG_FILE for the FreeRTOS transport. wolfPSA has no
- * mbedtls/mbedtls_config.h; its settings come from build_info.h. The
- * transport gets task.h through FreeRTOS's own Mbed TLS config, as here.
+/* MBEDTLS_CONFIG_FILE for the FreeRTOS transport. wolfPSA's settings come
+ * from build_info.h. The transport gets task.h through FreeRTOS's own Mbed
+ * TLS config, as here.
  */
 
 #include "FreeRTOS.h"

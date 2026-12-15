@@ -870,7 +870,9 @@ localhost, TLS 1.2 and 1.3, a trusted certificate, a wrong host name, an
 untrusted certificate and session resumption, and a failed handshake. It
 needs `MBEDTLS_THREADING_C=1`, as eepp's Mbed TLS has it, SDL3, libuuid
 and unzip for the build, openssl, and network access to fetch eepp and
-premake. The build is large: the eepp library and its modules.
+premake. The build is large: the eepp library and its modules. eepp is
+built without SFTP, as its libssh2 calls Mbed TLS crypto functions that
+the layer does not have.
 
 Notes:
 
