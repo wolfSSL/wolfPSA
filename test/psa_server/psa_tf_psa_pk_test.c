@@ -55,7 +55,7 @@ static const ParseCase parseCases[] = {
     { CERT("ecc-keyPkcs8.der"), 0 },
     { CERT("ca-ecc384-key.pem"), 0 },
     { CERT("server-keyEnc.pem"), ENCRYPTED },
-    { CERT("server-keyPkcs8Enc.pem"), ENCRYPTED },
+    { CERT("server-keyPkcs8Enc.pem"), MBEDTLS_ERR_PK_PASSWORD_REQUIRED },
     { CERT("server-cert.pem"), INVALID },
 #ifdef TEST_MLDSA
     { MLDSA("mldsa44_priv-only.der"), 0 },
@@ -64,6 +64,23 @@ static const ParseCase parseCases[] = {
     /* On Linux, this file reports a larger size than it reads */
     { "/sys/devices/system/cpu/online", MBEDTLS_ERR_PK_FILE_IO_ERROR }
 };
+
+#if defined(MBEDTLS_PKCS5_C)
+#define PWD "yassl123"
+
+/* With the password PWD */
+static const ParseCase pwdCases[] = {
+    { CERT("server-keyPkcs8Enc2.pem"), 0 },
+    { CERT("server-keyPkcs8.der"), 0 },
+    { CERT("server-cert.der"), INVALID },
+    { CERT("ecc-keyPub.der"), INVALID }
+};
+
+/* With a wrong password */
+static const ParseCase badPwdCases[] = {
+    { CERT("server-keyPkcs8Enc2.pem"), MBEDTLS_ERR_PK_PASSWORD_MISMATCH }
+};
+#endif /* MBEDTLS_PKCS5_C */
 
 static const ParseCase publicCases[] = {
     { CERT("ecc-keyPub.der"), 0 },
@@ -111,8 +128,9 @@ static void Check(int ok, const char* name)
     }
 }
 
-/* Private keys, or with pub public keys */
-static void Parse(const ParseCase* cases, size_t count, int pub)
+/* Private keys with pwd, or with pub public keys */
+static void Parse(const ParseCase* cases, size_t count, int pub,
+    const char* pwd)
 {
     mbedtls_pk_context pk;
     size_t i;
@@ -121,7 +139,7 @@ static void Parse(const ParseCase* cases, size_t count, int pub)
     for (i = 0; i < count; i++) {
         mbedtls_pk_init(&pk);
         ret = pub ? mbedtls_pk_parse_public_keyfile(&pk, cases[i].file) :
-            mbedtls_pk_parse_keyfile(&pk, cases[i].file, NULL);
+            mbedtls_pk_parse_keyfile(&pk, cases[i].file, pwd);
         Check(ret == cases[i].ret, cases[i].file);
         mbedtls_pk_free(&pk);
     }
@@ -199,8 +217,14 @@ int main(void)
         printf("FAIL: psa_crypto_init\n");
         return 1;
     }
-    Parse(parseCases, sizeof(parseCases) / sizeof(parseCases[0]), 0);
-    Parse(publicCases, sizeof(publicCases) / sizeof(publicCases[0]), 1);
+    Parse(parseCases, sizeof(parseCases) / sizeof(parseCases[0]), 0, NULL);
+#if defined(MBEDTLS_PKCS5_C)
+    Parse(pwdCases, sizeof(pwdCases) / sizeof(pwdCases[0]), 0, PWD);
+    Parse(badPwdCases, sizeof(badPwdCases) / sizeof(badPwdCases[0]), 0,
+        "yassl12");
+#endif /* MBEDTLS_PKCS5_C */
+    Parse(publicCases, sizeof(publicCases) / sizeof(publicCases[0]), 1,
+        NULL);
     CanDo();
     TrailingData();
     BadInput();

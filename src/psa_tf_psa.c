@@ -42,6 +42,7 @@
 #include <wolfssl/wolfcrypt/memory.h>
 #include <wolfssl/wolfcrypt/misc.h>
 #include <wolfssl/wolfcrypt/asn.h>
+#include <wolfssl/wolfcrypt/coding.h>
 #include <wolfssl/wolfcrypt/rsa.h>
 #include <wolfssl/wolfcrypt/ecc.h>
 #include <wolfssl/wolfcrypt/curve25519.h>
@@ -70,6 +71,11 @@
 #if defined(MBEDTLS_BASE64_C) == defined(NO_CODING)
     #error "MBEDTLS_BASE64_C must be defined exactly when NO_CODING is not"
 #endif /* defined(MBEDTLS_BASE64_C) == defined(NO_CODING) */
+
+#if defined(MBEDTLS_PKCS5_C) != \
+        (defined(HAVE_PKCS8) && !defined(NO_PWDBASED))
+    #error "MBEDTLS_PKCS5_C must match HAVE_PKCS8 && !NO_PWDBASED"
+#endif /* MBEDTLS_PKCS5_C != (HAVE_PKCS8 && !NO_PWDBASED) */
 
 /* MBEDTLS_THREADING_C promises a key store safe to use from any thread */
 #if defined(MBEDTLS_THREADING_C) && \
@@ -436,26 +442,81 @@ int wolfPSA_MbedPkSetKey(mbedtls_pk_context* ctx, unsigned char* der,
 }
 #endif /* WOLFPSA_MBEDTLS_COMPAT */
 
-/* A PEM key encrypted with a password, PKCS #8 or traditional */
-static int PkIsEncrypted(const unsigned char* key, size_t keylen)
-{
-    static const char* const marks[] = {
-        "-----BEGIN ENCRYPTED PRIVATE KEY-----",
-        "Proc-Type: 4,ENCRYPTED"
-    };
-    size_t markLen;
-    size_t i;
-    size_t j;
+/* PEM marks of an encrypted PKCS #8 key and of a traditional encrypted key */
+#define PK_PEM_PKCS8_ENCRYPTED "-----BEGIN ENCRYPTED PRIVATE KEY-----"
+#define PK_PEM_PKCS8_ENCRYPTED_END "-----END ENCRYPTED PRIVATE KEY-----"
+#define PK_PEM_ENCRYPTED "Proc-Type: 4,ENCRYPTED"
 
-    for (i = 0; i < XELEM_CNT(marks); i++) {
-        markLen = XSTRLEN(marks[i]);
-        for (j = 0; j + markLen <= keylen; j++) {
-            if (XMEMCMP(key + j, marks[i], markLen) == 0) {
-                return 1;
-            }
+/* Offset of mark in key, or keylen */
+static size_t PkFindMark(const unsigned char* key, size_t keylen,
+    const char* mark)
+{
+    size_t markLen = XSTRLEN(mark);
+    size_t i;
+
+    for (i = 0; i + markLen <= keylen; i++) {
+        if (XMEMCMP(key + i, mark, markLen) == 0) {
+            return i;
         }
     }
-    return 0;
+    return keylen;
+}
+
+/* An EncryptedPrivateKeyInfo: an AlgorithmIdentifier, then an OCTET STRING */
+static int PkIsEncryptedPkcs8(const byte* der, word32 len)
+{
+    word32 idx = 0;
+    word32 algEnd;
+    word32 oid;
+    int seqLen;
+    byte tag = 0;
+
+    if (GetSequence(der, &idx, &seqLen, len) < 0 ||
+            GetSequence(der, &idx, &seqLen, len) < 0) {
+        return 0;
+    }
+    algEnd = idx + (word32)seqLen;
+    return GetObjectId(der, &idx, &oid, oidIgnoreType, algEnd) >= 0 &&
+        GetASNTag(der, &algEnd, &tag, len) >= 0 && tag == ASN_OCTET_STRING;
+}
+
+/* Decrypts an EncryptedPrivateKeyInfo in place, clears the rest, and checks
+ * the key */
+static int PkDecrypt(mbedtls_pk_context* ctx, const unsigned char* pwd,
+    size_t pwdlen)
+{
+#if defined(MBEDTLS_PKCS5_C)
+    int ret;
+
+    if (pwdlen > (size_t)INT_MAX) {
+        return PSA_ERROR_INVALID_ARGUMENT;
+    }
+    ret = wc_DecryptPKCS8Key(ctx->der, (word32)ctx->der_len,
+        (const char*)pwd, (int)pwdlen);
+    if (ret > 0) {
+        mbedtls_platform_zeroize(ctx->der + ret, ctx->der_len - (size_t)ret);
+        ctx->der_len = (size_t)ret;
+        ret = PkCheck(ctx, 0);
+        /* wolfCrypt does not check the padding: a wrong password can give a
+         * SEQUENCE that is not a key */
+        if (ret == MBEDTLS_ERR_PK_KEY_INVALID_FORMAT) {
+            ret = MBEDTLS_ERR_PK_PASSWORD_MISMATCH;
+        }
+    }
+    else if (ret == WC_NO_ERR_TRACE(ALGO_ID_E) ||
+            ret == WC_NO_ERR_TRACE(NOT_COMPILED_IN)) {
+        ret = MBEDTLS_ERR_PK_FEATURE_UNAVAILABLE;
+    }
+    else {
+        ret = wolfPSA_MbedRet(ret, MBEDTLS_ERR_PK_PASSWORD_MISMATCH);
+    }
+    return ret;
+#else
+    (void)ctx;
+    (void)pwd;
+    (void)pwdlen;
+    return MBEDTLS_ERR_PK_FEATURE_UNAVAILABLE;
+#endif /* MBEDTLS_PKCS5_C */
 }
 
 /* An empty context and a key */
@@ -472,6 +533,26 @@ static int PkParseArgs(const mbedtls_pk_context* ctx, const unsigned char* key,
     return 0;
 }
 
+#if defined(WOLFSSL_PEM_TO_DER) && !defined(NO_CERTS)
+/* The DER of an encrypted PKCS #8 PEM key, still encrypted, which wolfCrypt's
+ * PEM code would decrypt with WOLFSSL_ENCRYPTED_KEYS */
+static int PkEncryptedPemToDer(const unsigned char* key, size_t keylen,
+    unsigned char* der)
+{
+    size_t begin = PkFindMark(key, keylen, PK_PEM_PKCS8_ENCRYPTED) +
+        XSTRLEN(PK_PEM_PKCS8_ENCRYPTED);
+    size_t end = begin + PkFindMark(key + begin, keylen - begin,
+        PK_PEM_PKCS8_ENCRYPTED_END);
+    word32 derLen = (word32)keylen;
+
+    if (end == keylen || Base64_Decode(key + begin, (word32)(end - begin),
+            der, &derLen) != 0 || derLen == 0) {
+        return WC_NO_ERR_TRACE(ASN_PARSE_E);
+    }
+    return (int)derLen;
+}
+#endif /* WOLFSSL_PEM_TO_DER && !NO_CERTS */
+
 /* PEM with a header of the wolfCrypt type, or DER, into a new buffer */
 static int PkPemToDer(const unsigned char* key, size_t keylen, int type,
     int dynType, unsigned char** out, size_t* outLen)
@@ -487,7 +568,11 @@ static int PkPemToDer(const unsigned char* key, size_t keylen, int type,
         return PSA_ERROR_INSUFFICIENT_MEMORY;
     }
 #if defined(WOLFSSL_PEM_TO_DER) && !defined(NO_CERTS)
-    if (type == PRIVATEKEY_TYPE) {
+    if (type == PRIVATEKEY_TYPE &&
+            PkFindMark(key, keylen, PK_PEM_PKCS8_ENCRYPTED) != keylen) {
+        ret = PkEncryptedPemToDer(key, keylen, *out);
+    }
+    else if (type == PRIVATEKEY_TYPE) {
         /* Keeps a PKCS #8 header, which names the curve of an EC key */
         ret = wc_KeyPemToDer(key, (int)keylen, *out, (int)keylen, NULL);
     }
@@ -520,25 +605,33 @@ static int PkPemToDer(const unsigned char* key, size_t keylen, int type,
     return ret;
 }
 
-/* PEM or DER. Encrypted keys are not supported, so pwd is not used. */
+/* PEM or DER, and PKCS #8 encrypted with a password. A traditional encrypted
+ * PEM key is not supported. */
 int mbedtls_pk_parse_key(mbedtls_pk_context* ctx, const unsigned char* key,
     size_t keylen, const unsigned char* pwd, size_t pwdlen)
 {
     int ret;
 
-    (void)pwd;
-    (void)pwdlen;
-
     ret = PkParseArgs(ctx, key, keylen);
     if (ret != 0) {
         return ret;
     }
-    if (PkIsEncrypted(key, keylen)) {
+    if (PkFindMark(key, keylen, PK_PEM_ENCRYPTED) != keylen) {
         return MBEDTLS_ERR_PK_FEATURE_UNAVAILABLE;
+    }
+    /* As in Mbed TLS: encrypted PEM needs a password, encrypted DER without
+     * one is an invalid key */
+    if (pwdlen == 0 &&
+            PkFindMark(key, keylen, PK_PEM_PKCS8_ENCRYPTED) != keylen) {
+        return MBEDTLS_ERR_PK_PASSWORD_REQUIRED;
     }
     ret = PkPemToDer(key, keylen, PRIVATEKEY_TYPE, DYNAMIC_TYPE_PRIVATE_KEY,
         &ctx->der, &ctx->der_len);
-    if (ret == 0) {
+    if (ret == 0 && pwdlen != 0 &&
+            PkIsEncryptedPkcs8(ctx->der, (word32)ctx->der_len)) {
+        ret = PkDecrypt(ctx, pwd, pwdlen);
+    }
+    else if (ret == 0) {
         ret = PkCheck(ctx, 0);
     }
     if (ret != 0) {

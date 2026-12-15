@@ -21,9 +21,9 @@
 
 /* Key parsing and writing through the TF-PSA-Crypto 1.x API. The cases of
  * mbedtls_pk_parse_keyfile and mbedtls_pk_parse_public_keyfile come from
- * TF-PSA-Crypto's tests/suites/test_suite_pkparse.data, those without a
- * password, and the writing cases from test_suite_pkwrite.data. Run from
- * framework/data_files in an Mbed TLS checkout. */
+ * TF-PSA-Crypto's tests/suites/test_suite_pkparse.data, and the writing cases
+ * from test_suite_pkwrite.data. Run from framework/data_files in an Mbed TLS
+ * checkout. */
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -37,7 +37,9 @@
 #include <wolfssl/wolfcrypt/settings.h>
 
 #define INVALID MBEDTLS_ERR_PK_KEY_INVALID_FORMAT
-#define ENCRYPTED MBEDTLS_ERR_PK_FEATURE_UNAVAILABLE
+#define UNAVAILABLE MBEDTLS_ERR_PK_FEATURE_UNAVAILABLE
+#define PWD "PolarSSLTest"
+#define BAD_PWD "PolarSSLTes"
 #define NO_CURVE MBEDTLS_ERR_PK_UNKNOWN_NAMED_CURVE
 #define EC_KEY "ec_256_prv.pem"
 #define EC_PK8 "ec_prv.pk8param"
@@ -98,8 +100,9 @@ static const ParseCase keyCases[] = {
     { "rsa_pkcs1_769_clear.der", 0, 769 },
     /* Compressed public key. Mbed TLS: 0 */
     { "ec_256_prv.comp.pem", INVALID, 0 },
-    /* Encrypted keys are not supported. Mbed TLS: PASSWORD_REQUIRED */
-    { "rsa_pkcs8_pbes2_pbkdf2_1024_aes128cbc.pem", ENCRYPTED, 0 },
+    { "rsa_pkcs8_pbes2_pbkdf2_1024_aes128cbc.pem",
+        MBEDTLS_ERR_PK_PASSWORD_REQUIRED, 0 },
+    { "rsa_pkcs8_pbes2_pbkdf2_1024_aes128cbc.der", INVALID, 0 },
     /* Not in Mbed TLS's cases */
     { "ec_224_prv.pem", NO_CURVE, 0 },
     { "server2.key", 0, 2048 },
@@ -125,6 +128,39 @@ static const ParseCase keyCases[] = {
 #endif /* TEST_MLDSA */
     { "missing.key", MBEDTLS_ERR_PK_FILE_IO_ERROR, 0 }
 };
+
+#if defined(MBEDTLS_PKCS5_C)
+/* With the password PWD */
+static const ParseCase pwdCases[] = {
+    { "rsa_pkcs8_pbes2_pbkdf2_1024_aes128cbc.pem", 0, 1024 },
+    { "rsa_pkcs8_pbes2_pbkdf2_1024_aes128cbc.der", 0, 1024 },
+    { "rsa_pkcs8_pbes2_pbkdf2_2048_aes128cbc_sha256.pem", 0, 2048 },
+    { "rsa_pkcs8_pbes2_pbkdf2_4096_aes256cbc.der", 0, 4096 },
+    /* wolfCrypt has no AES-192 for keys, and takes PRFs other than
+     * HMAC-SHA256 as HMAC-SHA1. Mbed TLS: 0 */
+    { "rsa_pkcs8_pbes2_pbkdf2_1024_aes192cbc.pem", UNAVAILABLE, 0 },
+    { "rsa_pkcs8_pbes2_pbkdf2_1024_aes128cbc_sha384.pem",
+        MBEDTLS_ERR_PK_PASSWORD_MISMATCH, 0 },
+    /* Traditional encrypted PEM is not supported. Mbed TLS: 0 */
+    { "test-ca.key", UNAVAILABLE, 0 },
+    { "server5.key.enc", UNAVAILABLE, 0 },
+    /* DES and PKCS #12, from Mbed TLS 3.6's cases */
+    { "rsa_pkcs8_pbes2_pbkdf2_1024_3des_sha256.pem", 0, 1024 },
+    { "rsa_pkcs8_pbes2_pbkdf2_2048_des.der", 0, 2048 },
+    { "rsa_pkcs8_pbe_sha1_1024_3des.pem", 0, 1024 },
+    /* Not an EncryptedPrivateKeyInfo */
+    { "server5.crt.der", INVALID, 0 },
+    { "ec_256_pub.der", INVALID, 0 }
+};
+
+/* With the password BAD_PWD */
+static const ParseCase badPwdCases[] = {
+    { "rsa_pkcs8_pbes2_pbkdf2_1024_aes128cbc.pem",
+        MBEDTLS_ERR_PK_PASSWORD_MISMATCH, 0 },
+    { "rsa_pkcs8_pbes2_pbkdf2_1024_aes128cbc.der",
+        MBEDTLS_ERR_PK_PASSWORD_MISMATCH, 0 }
+};
+#endif /* MBEDTLS_PKCS5_C */
 
 static const ParseCase publicCases[] = {
     { "rsa_pkcs8_2048_public.pem", 0, 2048 },
@@ -197,7 +233,8 @@ static const struct {
         PSA_KEY_USAGE_VERIFY_HASH, 0 }
 };
 
-typedef int (*ParseFile)(mbedtls_pk_context* pk, const char* file);
+typedef int (*ParseFile)(mbedtls_pk_context* pk, const char* file,
+    const char* pwd);
 
 static int fails;
 
@@ -209,9 +246,11 @@ static void Check(int ok, const char* name)
     }
 }
 
-static int ParseKeyFile(mbedtls_pk_context* pk, const char* file)
+static int ParsePublicKeyFile(mbedtls_pk_context* pk, const char* file,
+    const char* pwd)
 {
-    return mbedtls_pk_parse_keyfile(pk, file, NULL);
+    (void)pwd;
+    return mbedtls_pk_parse_public_keyfile(pk, file);
 }
 
 static int ParseKey(mbedtls_pk_context* pk, const char* file, int pub)
@@ -221,7 +260,7 @@ static int ParseKey(mbedtls_pk_context* pk, const char* file, int pub)
 }
 
 static void Parse(const ParseCase* cases, size_t count, ParseFile parse,
-    const char* label)
+    const char* label, const char* pwd)
 {
     mbedtls_pk_context pk;
     size_t bits;
@@ -230,15 +269,16 @@ static void Parse(const ParseCase* cases, size_t count, ParseFile parse,
 
     for (i = 0; i < count; i++) {
         mbedtls_pk_init(&pk);
-        ret = parse(&pk, cases[i].file);
+        ret = parse(&pk, cases[i].file, pwd);
         bits = mbedtls_pk_get_bitlen(&pk);
         if (ret == cases[i].ret && bits == cases[i].bits) {
-            printf("PASS: %s %s\n", label, cases[i].file);
+            printf("PASS: %s %s %s\n", label, cases[i].file,
+                (pwd == NULL) ? "" : pwd);
         }
         else {
-            printf("FAIL: %s %s: returned %d, %u bits, expected %d, %u bits\n",
-                label, cases[i].file, ret, (unsigned)bits, cases[i].ret,
-                (unsigned)cases[i].bits);
+            printf("FAIL: %s %s %s: returned %d, %u bits, expected %d, "
+                "%u bits\n", label, cases[i].file, (pwd == NULL) ? "" : pwd,
+                ret, (unsigned)bits, cases[i].ret, (unsigned)cases[i].bits);
             fails++;
         }
         mbedtls_pk_free(&pk);
@@ -745,10 +785,16 @@ int main(void)
         printf("FAIL: psa_crypto_init\n");
         return 1;
     }
-    Parse(keyCases, sizeof(keyCases) / sizeof(keyCases[0]), ParseKeyFile,
-        "parse_keyfile");
+    Parse(keyCases, sizeof(keyCases) / sizeof(keyCases[0]),
+        mbedtls_pk_parse_keyfile, "parse_keyfile", NULL);
+#if defined(MBEDTLS_PKCS5_C)
+    Parse(pwdCases, sizeof(pwdCases) / sizeof(pwdCases[0]),
+        mbedtls_pk_parse_keyfile, "parse_keyfile", PWD);
+    Parse(badPwdCases, sizeof(badPwdCases) / sizeof(badPwdCases[0]),
+        mbedtls_pk_parse_keyfile, "parse_keyfile", BAD_PWD);
+#endif /* MBEDTLS_PKCS5_C */
     Parse(publicCases, sizeof(publicCases) / sizeof(publicCases[0]),
-        mbedtls_pk_parse_public_keyfile, "parse_public_keyfile");
+        ParsePublicKeyFile, "parse_public_keyfile", NULL);
     CanDo();
     KeyType();
 #if defined(TEST_MLDSA) && !defined(WOLFSSL_NO_ML_DSA_44)
