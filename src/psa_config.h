@@ -28,6 +28,10 @@
 #define WOLFPSA_CONFIG_H
 
 #include <wolfssl/wolfcrypt/settings.h>
+/* types.h may disable wc_static_assert() outside wolfSSL's own build */
+#ifndef WC_USE_STATIC_ASSERT
+#define WC_USE_STATIC_ASSERT
+#endif
 #include <wolfssl/wolfcrypt/types.h>
 #include <wolfssl/version.h>
 

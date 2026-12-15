@@ -74,7 +74,12 @@
  * backends. */
 #ifndef WOLFPSA_AES_FAST
 #define WC_AES_BITSLICED
+#include <stdint.h>
+/* sizeof(Aes) is 2 KB at word size 8, 123 KB at wolfCrypt's default of 64 */
+#if !defined(WC_AES_BS_WORD_SIZE) && UINTPTR_MAX <= 0xFFFFFFFF
+#define WC_AES_BS_WORD_SIZE 8
 #endif
+#endif /* !WOLFPSA_AES_FAST */
 #define WOLFSSL_HAVE_PRF
 #define HAVE_HKDF
 #define HAVE_PBKDF2
