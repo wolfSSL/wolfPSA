@@ -195,6 +195,61 @@ jobs:
           make -j"$(nproc)" MBEDTLS_COMPAT=1 MBEDTLS_THREADING_C=1 ASAN=1 \
             mbedtls-compat-gauche
 
+  # make MBEDTLS_COMPAT=1 mbedtls-compat-eepp: eepp's TLS tests, eepp on
+  # libwolfpsa.so
+  mbedtls-compat-eepp:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CCACHE_KEY: ccache-eepp-${{ github.run_id }}-${{ github.run_attempt }}
+
+    steps:
+      - name: Check out wolfPSA
+        uses: actions/checkout@v4
+
+      # SDL3 for eepp's window backend, uuid-dev and unzip for premake
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential ccache libsdl3-dev uuid-dev \
+            unzip
+
+      # The newest cache from a push. Pull requests read it but never save.
+      - name: Restore ccache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.ccache
+          key: ${{ env.CCACHE_KEY }}
+          restore-keys: ccache-eepp-
+
+      # gcc and g++ through ccache's links
+      - name: Set up ccache
+        run: |
+          echo "CCACHE_DIR=$HOME/.ccache" >> "$GITHUB_ENV"
+          echo /usr/lib/ccache >> "$GITHUB_PATH"
+          export CCACHE_DIR="$HOME/.ccache"
+          ccache -M 200M
+          ccache -z
+
+      - name: Clone sibling wolfSSL
+        run: git clone --depth 1 https://github.com/wolfSSL/wolfssl ../wolfssl
+
+      - name: Build eepp and run its TLS tests
+        run: |
+          make -j"$(nproc)" MBEDTLS_COMPAT=1 MBEDTLS_THREADING_C=1 \
+            mbedtls-compat-eepp
+
+      - name: Show ccache statistics
+        if: ${{ !cancelled() }}
+        run: ccache -s
+
+      - name: Save ccache
+        if: github.event_name == 'push'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.ccache
+          key: ${{ env.CCACHE_KEY }}
+
   # make MBEDTLS_COMPAT=1 mbedtls-compat-suite-ref: the same ssl suite on Mbed
   # TLS's own libraries, where every case must pass. No wolfSSL.
   mbedtls-compat-suite-ref:

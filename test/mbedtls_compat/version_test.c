@@ -24,6 +24,11 @@
 #include <stdio.h>
 #include <string.h>
 
+/* As in Mbed TLS, the configuration header alone has the options */
+#include <mbedtls/mbedtls_config.h>
+#ifndef MBEDTLS_VERSION_C
+    #error "mbedtls/mbedtls_config.h has no MBEDTLS_VERSION_C"
+#endif /* !MBEDTLS_VERSION_C */
 #include <mbedtls/version.h>
 
 /* The macros agree with each other */

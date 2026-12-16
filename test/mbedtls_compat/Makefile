@@ -232,6 +232,12 @@ GAUCHE_BUILD := $(BUILD_DIR)/gauche
 # Made once build.sh has built it all. build.sh removes the directory first.
 GAUCHE_DONE := $(GAUCHE_BUILD)/build.done
 
+# eepp and premake from eepp/fetch.sh, built in place, eepp on WOLFPSA_SHLIB
+EEPP := $(CURDIR)/eepp
+EEPP_DIR := $(BUILD_DIR)/eepp
+EEPP_STAMP := $(EEPP_DIR).stamp
+EEPP_TESTS := $(EEPP_DIR)/eepp/bin/unit_tests/eepp-unit_tests
+
 # $(call run_suite,title,check.py options) runs the suite $< from the clone's
 # tests/, for the .data's ../framework/data_files paths. check.py compares
 # each case with cases.txt, and the exit status with the outcomes.
@@ -286,7 +292,7 @@ export ASAN_OPTIONS := $(if $(ASAN_OPTIONS),$(ASAN_OPTIONS):)$(ASAN_LINK_ORDER)
 export PYTHONDONTWRITEBYTECODE := 1
 
 .PHONY: test unit programs suite suite-ref suite-patch freertos libgit2 \
-	curl ixwebsocket openldap gauche data-check wolfssl-check FORCE
+	curl ixwebsocket openldap gauche eepp data-check wolfssl-check FORCE
 
 # Everything that tests wolfPSA
 test: unit programs suite
@@ -342,6 +348,10 @@ gauche: ASAN_OPTIONS := \
 	$(ASAN_OPTIONS):detect_stack_use_after_return=0:detect_leaks=0
 gauche: $(GAUCHE_DONE)
 	sh $(GAUCHE)/run.sh $(GAUCHE_BUILD)
+
+# eepp's TLS tests against openssl s_server on localhost
+eepp: $(EEPP_TESTS)
+	sh $(EEPP)/run.sh $(EEPP_DIR)
 
 # Saves the clone's changes to mbedtls.patch, below its license lines. A
 # clone that only unit or programs used has none.
@@ -564,6 +574,22 @@ $(GAUCHE_DONE): $(GAUCHE_STAMP) $(GAUCHE)/build.sh $(WOLFPSA_SHLIB)
 	+MBEDTLS_CFLAGS="$(LAYER_FLAGS) -DWOLFPSA_MBEDTLS_3" \
 		CFLAGS="-g $(CFLAGS) $(SANITIZE_FLAGS)" LDFLAGS="$(WOLFPSA_LDFLAGS)" \
 		sh $(GAUCHE)/build.sh $(GAUCHE_SRC) $(GAUCHE_BUILD) $(WOLFPSA_SHLIB)
+	touch $@
+
+$(EEPP_STAMP): $(EEPP)/fetch.sh
+	rm -rf $(EEPP_DIR)
+	sh $< $(EEPP_DIR)
+	touch $@
+
+# eepp's own Mbed TLS has MBEDTLS_THREADING_C. Its makefiles follow changes to
+# wolfPSA's headers.
+$(EEPP_TESTS): $(EEPP_STAMP) $(EEPP)/build.sh $(WOLFPSA_SHLIB)
+	@if [ "$(MBEDTLS_THREADING_C)" != 1 ]; then \
+		echo "Run with MBEDTLS_THREADING_C=1, as eepp's Mbed TLS"; exit 1; \
+	fi
+	+CPPFLAGS="$(LAYER_FLAGS) -DWOLFPSA_MBEDTLS_3" CFLAGS="$(SANITIZE_FLAGS)" \
+		CXXFLAGS="$(SANITIZE_FLAGS)" LDFLAGS="$(WOLFPSA_LDFLAGS)" \
+		sh $(EEPP)/build.sh $(EEPP_DIR) $(WOLFPSA_SHLIB)
 	touch $@
 
 # configure refuses a clone that is configured in place. autogen.sh only adds
