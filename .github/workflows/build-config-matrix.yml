@@ -99,6 +99,8 @@ jobs:
           - name: pbkdf2
             modifiers: "-HAVE_PBKDF2 +NO_PBKDF2"
             target: libwolfpsa.a
+          - name: no-pwdbased
+            modifiers: "+NO_PWDBASED"
           - name: ecc384
             modifiers: "-WOLFSSL_SP_384 -HAVE_ECC384"
           - name: no-ecc

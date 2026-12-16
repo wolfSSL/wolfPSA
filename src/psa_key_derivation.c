@@ -28,13 +28,15 @@
 #include "psa_config.h"
 #include "psa_want_gate.h"
 
-/* PBKDF2 needs HAVE_PBKDF2, as tools/psa_want_probe.c advertises it */
-#if defined(HAVE_PBKDF2) && !defined(NO_HMAC)
-    #define WOLFPSA_PBKDF2_HMAC
-#endif
-#if defined(HAVE_PBKDF2) && defined(WOLFSSL_CMAC) && !defined(NO_AES)
-    #define WOLFPSA_PBKDF2_CMAC
-#endif
+/* NO_PWDBASED removes PBKDF2. Keep in sync with tools/psa_want_probe.c. */
+#if defined(HAVE_PBKDF2) && !defined(NO_PWDBASED)
+    #ifndef NO_HMAC
+        #define WOLFPSA_PBKDF2_HMAC
+    #endif
+    #if defined(WOLFSSL_CMAC) && !defined(NO_AES)
+        #define WOLFPSA_PBKDF2_CMAC
+    #endif
+#endif /* HAVE_PBKDF2 && !NO_PWDBASED */
 #if defined(WOLFPSA_PBKDF2_HMAC) || defined(WOLFPSA_PBKDF2_CMAC)
     #define WOLFPSA_PBKDF2
 #endif
