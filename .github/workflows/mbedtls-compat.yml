@@ -51,6 +51,14 @@ jobs:
               want-surface-test
           done
 
+      - name: Test without the session cache
+        if: matrix.options == ''
+        run: |
+          make MBEDTLS_COMPAT=1 BUILD_DIR=build-no-SESSION_CACHE \
+            MBEDTLS_PATH=build/mbedtls_compat/mbedtls \
+            WOLFSSL_CPPFLAGS="-DWOLFSSL_USER_SETTINGS -DNO_SESSION_CACHE" \
+            mbedtls-compat-unit
+
       # As an application might, with its Mbed TLS 3.6 flags
       - name: Build the library with WOLFPSA_MBEDTLS_3
         if: matrix.options == ''

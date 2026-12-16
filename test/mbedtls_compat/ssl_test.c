@@ -3918,6 +3918,7 @@ static int AuthmodeNoneAfterSetup(void)
     return ok;
 }
 
+#ifndef NO_SESSION_CACHE
 #ifdef HAVE_EXT_CACHE
 /* Each allocation of a load fails in turn, leaving the session empty.
  * wolfSSL's decoder does not say why, so each failure is BAD_INPUT_DATA. */
@@ -4372,6 +4373,35 @@ static int SaveTls13(void)
     return ok;
 }
 #endif /* MBEDTLS_SSL_PROTO_TLS1_3 */
+#else
+/* Handshakes work without sessions, which get, set, save and load refuse */
+static int SessionUnavailable(void)
+{
+    const unsigned char buf[SESSION_HDR_SZ] = { 0 };
+    mbedtls_ssl_session session;
+    size_t olen = 1;
+    int ok = PeersVersion(MBEDTLS_SSL_VERSION_TLS1_2) && Connected() &&
+        mbedtls_ssl_session_reset(&cli.ssl) == 0 &&
+        mbedtls_ssl_session_reset(&srv.ssl) == 0 && Connected();
+
+    mbedtls_ssl_session_init(&session);
+    ok = ok && mbedtls_ssl_get_session(&cli.ssl, &session) ==
+            MBEDTLS_ERR_SSL_FEATURE_UNAVAILABLE && session.session == NULL;
+    /* Past the checks for an empty session */
+    session.session = wolfSSL_SESSION_new();
+    ok = ok && session.session != NULL &&
+        mbedtls_ssl_set_session(&cli.ssl, &session) ==
+            MBEDTLS_ERR_SSL_FEATURE_UNAVAILABLE &&
+        mbedtls_ssl_session_save(&session, NULL, 0, &olen) ==
+            MBEDTLS_ERR_SSL_FEATURE_UNAVAILABLE && olen == 0 &&
+        mbedtls_ssl_session_load(&session, buf, sizeof(buf)) ==
+            MBEDTLS_ERR_SSL_FEATURE_UNAVAILABLE;
+    mbedtls_ssl_session_free(&session);
+    PeerFree(&cli);
+    PeerFree(&srv);
+    return ok;
+}
+#endif /* !NO_SESSION_CACHE */
 
 #ifdef MBEDTLS_SSL_CACHE_C
 /* Resets both peers for a new handshake with session */
@@ -4521,6 +4551,30 @@ static int CacheResumed(void)
     memset(&c, 0, sizeof(c));
     return CacheResume(&c) == 1 && c.sets == 1 && c.gets == 1 && c.found &&
         c.idLen == 32;
+}
+
+/* Each session that a client got resumes, not only the last one */
+static int CacheSeveral(void)
+{
+    mbedtls_ssl_session sessions[3];
+    const size_t count = sizeof(sessions) / sizeof(sessions[0]);
+    size_t i;
+    int ok = PeersVersion(MBEDTLS_SSL_VERSION_TLS1_2);
+
+    for (i = 0; i < count; i++) {
+        mbedtls_ssl_session_init(&sessions[i]);
+        ok = ok && mbedtls_ssl_session_reset(&cli.ssl) == 0 &&
+            mbedtls_ssl_session_reset(&srv.ssl) == 0 && Connected() &&
+            !wolfSSL_session_reused(cli.ssl.ssl) &&
+            mbedtls_ssl_get_session(&cli.ssl, &sessions[i]) == 0;
+    }
+    for (i = 0; i < count; i++) {
+        ok = ok && Reconnect(&sessions[i]) == 1;
+        mbedtls_ssl_session_free(&sessions[i]);
+    }
+    PeerFree(&cli);
+    PeerFree(&srv);
+    return ok;
 }
 
 /* As in Mbed TLS, a server without a cache does not resume */
@@ -5367,6 +5421,7 @@ static int PskUnknownTls12(void)
     return PskUnknownOf(NULL) && PskUnknownOf(&l) && l.calls == 1;
 }
 
+#ifndef NO_SESSION_CACHE
 /* A session from a PSK handshake resumes, with its verify result */
 static int PskResumeTls12(void)
 {
@@ -5390,6 +5445,7 @@ static int PskResumeTls12(void)
     PeerFree(&srv);
     return ok;
 }
+#endif /* !NO_SESSION_CACHE */
 
 /* A PSK suite, then a certificate one */
 static const int mixedSuites[] = {
@@ -7624,6 +7680,7 @@ static const struct {
     { "hybrid key share, TLS 1.3", HybridKeyShare },
 #endif /* TEST_HYBRID_KEY_SHARE */
     { "VERIFY_NONE set after setup, no host name", AuthmodeNoneAfterSetup },
+#ifndef NO_SESSION_CACHE
     { "session resumed, REQUIRED", ResumeRequired },
     { "session resumed, OPTIONAL", ResumeOptional },
     { "session without a client certificate, server REQUIRED",
@@ -7635,6 +7692,7 @@ static const struct {
         ResumeServerUntrusted },
 #ifdef MBEDTLS_SSL_CACHE_C
     { "session cache, TLS 1.2 session set and got", CacheResumed },
+    { "session cache, each of several sessions resumed", CacheSeveral },
     { "session cache not set, not resumed", CacheNone },
     { "session cache, older than wolfSSL's timeout", CacheOld },
 #ifdef MBEDTLS_HAVE_TIME
@@ -7672,6 +7730,10 @@ static const struct {
 #ifdef MBEDTLS_SSL_PROTO_TLS1_3
     { "TLS 1.3 session without a ticket not saved", SaveTls13 },
 #endif /* MBEDTLS_SSL_PROTO_TLS1_3 */
+#else
+    { "session reset, and get, set, save and load unavailable",
+        SessionUnavailable },
+#endif /* !NO_SESSION_CACHE */
 #if defined(MBEDTLS_SSL_SESSION_TICKETS) && defined(MBEDTLS_SSL_PROTO_TLS1_2)
     { "TLS 1.2 ticket by default, resumed", Tls12TicketDefault },
     { "TLS 1.2 tickets off, not resumed", Tls12TicketOff },
@@ -7706,7 +7768,9 @@ static const struct {
 #ifdef PSK_TLS1_2
     { "PSK, TLS 1.2 suites", PskTls12 },
     { "PSK, unknown identity, TLS 1.2", PskUnknownTls12 },
+#ifndef NO_SESSION_CACHE
     { "PSK session resumed, TLS 1.2", PskResumeTls12 },
+#endif /* !NO_SESSION_CACHE */
     { "PSK suites not offered without a PSK, TLS 1.2", PskSuiteNotOffered },
     { "PSK set after setup, only PSK suites, TLS 1.2", PskAfterSetup },
 #ifdef MBEDTLS_SSL_RENEGOTIATION

@@ -156,3 +156,22 @@ jobs:
 
       - name: Check accepted and refused configurations
         run: ./build-test/psa-config-policy.sh ../wolfssl
+
+      - name: Install 32-bit build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-multilib
+
+      # With wolfPSA's user_settings.h. Word size 64 fails an assert.
+      - name: Check the size of Aes on a 32-bit target
+        run: |
+          build() {
+            make CC="gcc -m32" BUILD_DIR=build-32-$1 \
+              WOLFSSL_CPPFLAGS="-DWOLFSSL_USER_SETTINGS $2" \
+              build-32-$1/obj/psa_aead.o
+          }
+          build default
+          build 16 -DWC_AES_BS_WORD_SIZE=16
+          build 32 -DWC_AES_BS_WORD_SIZE=32
+          build 64 -DWC_AES_BS_WORD_SIZE=64 2>&1 | tee build-32.log
+          grep "error: .*set WC_AES_BS_WORD_SIZE" build-32.log

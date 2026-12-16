@@ -156,6 +156,9 @@
 #ifdef WOLFPSA_MBEDTLS_COMPAT
 /* mbedtls_ssl_session_save() and _load(), and the TLS 1.3 ticket signal */
 #define HAVE_EXT_CACHE
+/* Mbed TLS has its own session cache, so keep wolfSSL's to one entry */
+#define MICRO_SESSION_CACHE
+#define NO_CLIENT_CACHE
 /* Client session tickets. The server sends none, as in Mbed TLS without
  * mbedtls_ssl_conf_session_tickets_cb(). */
 #define HAVE_SESSION_TICKET

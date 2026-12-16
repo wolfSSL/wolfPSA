@@ -69,15 +69,19 @@ of the TF-PSA-Crypto parts that every build has. See
   `SESSION_CERTS`, `mbedtls_ssl_get_peer_cert` returns the client's
   certificate. With `NO_SESSION_CACHE`, a server does not resume by session
   ID.
+- With `HAVE_EXT_CACHE`, this API resumes no session from wolfSSL's own
+  session cache, so wolfPSA's `user_settings.h` gives that cache its smallest
+  size with `MICRO_SESSION_CACHE` and `NO_CLIENT_CACHE`. A build with its own
+  `USER_SETTINGS_PATH` defines them too, or the cache takes about 19 KB of
+  static RAM on a 32-bit part.
 - `MBEDTLS_SSL_KEEP_PEER_CERTIFICATE` is defined with TLS, but
   `mbedtls_ssl_get_peer_cert` returns NULL after a resumed handshake unless
   wolfSSL has `SESSION_CERTS`, which wolfPSA's `user_settings.h` leaves out.
   Code that pins the peer's certificate has none to check then.
   It makes each wolfSSL session about 160 KB larger in wolfPSA's build, and
-  each connection, each `mbedtls_ssl_session` and each of the 33 entries of
-  wolfSSL's static session cache has one. Even with it, a resumed session
-  keeps no peer certificate of `MAX_X509_SIZE` bytes or more, 9 KB with
-  ML-DSA.
+  each connection, each `mbedtls_ssl_session` and the one entry of wolfSSL's
+  static session cache has one. Even with it, a resumed session keeps no peer
+  certificate of `MAX_X509_SIZE` bytes or more, 9 KB with ML-DSA.
 - TLS needs the X.509 API and wolfSSL's TLS with `HAVE_SNI`: without them,
   for example with `WOLFCRYPT_ONLY`, `MBEDTLS_SSL_TLS_C` is not defined.
   `MBEDTLS_NET_C` needs TLS and wolfSSL's socket I/O (no `WOLFSSL_USER_IO`).
