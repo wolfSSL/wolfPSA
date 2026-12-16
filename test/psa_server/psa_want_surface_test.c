@@ -161,23 +161,26 @@ static psa_status_t run_cipher(psa_key_id_t key, psa_algorithm_t alg)
                               &len);
 }
 
-static psa_status_t run_kdf(psa_algorithm_t alg)
+/* The inputs before and after the secret, 0 for none */
+static psa_status_t run_kdf(psa_algorithm_t alg,
+    psa_key_derivation_step_t before, psa_key_derivation_step_t after)
 {
+    const psa_key_derivation_step_t steps[] = {
+        before, PSA_KEY_DERIVATION_INPUT_SECRET, after
+    };
     psa_key_derivation_operation_t op = PSA_KEY_DERIVATION_OPERATION_INIT;
-    uint8_t secret[16];
-    uint8_t label[4] = { 'w', 'a', 'n', 't' };
+    uint8_t input[32]; /* HKDF-Expand needs a secret of the hash length */
     uint8_t out[16];
+    size_t i;
     psa_status_t status;
 
-    memset(secret, 0x3C, sizeof(secret));
+    memset(input, 0x3C, sizeof(input));
     status = psa_key_derivation_setup(&op, alg);
-    if (status == PSA_SUCCESS) {
-        status = psa_key_derivation_input_bytes(&op,
-            PSA_KEY_DERIVATION_INPUT_SECRET, secret, sizeof(secret));
-    }
-    if (status == PSA_SUCCESS) {
-        status = psa_key_derivation_input_bytes(&op,
-            PSA_KEY_DERIVATION_INPUT_LABEL, label, sizeof(label));
+    for (i = 0; i < sizeof(steps) / sizeof(steps[0]); i++) {
+        if (status == PSA_SUCCESS && steps[i] != 0) {
+            status = psa_key_derivation_input_bytes(&op, steps[i], input,
+                sizeof(input));
+        }
     }
     if (status == PSA_SUCCESS) {
         status = psa_key_derivation_output_bytes(&op, out, sizeof(out));
@@ -226,8 +229,21 @@ static psa_status_t run_case(const struct want_case* c)
             c->alg == PSA_ALG_PBKDF2_AES_CMAC_PRF_128) {
         return run_pbkdf2(c->alg);
     }
+    if (PSA_ALG_IS_HKDF_EXTRACT(c->alg)) {
+        return run_kdf(c->alg, PSA_KEY_DERIVATION_INPUT_SALT, 0);
+    }
+    if (PSA_ALG_IS_ANY_HKDF(c->alg)) {
+        return run_kdf(c->alg, 0, PSA_KEY_DERIVATION_INPUT_INFO);
+    }
+    if (PSA_ALG_IS_TLS12_PRF(c->alg)) {
+        return run_kdf(c->alg, PSA_KEY_DERIVATION_INPUT_SEED,
+            PSA_KEY_DERIVATION_INPUT_LABEL);
+    }
+    if (PSA_ALG_IS_TLS12_PSK_TO_MS(c->alg)) {
+        return run_kdf(c->alg, PSA_KEY_DERIVATION_INPUT_SEED, 0);
+    }
     if (PSA_ALG_IS_KEY_DERIVATION(c->alg)) {
-        return run_kdf(c->alg);
+        return run_kdf(c->alg, 0, PSA_KEY_DERIVATION_INPUT_LABEL);
     }
     psa_set_key_type(&attr, c->type);
     psa_set_key_bits(&attr, c->bits);
@@ -459,6 +475,17 @@ int main(void)
         /* 3DES has no PSA_WANT_* macro, so only the status is checked */
         { "3DES-CBC without padding", PSA_KEY_TYPE_DES, 192,
             PSA_ALG_CBC_NO_PADDING, NOT_CHECKED, NOT_CHECKED },
+        { "HKDF-SHA-256", 0, 0, PSA_ALG_HKDF(PSA_ALG_SHA_256),
+            sha256 && IS_DEFINED(PSA_WANT_ALG_HKDF), NOT_CHECKED },
+        { "HKDF-Extract-SHA-256", 0, 0, PSA_ALG_HKDF_EXTRACT(PSA_ALG_SHA_256),
+            sha256 && IS_DEFINED(PSA_WANT_ALG_HKDF_EXTRACT), NOT_CHECKED },
+        { "HKDF-Expand-SHA-256", 0, 0, PSA_ALG_HKDF_EXPAND(PSA_ALG_SHA_256),
+            sha256 && IS_DEFINED(PSA_WANT_ALG_HKDF_EXPAND), NOT_CHECKED },
+        { "TLS 1.2 PRF SHA-256", 0, 0, PSA_ALG_TLS12_PRF(PSA_ALG_SHA_256),
+            sha256 && IS_DEFINED(PSA_WANT_ALG_TLS12_PRF), NOT_CHECKED },
+        { "TLS 1.2 PSK to MS SHA-256", 0, 0,
+            PSA_ALG_TLS12_PSK_TO_MS(PSA_ALG_SHA_256),
+            sha256 && IS_DEFINED(PSA_WANT_ALG_TLS12_PSK_TO_MS), NOT_CHECKED },
         { "PBKDF2-HMAC-SHA-256", 0, 0, PSA_ALG_PBKDF2_HMAC(PSA_ALG_SHA_256),
             sha256 && IS_DEFINED(PSA_WANT_ALG_PBKDF2_HMAC), NOT_CHECKED },
         { "PBKDF2-AES-CMAC-PRF-128", 0, 0, PSA_ALG_PBKDF2_AES_CMAC_PRF_128,

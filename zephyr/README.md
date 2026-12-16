@@ -88,10 +88,12 @@ config, wolfPSA's Kconfig turns both on; a settings file must set them itself:
   wolfCrypt's default of 64 takes 123 KB, and wolfPSA refuses it on 32-bit
   targets: a settings file must set a smaller one. AES-GCM also needs the
   masked GHASH, which the wolfSSL module builds by default outside FIPS v2
-  from the release after 5.9.4 on; a GCM table, `GCM_SMALL`, `GCM_WORD32`,
-  `AES_GCM_GMULT_NCT` or a build without a 64-bit type fails the check unless
-  `WOLFPSA_AES_FAST` is set. The wolfSSL 5.9.4 module always sets `GCM_SMALL`,
-  so there a build needs a settings file or `WOLFPSA_AES_FAST`. The
+  from the release after 5.9.4 on. A GCM table or `AES_GCM_GMULT_NCT` fails the
+  check unless `WOLFPSA_AES_FAST` is set, as does `GCM_INT_MUL` on a CPU whose
+  multiply may not be constant time, such as RISC-V without Zkt. `GCM_SMALL`,
+  `GCM_WORD32` and a build without a 64-bit type fail it only with wolfSSL up to
+  5.9.4 and with FIPS modules before v7. The wolfSSL 5.9.4 module always sets
+  `GCM_SMALL`, so there a build needs a settings file or `WOLFPSA_AES_FAST`. The
   Arm symmetric assembly (`CONFIG_WOLFCRYPT_ARM_SYMMETRIC_ASM`, which
   `CONFIG_WOLFCRYPT_ASM` turns on for AArch64, ARMv7-M, ARMv8-M mainline and
   32-bit Cortex-A/R) is not constant time either and needs `WOLFPSA_AES_FAST`.

@@ -1,7 +1,7 @@
 #!/bin/sh
 #
 # Preprocess src/psa_config.h against a wolfSSL tree and check which AES,
-# GHASH and RSA configurations it accepts and refuses.
+# GHASH, RSA and HMAC configurations it accepts and refuses.
 #
 # Usage: build-test/psa-config-policy.sh [WOLFSSL_PATH]
 #
@@ -57,6 +57,7 @@ hwnofips="-DWOLFSSL_PSOC6_CRYPTO"
 fips2="-DHAVE_FIPS -DHAVE_FIPS_VERSION=2 -DHAVE_FIPS_VERSION_MAJOR=2"
 fips5="-DHAVE_FIPS -DHAVE_FIPS_VERSION=5 -DHAVE_FIPS_VERSION_MAJOR=5"
 fips6="-DHAVE_FIPS -DHAVE_FIPS_VERSION=6 -DHAVE_FIPS_VERSION_MAJOR=6"
+fips7="-DHAVE_FIPS -DHAVE_FIPS_VERSION=7 -DHAVE_FIPS_VERSION_MAJOR=7"
 neon="-DWOLFSSL_ARMASM -D__aarch64__ -DWOLFSSL_ARMASM_NEON_NO_TABLE_LOOKUP"
 a32="-DWOLFSSL_ARMASM -U__aarch64__ -DWOLFSSL_AES_TOUCH_LINES"
 t2="${a32} -DWOLFSSL_ARMASM_THUMB2"
@@ -67,6 +68,19 @@ if grep -q WC_AES_TOUCH_LINES_C_CORE "${wolfssl}/wolfcrypt/src/aes.c"; then
 else
     a32_nogcm="the Arm AES assembly"
 fi
+no64="GHASH is not constant time without a 64-bit type"
+# A CPU whose multiply may take variable time: RISC-V without Zkt
+varmul="-D__riscv -U__riscv_zkt"
+if grep -q WC_AES_GCM_GMULT_CACHE_RESIST \
+        "${wolfssl}/wolfssl/wolfcrypt/settings.h"; then
+    masked="pass"
+    masked_no64="pass"
+    new_refused="${ghash}"
+else
+    masked="${ghash}"
+    masked_no64="${no64}"
+    new_refused="pass"
+fi
 
 check pass
 check pass ${nobs} -DWOLFSSL_AES_TOUCH_LINES
@@ -74,13 +88,23 @@ check pass ${nobs} ${hwaes}
 check "the AES backend is not constant time" ${nobs}
 check "the AES backend is not constant time" ${nobs} -DWOLFPSA_AES_HW_BACKEND
 check "${ghash}" ${nobs} ${hwaes} -DGCM_TABLE
-check "${ghash}" -DGCM_SMALL
-check "${ghash}" -DGCM_WORD32
+check "${masked}" -DGCM_SMALL
+check "${masked}" -DGCM_WORD32
+check pass -DGCM_WORD64
+check pass -DGCM_INT_MUL
 check "${ghash}" -DGCM_TABLE
 check "${ghash}" -DGCM_TABLE -DWOLFPSA_GHASH_HW_BACKEND
 check "${ghash}" -DGCM_TABLE_4BIT
 check "${ghash}" -DAES_GCM_GMULT_NCT
-check "GHASH is not constant time without a 64-bit type" -DNO_64BIT
+check "${masked_no64}" -DNO_64BIT
+check pass ${varmul}
+check pass ${varmul} -DGCM_WORD64
+check "${new_refused}" ${varmul} -DGCM_INT_MUL
+check pass ${varmul} -D__riscv_zkt -DGCM_INT_MUL
+check "${new_refused}" -DAES_GCM_GMULT_NO_CACHE_RESIST
+check "${ghash}" -DAES_GCM_GMULT_NO_CACHE_RESIST -DGCM_SMALL
+check pass -DAES_GCM_GMULT_NO_CACHE_RESIST -DGCM_WORD64
+check "${ghash}" -DGCM_SMALL -DWOLFPSA_GHASH_MASKED ${fips6}
 check "the Arm AES assembly" -DWOLFSSL_ARMASM
 check pass ${nobs} ${neon}
 check pass ${nobs} ${neon} -DGCM_TABLE_4BIT
@@ -89,7 +113,7 @@ check "the Arm AES assembly" ${nobs} ${neon} -U__aarch64__
 check "the Arm AES assembly" ${nobs} ${neon} -DWOLFSSL_ARMASM_NO_NEON
 check "the Arm AES assembly" ${nobs} ${neon} ${fips6}
 check "the Arm AES assembly" ${nobs} -DWOLFSSL_ARMASM -DWOLFPSA_ARM64_NEON_CT
-check "${ghash}" ${nobs} ${neon} -DGCM_SMALL
+check "${masked}" ${nobs} ${neon} -DGCM_SMALL
 check "${a32_nogcm}" ${nobs} ${t2} ${nogcm}
 check "${a32_nogcm}" ${nobs} ${nohw} ${nogcm}
 check "the Arm AES assembly" ${nobs} ${t2}
@@ -120,6 +144,13 @@ check "AES in FIPS modules before v6" ${fips5} ${nobs} ${hwaes} \
     -DAES_GCM_GMULT_CT
 check pass ${fips6}
 check pass ${fips6} ${nobs} ${hwv5}
+check "${ghash}" ${fips6} -DGCM_SMALL
+check "${ghash}" ${fips6} -DGCM_WORD32
+check "${no64}" ${fips6} -DNO_64BIT
+check "${new_refused}" ${fips6} ${varmul}
+check pass ${fips6} ${varmul} -DGCM_WORD64
+check "${masked}" ${fips7} -DGCM_SMALL
+check "${masked_no64}" ${fips7} -DNO_64BIT
 check "the AES backend is not constant time" ${fips6} ${nobs} ${hwaes}
 check "the RISC-V assembly" ${fips5} ${nobs} -DWOLFSSL_RISCV_ASM \
     -DWOLFSSL_RISCV_SCALAR_CRYPTO_ASM -DAES_GCM_GMULT_CT
@@ -127,6 +158,7 @@ check "the RISC-V assembly" ${fips6} -DWOLFSSL_RISCV_ASM \
     -DWOLFSSL_RISCV_VECTOR_CRYPTO_ASM
 check pass -DWOLFPSA_AES_FAST ${fips2}
 check pass -DWOLFPSA_AES_FAST ${fips5}
+check pass -DWOLFPSA_AES_FAST ${varmul} -DGCM_INT_MUL
 
 # WOLFPSA_AES_FAST waives each of the refusals above.
 for flag in GCM_SMALL GCM_WORD32 GCM_TABLE GCM_TABLE_4BIT AES_GCM_GMULT_NCT \
@@ -137,6 +169,7 @@ done
 
 check "RSA needs wolfCrypt's certificate code" -DNO_CERTS
 check pass -DNO_CERTS -DNO_RSA
+check "NO_HMAC is not supported" -DNO_HMAC
 
 check pass -DWC_AES_BS_WORD_SIZE=64
 if [ -n "${CC32:-}" ]; then
