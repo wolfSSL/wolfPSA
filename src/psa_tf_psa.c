@@ -85,6 +85,10 @@
 
 void mbedtls_psa_crypto_free(void)
 {
+#ifdef MBEDTLS_SSL_TLS_C
+    /* Before the cleanup, which can change the allocator */
+    wolfPSA_MbedSuitesFree();
+#endif /* MBEDTLS_SSL_TLS_C */
     wolfPSA_CryptoCleanup();
 }
 

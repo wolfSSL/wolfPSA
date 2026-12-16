@@ -1532,8 +1532,10 @@ typedef struct {
 
 static int mbedSuiteIds[MBED_SUITES_MAX + 1];
 static int mbedSuitesSet = 0;
-/* One for each ID. Never freed: applications keep pointers into it. */
+/* One for each ID, until mbedtls_psa_crypto_free() */
 static MbedSuite* mbedSuites = NULL;
+/* Init can change the allocator, so a table from before it is kept */
+static int mbedSuitesKeep = 0;
 
 /* MBEDTLS_THREADING_C is on pthreads, which have a static initializer */
 #ifdef MBEDTLS_THREADING_C
@@ -1650,6 +1652,7 @@ static const MbedSuite* MbedSuitesGet(void)
         while (ids[n] != 0) {
             n++;
         }
+        mbedSuitesKeep = !wolfPSA_CryptoReady();
         mbedSuites = (MbedSuite*)XMALLOC(n * sizeof(*mbedSuites), NULL,
             DYNAMIC_TYPE_SUITES);
         for (i = 0; mbedSuites != NULL && i < n; i++) {
@@ -1659,6 +1662,16 @@ static const MbedSuite* MbedSuitesGet(void)
     ret = mbedSuites;
     MBED_SUITES_UNLOCK();
     return ret;
+}
+
+void wolfPSA_MbedSuitesFree(void)
+{
+    MBED_SUITES_LOCK();
+    if (!mbedSuitesKeep) {
+        XFREE(mbedSuites, NULL, DYNAMIC_TYPE_SUITES);
+        mbedSuites = NULL;
+    }
+    MBED_SUITES_UNLOCK();
 }
 
 /* NULL when out of memory, too */

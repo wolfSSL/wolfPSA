@@ -45,11 +45,6 @@
 #include "psa_size.h"
 #include "psa_output.h"
 
-#ifndef NO_AES
-wc_static_assert2(sizeof(void*) > 4 || sizeof(Aes) < 65536,
-    "wolfPSA: set WC_AES_BS_WORD_SIZE to 8, 16 or 32 on a 32-bit target");
-#endif
-
 static wolfpsa_aead_ctx_t* wolfpsa_aead_get_ctx(psa_aead_operation_t *operation)
 {
     return wolfpsa_aead_get_ctx_ptr(operation);

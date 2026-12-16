@@ -75,7 +75,9 @@
 #ifndef WOLFPSA_AES_FAST
 #define WC_AES_BITSLICED
 #include <stdint.h>
-/* sizeof(Aes) is 2 KB at word size 8, 123 KB at wolfCrypt's default of 64 */
+/* sizeof(Aes) is 2 KB at word size 8, 123 KB at wolfCrypt's default of 64.
+ * Bulk ECB, CTR and GCM are faster at 16, the default of wolfSSL's Zephyr
+ * module, but Aes is then 8 KB. */
 #if !defined(WC_AES_BS_WORD_SIZE) && UINTPTR_MAX <= 0xFFFFFFFF
 #define WC_AES_BS_WORD_SIZE 8
 #endif

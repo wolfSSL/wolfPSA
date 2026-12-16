@@ -491,9 +491,9 @@ TLS:
   Mbed TLS leaves the connection as it was.
 - `mbedtls_ssl_ciphersuite_t` has the ID, name and TLS versions only, not the
   cipher, MAC, key exchange or flags. The first lookup that returns one, or a
-  name, allocates them all, and they are never freed. Without memory for it,
-  `mbedtls_ssl_ciphersuite_from_id` returns NULL and
-  `mbedtls_ssl_get_ciphersuite_name` returns `"unknown"`.
+  name, allocates them all. `mbedtls_psa_crypto_free` frees them, so do not
+  use them after it. Without memory for it, `mbedtls_ssl_ciphersuite_from_id`
+  returns NULL and `mbedtls_ssl_get_ciphersuite_name` returns `"unknown"`.
 - The `state` field is `MBEDTLS_SSL_HELLO_REQUEST` before the handshake,
   `MBEDTLS_SSL_CLIENT_HELLO` while it or a renegotiation runs and
   `MBEDTLS_SSL_HANDSHAKE_OVER` once `mbedtls_ssl_is_handshake_over` returns

@@ -4,6 +4,8 @@
 # GHASH and RSA configurations it accepts and refuses.
 #
 # Usage: build-test/psa-config-policy.sh [WOLFSSL_PATH]
+#
+# CC32 is a 32-bit compiler, such as "gcc -m32", for the AES word size cases.
 
 set -u
 
@@ -23,7 +25,7 @@ mkdir -p "${stub}/wolfssl/wolfcrypt"
 check() {
     want="$1"
     shift
-    out="$(echo '#include "psa_config.h"' | "${cc}" -x c -fsyntax-only \
+    out="$(echo '#include "psa_config.h"' | ${cc} -x c -fsyntax-only \
             -I"${repo_root}/build-test" -I"${repo_root}/src" -I"${stub}" \
             -I"${wolfssl}" \
             -DWOLFSSL_USER_SETTINGS -DHAVE_AESGCM -DHAVE_AES_ECB "$@" - 2>&1)"
@@ -135,5 +137,17 @@ done
 
 check "RSA needs wolfCrypt's certificate code" -DNO_CERTS
 check pass -DNO_CERTS -DNO_RSA
+
+check pass -DWC_AES_BS_WORD_SIZE=64
+if [ -n "${CC32:-}" ]; then
+    cc="${CC32}"
+    check "set WC_AES_BS_WORD_SIZE"
+    check "set WC_AES_BS_WORD_SIZE" -DWC_AES_BS_WORD_SIZE=64
+    for size in 8 16 32; do
+        check pass "-DWC_AES_BS_WORD_SIZE=${size}"
+    done
+    check pass -DNO_64BIT ${nogcm}
+    check pass ${nobs} -DWOLFSSL_AES_TOUCH_LINES
+fi
 
 [ "${fails}" -eq 0 ]

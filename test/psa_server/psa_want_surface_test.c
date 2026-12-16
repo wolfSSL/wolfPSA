@@ -23,6 +23,7 @@
  * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1335, USA
  */
 
+#include <wolfssl/wolfcrypt/settings.h>
 #include <wolfpsa/psa/crypto.h>
 #include <wolfpsa/mbedtls/pk.h>
 
@@ -44,6 +45,13 @@
 #else
     #define PEM_KEY_RET NOT_CHECKED
 #endif /* NO_CERTS */
+
+/* A PKCS #1 public key needs wolfCrypt's SubjectPublicKeyInfo encoder */
+#if defined(WOLFSSL_KEY_TO_DER) || defined(WOLFSSL_CERT_GEN)
+    #define RSA_PKCS1_RET 0
+#else
+    #define RSA_PKCS1_RET MBEDTLS_ERR_PK_FEATURE_UNAVAILABLE
+#endif /* WOLFSSL_KEY_TO_DER || WOLFSSL_CERT_GEN */
 
 struct want_case {
     const char* name;
@@ -354,15 +362,15 @@ static const unsigned char rsaSpki[] = {
     0xe2, 0xdc, 0x7a, 0xd3, 0x3b, 0x02, 0x03, 0x01, 0x00, 0x01
 };
 
-/* The key parses to rsaSpki, or fails with err unless err is 0 */
+/* The parse returns err. When that is 0, the key is rsaSpki. */
 static void check_rsa_public(mbedtls_pk_context* pk, const char* name,
     const unsigned char* key, size_t len, int err)
 {
     int ret = mbedtls_pk_parse_public_key(pk, key, len);
 
-    if ((ret != 0) ? ret != err : (pk->pub_len != sizeof(rsaSpki) ||
-            memcmp(pk->pub, rsaSpki, sizeof(rsaSpki)) != 0)) {
-        printf("FAIL %s: ret %d\n", name, ret);
+    if (ret != err || (ret == 0 && (pk->pub_len != sizeof(rsaSpki) ||
+            memcmp(pk->pub, rsaSpki, sizeof(rsaSpki)) != 0))) {
+        printf("FAIL %s: ret %d, expected %d\n", name, ret, err);
         failures++;
     }
     else {
@@ -518,10 +526,9 @@ int main(void)
     }
     if (IS_DEFINED(PSA_WANT_KEY_TYPE_RSA_PUBLIC_KEY)) {
         mbedtls_pk_init(&pk);
-        /* Key generation includes the encoder that PKCS #1 needs */
         check_rsa_public(&pk, "RSA PKCS #1 public key",
             rsaSpki + RSA_PKCS1_IDX, sizeof(rsaSpki) - RSA_PKCS1_IDX,
-            rsaGen ? 0 : MBEDTLS_ERR_PK_FEATURE_UNAVAILABLE);
+            RSA_PKCS1_RET);
         check_rsa_public(&pk, "RSA SubjectPublicKeyInfo in the same context",
             rsaSpki, sizeof(rsaSpki), 0);
         mbedtls_pk_free(&pk);

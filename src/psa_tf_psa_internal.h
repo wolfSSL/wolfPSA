@@ -48,6 +48,11 @@ WOLFSSL_LOCAL int wolfPSA_MbedPkSetKey(mbedtls_pk_context* ctx,
     unsigned char* der, size_t derLen);
 #endif /* WOLFPSA_MBEDTLS_COMPAT && !NO_ASN */
 
+#ifdef MBEDTLS_SSL_TLS_C
+/* Frees the cipher suite names, for mbedtls_psa_crypto_free() */
+WOLFSSL_LOCAL void wolfPSA_MbedSuitesFree(void);
+#endif /* MBEDTLS_SSL_TLS_C */
+
 #if defined(MBEDTLS_PK_WRITE_C)
 /* What wolfPSA_MbedPkWriteDer() writes */
 enum {

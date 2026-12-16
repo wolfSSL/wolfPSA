@@ -45,10 +45,11 @@ CXXFLAGS ?= -O2
 CXXFLAGS += $(WARNFLAGS) $(DEBUG_FLAGS) $(SANITIZE_FLAGS) \
 	$(if $(filter 1,$(COV)),--coverage)
 
-# The ECC curve, GCM short tag, RSA-4096 and pk tests read the
+# The ECC curve, GCM short tag, RSA-4096, pk and PSA_WANT tests read the
 # library's feature macros (they include <user_settings.h> and branch on
 # HAVE_ECC_KOBLITZ / HAVE_ECC_BRAINPOOL / WOLFSSL_MIN_AUTH_TAG_SZ /
-# RSA_MAX_SIZE / WOLFSSL_HAVE_MLDSA), so only they mirror the library build:
+# RSA_MAX_SIZE / WOLFSSL_HAVE_MLDSA / WOLFSSL_KEY_TO_DER), so only they
+# mirror the library build:
 # -DWOLFSSL_USER_SETTINGS plus USER_SETTINGS_PATH, which takes the same
 # value as the library build and by default resolves to the repository
 # root, which ships the baseline user_settings.h. The flag and the
@@ -208,14 +209,15 @@ psa_rsa_pss_interop_test: require-wolfssl-lib $(PSA_RSA_PSS_TEST_OBJS)
 $(PSA_14_TESTS): %: require-wolfssl-lib psa_server/%.o
 	$(CC) $(CFLAGS) -o $@ psa_server/$@.o $(LDFLAGS) $(LDLIBS) $(RPATH_WOLFPSA) $(RPATH_WOLFSSL)
 
-# Target-specific: only the curve, GCM short tag, RSA-4096 and pk tests
-# compile with the library's user_settings.h (see the comment at
+# Target-specific: only the curve, GCM short tag, RSA-4096, pk and PSA_WANT
+# tests compile with the library's user_settings.h (see the comment at
 # USER_SETTINGS_PATH above). The value reaches the psa_server/%.o
 # prerequisite's recipe, which is what needs the flag and the include path.
 # Prepended so USER_SETTINGS_PATH is searched before the repository root, as
 # in the library build.
 psa_ecc_verify_curve_test psa_ecc_ecdh_curve_test psa_ecc_curve_caps_test \
-psa_aead_gcm_short_tag_test psa_rsa_4096_test psa_tf_psa_pk_test: \
+psa_aead_gcm_short_tag_test psa_rsa_4096_test psa_tf_psa_pk_test \
+psa_want_surface_test: \
 	CPPFLAGS := $(WOLFSSL_CPPFLAGS) -I$(USER_SETTINGS_PATH) $(CPPFLAGS)
 
 # The pk test reads wolfSSL's test keys
