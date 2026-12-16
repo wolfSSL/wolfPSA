@@ -2037,9 +2037,11 @@ static int MbedSslNew(mbedtls_ssl_context* ssl)
     if (ret == 0 && ssl->conf->ctx == NULL) {
         ret = MBEDTLS_ERR_SSL_BAD_INPUT_DATA;
     }
+#ifndef NO_SESSION_CACHE
     if (ret == 0 && ssl->session_set) {
         session = wolfSSL_get1_session(ssl->ssl);
     }
+#endif
     wolfSSL_free(ssl->ssl);
     ssl->ssl = NULL;
     MbedPskLookupFree(ssl);
@@ -2100,10 +2102,12 @@ static int MbedSslNew(mbedtls_ssl_context* ssl)
     if (ret == 0) {
         ret = MbedSetRenego(ssl->ssl, ssl->conf);
     }
+#ifndef NO_SESSION_CACHE
     if (ret == 0 && session != NULL) {
         /* One that expired since gets a full handshake, as in Mbed TLS */
         (void)wolfSSL_set_session(ssl->ssl, session);
     }
+#endif
     wolfSSL_SESSION_free(session);
     if (ret == 0) {
         ssl->conf_changes = ssl->conf->changes;
@@ -2868,6 +2872,7 @@ void mbedtls_ssl_session_free(mbedtls_ssl_session* session)
     }
 }
 
+#ifndef NO_SESSION_CACHE
 /* As in Mbed TLS, get and set copy the session: wolfSSL shares it with the
  * connection, which changes it */
 int mbedtls_ssl_get_session(const mbedtls_ssl_context* ssl,
@@ -2916,8 +2921,30 @@ int mbedtls_ssl_set_session(mbedtls_ssl_context* ssl,
     }
     return ret;
 }
+#else
+/* wolfSSL gets and sets sessions only with its session cache */
+int mbedtls_ssl_get_session(const mbedtls_ssl_context* ssl,
+    mbedtls_ssl_session* session)
+{
+    WOLFSSL_ENTER("mbedtls_ssl_get_session");
 
-#ifdef HAVE_EXT_CACHE
+    (void)ssl;
+    (void)session;
+    return MBEDTLS_ERR_SSL_FEATURE_UNAVAILABLE;
+}
+
+int mbedtls_ssl_set_session(mbedtls_ssl_context* ssl,
+    const mbedtls_ssl_session* session)
+{
+    WOLFSSL_ENTER("mbedtls_ssl_set_session");
+
+    (void)ssl;
+    (void)session;
+    return MBEDTLS_ERR_SSL_FEATURE_UNAVAILABLE;
+}
+#endif /* !NO_SESSION_CACHE */
+
+#if defined(HAVE_EXT_CACHE) && !defined(NO_SESSION_CACHE)
 /* Saved session: 8-byte header, verify result, wolfSSL_i2d_SSL_SESSION() */
 #define MBED_SESSION_HDR_SZ   8
 #define MBED_SESSION_DATA_IDX (MBED_SESSION_HDR_SZ + OPAQUE32_LEN)
@@ -3031,7 +3058,7 @@ static int MbedSessionLoad(mbedtls_ssl_session* session,
         MBEDTLS_ERR_SSL_BAD_INPUT_DATA;
 }
 #else
-/* wolfSSL saves and loads sessions only with HAVE_EXT_CACHE */
+/* wolfSSL's save and load need HAVE_EXT_CACHE and its session cache */
 static int MbedSessionSave(const mbedtls_ssl_session* session,
     unsigned char* buf, size_t buf_len, size_t* olen)
 {
@@ -3050,7 +3077,7 @@ static int MbedSessionLoad(mbedtls_ssl_session* session,
     (void)len;
     return MBEDTLS_ERR_SSL_FEATURE_UNAVAILABLE;
 }
-#endif /* HAVE_EXT_CACHE */
+#endif /* HAVE_EXT_CACHE && !NO_SESSION_CACHE */
 
 int mbedtls_ssl_session_save(const mbedtls_ssl_session* session,
     unsigned char* buf, size_t buf_len, size_t* olen)

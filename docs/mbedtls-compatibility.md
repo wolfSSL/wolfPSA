@@ -47,11 +47,13 @@ of the TF-PSA-Crypto parts that every build has. See
 - The X.509 API needs wolfCrypt's certificate parsing: without it (`NO_ASN`
   or `NO_CERTS`), `MBEDTLS_X509_CRT_PARSE_C` and `MBEDTLS_X509_CRL_PARSE_C`
   are not defined.
-- `mbedtls_ssl_session_save` and `mbedtls_ssl_session_load` need
-  `HAVE_EXT_CACHE`, which wolfPSA's `user_settings.h` defines. Without it,
-  they return `MBEDTLS_ERR_SSL_FEATURE_UNAVAILABLE`. As TLS 1.3 resumes only
-  with a ticket, `mbedtls_ssl_session_save` also returns it for a TLS 1.3
-  session until the client reads a ticket.
+- `mbedtls_ssl_get_session` and `mbedtls_ssl_set_session` need wolfSSL's
+  session cache (no `NO_SESSION_CACHE`). `mbedtls_ssl_session_save` and
+  `mbedtls_ssl_session_load` need it and `HAVE_EXT_CACHE`, which wolfPSA's
+  `user_settings.h` defines. Without them, these functions return
+  `MBEDTLS_ERR_SSL_FEATURE_UNAVAILABLE`. As TLS 1.3 resumes only with a
+  ticket, `mbedtls_ssl_session_save` also returns it for a TLS 1.3 session
+  until the client reads a ticket.
 - Client session tickets (`MBEDTLS_SSL_SESSION_TICKETS`) need
   `HAVE_SESSION_TICKET`, `HAVE_EXT_CACHE` and wolfSSL's session cache (no
   `NO_SESSION_CACHE`), which wolfPSA's `user_settings.h` has, with
@@ -272,9 +274,9 @@ TF-PSA-Crypto, in every build:
   PKCS #8 key can be encrypted with a password: PBES2 with PBKDF2 and DES,
   3DES, AES-128 or AES-256 in CBC mode, or PKCS #12 PBE. Public keys are
   RSA, EC, X25519, X448 and ML-DSA, PEM or DER, SubjectPublicKeyInfo or,
-  for RSA, PKCS #1. EC keys are on the curves the PSA engine has. PEM needs
-  wolfCrypt's `WOLFSSL_PEM_TO_DER` and certificate code: with `NO_CERTS`,
-  keys are DER.
+  for RSA with wolfCrypt's `WOLFSSL_KEY_TO_DER`, PKCS #1. EC keys are on the
+  curves the PSA engine has. PEM needs wolfCrypt's `WOLFSSL_PEM_TO_DER` and
+  certificate code: with `NO_CERTS`, keys are DER.
 - ML-DSA keys need wolfCrypt's `WOLFSSL_HAVE_MLDSA`, without
   `WOLFSSL_MLDSA_NO_ASN1` or `NO_ASN`. Private keys are PKCS #8 with the
   seed, the expanded key or both, or with the expanded key and then the

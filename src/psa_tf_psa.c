@@ -166,6 +166,7 @@ static int PkRsaIsPss(const byte* der, word32 len)
         oid == RSAPSSk;
 }
 
+#if defined(WOLFSSL_KEY_TO_DER) || defined(WOLFSSL_CERT_GEN)
 /* Replaces pub, which can be PKCS #1, with the key's SubjectPublicKeyInfo */
 static int PkRsaSetSpki(mbedtls_pk_context* ctx, RsaKey* rsa)
 {
@@ -191,6 +192,20 @@ static int PkRsaSetSpki(mbedtls_pk_context* ctx, RsaKey* rsa)
     ctx->pub_len = (size_t)len;
     return 0;
 }
+#else
+/* Without wolfCrypt's encoder, pub must be a SubjectPublicKeyInfo already */
+static int PkRsaSetSpki(mbedtls_pk_context* ctx, RsaKey* rsa)
+{
+    const word32 len = (word32)ctx->pub_len;
+    word32 idx = 0;
+    int seqLen;
+
+    (void)rsa;
+    return (GetSequence(ctx->pub, &idx, &seqLen, len) >= 0 &&
+        GetSequence(ctx->pub, &idx, &seqLen, len) >= 0) ? 0 :
+        MBEDTLS_ERR_PK_FEATURE_UNAVAILABLE;
+}
+#endif /* WOLFSSL_KEY_TO_DER || WOLFSSL_CERT_GEN */
 
 static int PkRsaDecode(mbedtls_pk_context* ctx, int pub)
 {

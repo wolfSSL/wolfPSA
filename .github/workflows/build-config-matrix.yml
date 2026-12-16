@@ -61,6 +61,8 @@ jobs:
             modifiers: "-HAVE_CHACHA -HAVE_POLY1305 -HAVE_XCHACHA"
           - name: curve25519
             modifiers: "-HAVE_CURVE25519"
+          - name: curve25519-small
+            modifiers: "+CURVE25519_SMALL +ED25519_SMALL"
           - name: ed25519
             modifiers: "-HAVE_ED25519 -WOLFSSL_ED25519_STREAMING_VERIFY"
           - name: curve448
@@ -103,6 +105,8 @@ jobs:
             modifiers: "-HAVE_ECC -HAVE_ECC_ENCRYPT"
           - name: rsa-1024
             modifiers: "-WOLFSSL_SP_1024 -RSA_MIN_SIZE +RSA_MIN_SIZE=2048"
+          - name: rsa-no-key-gen
+            modifiers: "-WOLFSSL_KEY_GEN"
           - name: no-rsa
             modifiers: "+NO_RSA +ECC_USER_CURVES -WOLFSSL_HAVE_MLDSA"
           - name: no-certs

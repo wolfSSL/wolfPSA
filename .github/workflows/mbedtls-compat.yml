@@ -40,14 +40,14 @@ jobs:
         run: make MBEDTLS_COMPAT=1 ${{ matrix.options }} mbedtls-compat-test
 
       # -z defs fails on undefined symbols
-      - name: Build client-only and server-only
+      - name: Build client-only, server-only and without the session cache
         if: matrix.options == ''
         env:
           LDFLAGS: -Wl,-z,defs
         run: |
-          for side in CLIENT SERVER; do
-            make -j"$(nproc)" MBEDTLS_COMPAT=1 BUILD_DIR=build-no-$side \
-              WOLFSSL_CPPFLAGS="-DWOLFSSL_USER_SETTINGS -DNO_WOLFSSL_$side" \
+          for no in WOLFSSL_CLIENT WOLFSSL_SERVER SESSION_CACHE; do
+            make -j"$(nproc)" MBEDTLS_COMPAT=1 BUILD_DIR=build-no-$no \
+              WOLFSSL_CPPFLAGS="-DWOLFSSL_USER_SETTINGS -DNO_$no" \
               want-surface-test
           done
 
