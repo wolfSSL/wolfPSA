@@ -36,6 +36,7 @@ extern "C" {
  * HAVE_CONFIG_H), and a bare #define here would collide with it under
  * -Werror. Identical redefinitions are permitted; differing ones are not. */
 #define HAVE_GETRANDOM 1
+#define HAVE_GETPID 1
 #define HAVE_HASHDRBG
 
 #define HAVE_ECC

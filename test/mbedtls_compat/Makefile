@@ -183,8 +183,8 @@ CURL_OPTS := -DCMAKE_BUILD_TYPE=Debug -DENABLE_DEBUG=ON \
 	-DMBEDTLS_INCLUDE_DIR=$(WOLFPSA_PATH)/wolfpsa/mbedtls_compat \
 	-DMBEDTLS_LIBRARY=$(WOLFPSA_LIB) -DMBEDX509_LIBRARY=$(WOLFPSA_LIB) \
 	-DMBEDCRYPTO_LIBRARY=$(WOLFPSA_LIB)
-# runtests.pl options: no valgrind, and not test 313, which needs a CRL
-CURL_TFLAGS := -n !313
+# runtests.pl options: no valgrind
+CURL_TFLAGS := -n
 
 # Without stunnel, curl's tests skip TLS and still pass
 ifneq ($(filter curl,$(MAKECMDGOALS)),)
