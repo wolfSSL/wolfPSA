@@ -28,8 +28,13 @@
 #define WOLFPSA_CONFIG_H
 
 #include <wolfssl/wolfcrypt/settings.h>
+/* types.h may disable wc_static_assert() outside wolfSSL's own build */
+#ifndef WC_USE_STATIC_ASSERT
+#define WC_USE_STATIC_ASSERT
+#endif
 #include <wolfssl/wolfcrypt/types.h>
 #include <wolfssl/version.h>
+#include <stdint.h>
 
 #if defined(WOLFSSL_PSA_ENGINE) && !defined(NO_AES)
 
@@ -141,6 +146,13 @@
 #if defined(WOLFPSA_AES_FAST) && \
     (defined(WC_AES_BITSLICED) || defined(WOLFSSL_AES_TOUCH_LINES))
 #error "wolfPSA: WOLFPSA_AES_FAST conflicts with WC_AES_BITSLICED/WOLFSSL_AES_TOUCH_LINES"
+#endif
+
+/* Unset, aes.h makes the word size 64, or 32 with NO_64BIT */
+#if defined(WC_AES_BITSLICED) && UINTPTR_MAX <= 0xFFFFFFFF && \
+    ((defined(WC_AES_BS_WORD_SIZE) && WC_AES_BS_WORD_SIZE > 32) || \
+     (!defined(WC_AES_BS_WORD_SIZE) && !defined(NO_64BIT)))
+#error "wolfPSA: set WC_AES_BS_WORD_SIZE to 8, 16 or 32 on a 32-bit target: each Aes is over 120 KB at 64, wolfCrypt's default."
 #endif
 
 #endif /* WOLFSSL_PSA_ENGINE && !NO_AES */

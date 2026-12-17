@@ -1525,10 +1525,17 @@ void mbedtls_ssl_conf_new_session_tickets(mbedtls_ssl_config* conf,
 #define MBED_SUITES_MAX     (WOLFSSL_MAX_SUITE_SZ / 2)
 #define MBED_SUITE_NAME_SZ  64
 
+typedef struct {
+    mbedtls_ssl_ciphersuite_t info;
+    char name[MBED_SUITE_NAME_SZ];
+} MbedSuite;
+
 static int mbedSuiteIds[MBED_SUITES_MAX + 1];
-static char mbedSuiteNames[MBED_SUITES_MAX][MBED_SUITE_NAME_SZ];
-static mbedtls_ssl_ciphersuite_t mbedSuites[MBED_SUITES_MAX];
 static int mbedSuitesSet = 0;
+/* One for each ID, until mbedtls_psa_crypto_free() */
+static MbedSuite* mbedSuites = NULL;
+/* Init can change the allocator, so a table from before it is kept */
+static int mbedSuitesKeep = 0;
 
 /* MBEDTLS_THREADING_C is on pthreads, which have a static initializer */
 #ifdef MBEDTLS_THREADING_C
@@ -1572,7 +1579,6 @@ static void MbedSuitesFill(void)
 #else
     const ProtocolVersion pv = MakeTLSv1_2();
 #endif /* WOLFSSL_TLS13 */
-    mbedtls_ssl_ciphersuite_t* info;
     size_t n = 0;
     word16 i;
     byte cs0;
@@ -1588,15 +1594,7 @@ static void MbedSuitesFill(void)
         if (cs0 == CIPHER_BYTE && cs == TLS_EMPTY_RENEGOTIATION_INFO_SCSV) {
             continue;
         }
-        info = &mbedSuites[n];
-        mbedSuiteIds[n] = (cs0 << 8) | cs;
-        MbedSuiteName(cs0, cs, mbedSuiteNames[n], sizeof(mbedSuiteNames[n]));
-        info->id = mbedSuiteIds[n];
-        info->name = mbedSuiteNames[n];
-        info->min_tls_version = (cs0 == TLS13_BYTE) ?
-            MBEDTLS_SSL_VERSION_TLS1_3 : MBEDTLS_SSL_VERSION_TLS1_2;
-        info->max_tls_version = info->min_tls_version;
-        n++;
+        mbedSuiteIds[n++] = (cs0 << 8) | cs;
     }
     mbedSuiteIds[n] = 0;
 }
@@ -1615,36 +1613,86 @@ const int* mbedtls_ssl_list_ciphersuites(void)
     return mbedSuiteIds;
 }
 
+/* Index in mbedSuiteIds, or -1 */
+static int MbedSuiteIndex(int id)
+{
+    const int* ids = mbedtls_ssl_list_ciphersuites();
+    int i;
+
+    for (i = 0; ids[i] != 0; i++) {
+        if (ids[i] == id) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+static void MbedSuiteSet(MbedSuite* suite, int id)
+{
+    const byte cs0 = (byte)(id >> 8);
+
+    MbedSuiteName(cs0, (byte)id, suite->name, sizeof(suite->name));
+    suite->info.id = id;
+    suite->info.name = suite->name;
+    suite->info.min_tls_version = (cs0 == TLS13_BYTE) ?
+        MBEDTLS_SSL_VERSION_TLS1_3 : MBEDTLS_SSL_VERSION_TLS1_2;
+    suite->info.max_tls_version = suite->info.min_tls_version;
+}
+
+/* Allocated on first use. Returns NULL when out of memory. */
+static const MbedSuite* MbedSuitesGet(void)
+{
+    const int* ids = mbedtls_ssl_list_ciphersuites();
+    const MbedSuite* ret;
+    size_t n = 0;
+    size_t i;
+
+    MBED_SUITES_LOCK();
+    if (mbedSuites == NULL) {
+        while (ids[n] != 0) {
+            n++;
+        }
+        mbedSuitesKeep = !wolfPSA_CryptoReady();
+        mbedSuites = (MbedSuite*)XMALLOC(n * sizeof(*mbedSuites), NULL,
+            DYNAMIC_TYPE_SUITES);
+        for (i = 0; mbedSuites != NULL && i < n; i++) {
+            MbedSuiteSet(&mbedSuites[i], ids[i]);
+        }
+    }
+    ret = mbedSuites;
+    MBED_SUITES_UNLOCK();
+    return ret;
+}
+
+void wolfPSA_MbedSuitesFree(void)
+{
+    MBED_SUITES_LOCK();
+    if (!mbedSuitesKeep) {
+        XFREE(mbedSuites, NULL, DYNAMIC_TYPE_SUITES);
+        mbedSuites = NULL;
+    }
+    MBED_SUITES_UNLOCK();
+}
+
+/* NULL when out of memory, too */
 const mbedtls_ssl_ciphersuite_t* mbedtls_ssl_ciphersuite_from_id(
     int ciphersuite_id)
 {
-    const int* ids = mbedtls_ssl_list_ciphersuites();
-    size_t i;
+    const int i = MbedSuiteIndex(ciphersuite_id);
+    const MbedSuite* suites = (i >= 0) ? MbedSuitesGet() : NULL;
 
     WOLFSSL_ENTER("mbedtls_ssl_ciphersuite_from_id");
 
-    for (i = 0; ids[i] != 0; i++) {
-        if (ids[i] == ciphersuite_id) {
-            return &mbedSuites[i];
-        }
-    }
-    return NULL;
+    return (suites != NULL) ? &suites[i].info : NULL;
 }
 
 const mbedtls_ssl_ciphersuite_t* mbedtls_ssl_ciphersuite_from_string(
     const char* ciphersuite_name)
 {
-    const int* ids = mbedtls_ssl_list_ciphersuites();
-    size_t i;
-
     WOLFSSL_ENTER("mbedtls_ssl_ciphersuite_from_string");
 
-    for (i = 0; ciphersuite_name != NULL && ids[i] != 0; i++) {
-        if (XSTRCMP(mbedSuiteNames[i], ciphersuite_name) == 0) {
-            return &mbedSuites[i];
-        }
-    }
-    return NULL;
+    return mbedtls_ssl_ciphersuite_from_id(
+        mbedtls_ssl_get_ciphersuite_id(ciphersuite_name));
 }
 
 const char* mbedtls_ssl_get_ciphersuite_name(const int ciphersuite_id)
@@ -1659,12 +1707,19 @@ const char* mbedtls_ssl_get_ciphersuite_name(const int ciphersuite_id)
 
 int mbedtls_ssl_get_ciphersuite_id(const char* ciphersuite_name)
 {
-    const mbedtls_ssl_ciphersuite_t* info =
-        mbedtls_ssl_ciphersuite_from_string(ciphersuite_name);
+    const int* ids = mbedtls_ssl_list_ciphersuites();
+    char name[MBED_SUITE_NAME_SZ];
+    size_t i;
 
     WOLFSSL_ENTER("mbedtls_ssl_get_ciphersuite_id");
 
-    return (info != NULL) ? info->id : 0;
+    for (i = 0; ciphersuite_name != NULL && ids[i] != 0; i++) {
+        MbedSuiteName((byte)(ids[i] >> 8), (byte)ids[i], name, sizeof(name));
+        if (XSTRCMP(name, ciphersuite_name) == 0) {
+            return ids[i];
+        }
+    }
+    return 0;
 }
 
 int mbedtls_ssl_ciphersuite_uses_psk(const mbedtls_ssl_ciphersuite_t* info)
@@ -1814,7 +1869,7 @@ static int MbedSuiteBytes(const int* ids, int noPsk, byte* suites, int sz)
     int len = 0;
 
     for (; *ids != 0 && len + 2 <= sz; ids++) {
-        if (mbedtls_ssl_ciphersuite_from_id(*ids) != NULL && (!noPsk ||
+        if (MbedSuiteIndex(*ids) >= 0 && (!noPsk ||
                 !CipherRequires((byte)(*ids >> 8), (byte)*ids,
                 REQUIRES_PSK))) {
             suites[len++] = (byte)(*ids >> 8);
@@ -1995,9 +2050,11 @@ static int MbedSslNew(mbedtls_ssl_context* ssl)
     if (ret == 0 && ssl->conf->ctx == NULL) {
         ret = MBEDTLS_ERR_SSL_BAD_INPUT_DATA;
     }
+#ifndef NO_SESSION_CACHE
     if (ret == 0 && ssl->session_set) {
         session = wolfSSL_get1_session(ssl->ssl);
     }
+#endif
     wolfSSL_free(ssl->ssl);
     ssl->ssl = NULL;
     MbedPskLookupFree(ssl);
@@ -2058,10 +2115,12 @@ static int MbedSslNew(mbedtls_ssl_context* ssl)
     if (ret == 0) {
         ret = MbedSetRenego(ssl->ssl, ssl->conf);
     }
+#ifndef NO_SESSION_CACHE
     if (ret == 0 && session != NULL) {
         /* One that expired since gets a full handshake, as in Mbed TLS */
         (void)wolfSSL_set_session(ssl->ssl, session);
     }
+#endif
     wolfSSL_SESSION_free(session);
     if (ret == 0) {
         ssl->conf_changes = ssl->conf->changes;
@@ -2826,6 +2885,7 @@ void mbedtls_ssl_session_free(mbedtls_ssl_session* session)
     }
 }
 
+#ifndef NO_SESSION_CACHE
 /* As in Mbed TLS, get and set copy the session: wolfSSL shares it with the
  * connection, which changes it */
 int mbedtls_ssl_get_session(const mbedtls_ssl_context* ssl,
@@ -2874,8 +2934,30 @@ int mbedtls_ssl_set_session(mbedtls_ssl_context* ssl,
     }
     return ret;
 }
+#else
+/* wolfSSL gets and sets sessions only with its session cache */
+int mbedtls_ssl_get_session(const mbedtls_ssl_context* ssl,
+    mbedtls_ssl_session* session)
+{
+    WOLFSSL_ENTER("mbedtls_ssl_get_session");
 
-#ifdef HAVE_EXT_CACHE
+    (void)ssl;
+    (void)session;
+    return MBEDTLS_ERR_SSL_FEATURE_UNAVAILABLE;
+}
+
+int mbedtls_ssl_set_session(mbedtls_ssl_context* ssl,
+    const mbedtls_ssl_session* session)
+{
+    WOLFSSL_ENTER("mbedtls_ssl_set_session");
+
+    (void)ssl;
+    (void)session;
+    return MBEDTLS_ERR_SSL_FEATURE_UNAVAILABLE;
+}
+#endif /* !NO_SESSION_CACHE */
+
+#if defined(HAVE_EXT_CACHE) && !defined(NO_SESSION_CACHE)
 /* Saved session: 8-byte header, verify result, wolfSSL_i2d_SSL_SESSION() */
 #define MBED_SESSION_HDR_SZ   8
 #define MBED_SESSION_DATA_IDX (MBED_SESSION_HDR_SZ + OPAQUE32_LEN)
@@ -2989,7 +3071,7 @@ static int MbedSessionLoad(mbedtls_ssl_session* session,
         MBEDTLS_ERR_SSL_BAD_INPUT_DATA;
 }
 #else
-/* wolfSSL saves and loads sessions only with HAVE_EXT_CACHE */
+/* wolfSSL's save and load need HAVE_EXT_CACHE and its session cache */
 static int MbedSessionSave(const mbedtls_ssl_session* session,
     unsigned char* buf, size_t buf_len, size_t* olen)
 {
@@ -3008,7 +3090,7 @@ static int MbedSessionLoad(mbedtls_ssl_session* session,
     (void)len;
     return MBEDTLS_ERR_SSL_FEATURE_UNAVAILABLE;
 }
-#endif /* HAVE_EXT_CACHE */
+#endif /* HAVE_EXT_CACHE && !NO_SESSION_CACHE */
 
 int mbedtls_ssl_session_save(const mbedtls_ssl_session* session,
     unsigned char* buf, size_t buf_len, size_t* olen)

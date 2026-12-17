@@ -84,8 +84,10 @@ config, wolfPSA's Kconfig turns both on; a settings file must set them itself:
   `WOLFPSA_AES_FAST` to waive it and take wolfCrypt's faster T-table core
   instead. `zephyr/user_settings_example.h` selects `WOLFSSL_AES_TOUCH_LINES`:
   it leaves `sizeof(Aes)` at 416 bytes, where `WC_AES_BITSLICED` would grow it
-  to 123,296 at the default `WC_AES_BS_WORD_SIZE` of 64. AES-GCM also needs
-  the masked GHASH, which the wolfSSL module builds by default outside FIPS v2
+  to about 2 KB at a `WC_AES_BS_WORD_SIZE` of 8, 8 KB at 16 or 31 KB at 32.
+  wolfCrypt's default of 64 takes 123 KB, and wolfPSA refuses it on 32-bit
+  targets: a settings file must set a smaller one. AES-GCM also needs the
+  masked GHASH, which the wolfSSL module builds by default outside FIPS v2
   from the release after 5.9.4 on; a GCM table, `GCM_SMALL`, `GCM_WORD32`,
   `AES_GCM_GMULT_NCT` or a build without a 64-bit type fails the check unless
   `WOLFPSA_AES_FAST` is set. The wolfSSL 5.9.4 module always sets `GCM_SMALL`,

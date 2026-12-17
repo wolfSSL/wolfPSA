@@ -842,64 +842,6 @@ psa_status_t psa_asymmetric_generate_key_rsa(psa_key_type_t key_type,
 #endif
 }
 
-/* Export an RSA public key or the public part of an RSA key pair */
-psa_status_t psa_asymmetric_export_public_key_rsa(psa_key_type_t key_type,
-                                                 size_t key_bits,
-                                                 const uint8_t *key_buffer,
-                                                 size_t key_buffer_size,
-                                                 uint8_t *output,
-                                                 size_t output_size,
-                                                 size_t *output_length)
-{
-    int ret;
-    RsaKey rsa_key;
-    word32 idx = 0;
-    
-    (void)key_bits;
-
-    /* Check if key type is RSA */
-    if (key_type != PSA_KEY_TYPE_RSA_KEY_PAIR && 
-        key_type != PSA_KEY_TYPE_RSA_PUBLIC_KEY) {
-        return PSA_ERROR_INVALID_ARGUMENT;
-    }
-    if ((wolfpsa_check_word32_length(key_buffer_size) != PSA_SUCCESS) ||
-        (wolfpsa_check_word32_length(output_size) != PSA_SUCCESS)) {
-        return PSA_ERROR_INVALID_ARGUMENT;
-    }
-    
-    /* Initialize RSA key */
-    ret = wc_InitRsaKey_ex(&rsa_key, NULL, wolfPSA_GetDefaultDevID());
-    if (ret != 0) {
-        return wc_error_to_psa_status(ret);
-    }
-    
-    /* Decode key */
-    if (key_type == PSA_KEY_TYPE_RSA_KEY_PAIR) {
-        ret = wc_RsaPrivateKeyDecode(key_buffer, &idx, &rsa_key, (word32)key_buffer_size);
-    }
-    else {
-        ret = wc_RsaPublicKeyDecode(key_buffer, &idx, &rsa_key, (word32)key_buffer_size);
-    }
-    
-    if (ret != 0) {
-        wc_FreeRsaKey(&rsa_key);
-        return wc_error_to_psa_status(ret);
-    }
-    
-    /* Export public key */
-    ret = wc_RsaKeyToPublicDer(&rsa_key, output, (word32)output_size);
-    
-    wc_FreeRsaKey(&rsa_key);
-    
-    if (ret < 0) {
-        return wc_error_to_psa_status(ret);
-    }
-    
-    *output_length = (size_t)ret;
-    
-    return PSA_SUCCESS;
-}
-
 #else /* WOLFSSL_PSA_ENGINE && NO_RSA */
 
 #include <psa/crypto.h>

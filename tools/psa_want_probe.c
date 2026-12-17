@@ -234,12 +234,17 @@ __WPSA_EMIT__PSA_WANT_ALG_HKDF
 __WPSA_EMIT__PSA_WANT_ALG_HKDF_EXTRACT
 __WPSA_EMIT__PSA_WANT_ALG_HKDF_EXPAND
 #endif
-#if defined(HAVE_PBKDF2)
+/* Keep in sync with src/psa_key_derivation.c. */
+#if defined(HAVE_PBKDF2) && !defined(NO_PWDBASED)
+#if !defined(NO_HMAC)
+#define WPSA_PBKDF2
 __WPSA_EMIT__PSA_WANT_ALG_PBKDF2_HMAC
 #endif
-#if defined(HAVE_PBKDF2) && defined(WOLFSSL_CMAC)
+#if defined(WOLFSSL_CMAC) && !defined(NO_AES)
+#define WPSA_PBKDF2
 __WPSA_EMIT__PSA_WANT_ALG_PBKDF2_AES_CMAC_PRF_128
 #endif
+#endif /* HAVE_PBKDF2 && !NO_PWDBASED */
 #if !defined(NO_HMAC)
 __WPSA_EMIT__PSA_WANT_ALG_SP800_108_COUNTER_HMAC
 #endif
@@ -254,7 +259,7 @@ __WPSA_EMIT__PSA_WANT_ALG_TLS12_PSK_TO_MS
 /* ----- Key-derivation input key types ----- */
 __WPSA_EMIT__PSA_WANT_KEY_TYPE_RAW_DATA
 __WPSA_EMIT__PSA_WANT_KEY_TYPE_DERIVE
-#if defined(HAVE_PBKDF2)
+#if defined(WPSA_PBKDF2)
 __WPSA_EMIT__PSA_WANT_KEY_TYPE_PASSWORD
 __WPSA_EMIT__PSA_WANT_KEY_TYPE_PASSWORD_HASH
 #endif

@@ -23,6 +23,7 @@
  * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1335, USA
  */
 
+#include <wolfssl/wolfcrypt/settings.h>
 #include <wolfpsa/psa/crypto.h>
 #include <wolfpsa/mbedtls/pk.h>
 
@@ -44,6 +45,13 @@
 #else
     #define PEM_KEY_RET NOT_CHECKED
 #endif /* NO_CERTS */
+
+/* A PKCS #1 public key needs wolfCrypt's SubjectPublicKeyInfo encoder */
+#if defined(WOLFSSL_KEY_TO_DER) || defined(WOLFSSL_CERT_GEN)
+    #define RSA_PKCS1_RET 0
+#else
+    #define RSA_PKCS1_RET MBEDTLS_ERR_PK_FEATURE_UNAVAILABLE
+#endif /* WOLFSSL_KEY_TO_DER || WOLFSSL_CERT_GEN */
 
 struct want_case {
     const char* name;
@@ -341,6 +349,38 @@ static void check_pk_parse(const char* name, const unsigned char* key,
     }
 }
 
+/* An RSA-512 SubjectPublicKeyInfo, with the PKCS #1 key at RSA_PKCS1_IDX */
+#define RSA_PKCS1_IDX 20
+static const unsigned char rsaSpki[] = {
+    0x30, 0x5c, 0x30, 0x0d, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d,
+    0x01, 0x01, 0x01, 0x05, 0x00, 0x03, 0x4b, 0x00, 0x30, 0x48, 0x02, 0x41,
+    0x00, 0xaa, 0x2a, 0x2f, 0x36, 0xd2, 0xd0, 0xa1, 0x77, 0x17, 0x34, 0x3e,
+    0x61, 0x9c, 0x08, 0x1b, 0x87, 0x7e, 0x6f, 0xd5, 0x61, 0x1f, 0xec, 0x44,
+    0xc3, 0x39, 0xaa, 0x88, 0x02, 0xc3, 0x19, 0x2a, 0x0e, 0xbe, 0xf7, 0x68,
+    0x43, 0x12, 0x58, 0x16, 0x58, 0xe7, 0xf0, 0xa2, 0xa6, 0xd9, 0xd4, 0x65,
+    0x2d, 0xee, 0x4d, 0x50, 0xb3, 0x13, 0x87, 0xf4, 0x86, 0x97, 0x31, 0xf6,
+    0xe2, 0xdc, 0x7a, 0xd3, 0x3b, 0x02, 0x03, 0x01, 0x00, 0x01
+};
+
+/* The parse returns err. When that is 0, the key is rsaSpki. */
+static void check_rsa_public(mbedtls_pk_context* pk, const char* name,
+    const unsigned char* key, size_t len, int err)
+{
+    int ret = mbedtls_pk_parse_public_key(pk, key, len);
+
+    if (ret != err || (ret == 0 && (pk->pub_len != sizeof(rsaSpki) ||
+            memcmp(pk->pub, rsaSpki, sizeof(rsaSpki)) != 0))) {
+        printf("FAIL %s: ret %d, expected %d\n", name, ret, err);
+        failures++;
+    }
+    else {
+        printf("ok %s: ret %d\n", name, ret);
+    }
+    if (ret == 0) {
+        mbedtls_pk_free(pk);
+    }
+}
+
 int main(void)
 {
     const psa_key_type_t ecc =
@@ -465,6 +505,7 @@ int main(void)
             sha256 && rsaGen && IS_DEFINED(PSA_WANT_ALG_RSA_PSS_ANY_SALT),
             NOT_CHECKED },
     };
+    mbedtls_pk_context pk;
     size_t i;
     psa_status_t status;
 
@@ -482,6 +523,15 @@ int main(void)
         check_pk_parse("P-256 PEM key", (const unsigned char*)ecKeyPem,
             sizeof(ecKeyPem),
             IS_DEFINED(MBEDTLS_PEM_PARSE_C) ? 0 : PEM_KEY_RET);
+    }
+    if (IS_DEFINED(PSA_WANT_KEY_TYPE_RSA_PUBLIC_KEY)) {
+        mbedtls_pk_init(&pk);
+        check_rsa_public(&pk, "RSA PKCS #1 public key",
+            rsaSpki + RSA_PKCS1_IDX, sizeof(rsaSpki) - RSA_PKCS1_IDX,
+            RSA_PKCS1_RET);
+        check_rsa_public(&pk, "RSA SubjectPublicKeyInfo in the same context",
+            rsaSpki, sizeof(rsaSpki), 0);
+        mbedtls_pk_free(&pk);
     }
 
     mbedtls_psa_crypto_free();

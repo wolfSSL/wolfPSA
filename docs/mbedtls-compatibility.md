@@ -47,11 +47,13 @@ of the TF-PSA-Crypto parts that every build has. See
 - The X.509 API needs wolfCrypt's certificate parsing: without it (`NO_ASN`
   or `NO_CERTS`), `MBEDTLS_X509_CRT_PARSE_C` and `MBEDTLS_X509_CRL_PARSE_C`
   are not defined.
-- `mbedtls_ssl_session_save` and `mbedtls_ssl_session_load` need
-  `HAVE_EXT_CACHE`, which wolfPSA's `user_settings.h` defines. Without it,
-  they return `MBEDTLS_ERR_SSL_FEATURE_UNAVAILABLE`. As TLS 1.3 resumes only
-  with a ticket, `mbedtls_ssl_session_save` also returns it for a TLS 1.3
-  session until the client reads a ticket.
+- `mbedtls_ssl_get_session` and `mbedtls_ssl_set_session` need wolfSSL's
+  session cache (no `NO_SESSION_CACHE`). `mbedtls_ssl_session_save` and
+  `mbedtls_ssl_session_load` need it and `HAVE_EXT_CACHE`, which wolfPSA's
+  `user_settings.h` defines. Without them, these functions return
+  `MBEDTLS_ERR_SSL_FEATURE_UNAVAILABLE`. As TLS 1.3 resumes only with a
+  ticket, `mbedtls_ssl_session_save` also returns it for a TLS 1.3 session
+  until the client reads a ticket.
 - Client session tickets (`MBEDTLS_SSL_SESSION_TICKETS`) need
   `HAVE_SESSION_TICKET`, `HAVE_EXT_CACHE` and wolfSSL's session cache (no
   `NO_SESSION_CACHE`), which wolfPSA's `user_settings.h` has, with
@@ -67,15 +69,19 @@ of the TF-PSA-Crypto parts that every build has. See
   `SESSION_CERTS`, `mbedtls_ssl_get_peer_cert` returns the client's
   certificate. With `NO_SESSION_CACHE`, a server does not resume by session
   ID.
+- With `HAVE_EXT_CACHE`, this API resumes no session from wolfSSL's own
+  session cache, so wolfPSA's `user_settings.h` gives that cache its smallest
+  size with `MICRO_SESSION_CACHE` and `NO_CLIENT_CACHE`. A build with its own
+  `USER_SETTINGS_PATH` defines them too, or the cache takes about 19 KB of
+  static RAM on a 32-bit part.
 - `MBEDTLS_SSL_KEEP_PEER_CERTIFICATE` is defined with TLS, but
   `mbedtls_ssl_get_peer_cert` returns NULL after a resumed handshake unless
   wolfSSL has `SESSION_CERTS`, which wolfPSA's `user_settings.h` leaves out.
   Code that pins the peer's certificate has none to check then.
   It makes each wolfSSL session about 160 KB larger in wolfPSA's build, and
-  each connection, each `mbedtls_ssl_session` and each of the 33 entries of
-  wolfSSL's static session cache has one. Even with it, a resumed session
-  keeps no peer certificate of `MAX_X509_SIZE` bytes or more, 9 KB with
-  ML-DSA.
+  each connection, each `mbedtls_ssl_session` and the one entry of wolfSSL's
+  static session cache has one. Even with it, a resumed session keeps no peer
+  certificate of `MAX_X509_SIZE` bytes or more, 9 KB with ML-DSA.
 - TLS needs the X.509 API and wolfSSL's TLS with `HAVE_SNI`: without them,
   for example with `WOLFCRYPT_ONLY`, `MBEDTLS_SSL_TLS_C` is not defined.
   `MBEDTLS_NET_C` needs TLS and wolfSSL's socket I/O (no `WOLFSSL_USER_IO`).
@@ -272,9 +278,9 @@ TF-PSA-Crypto, in every build:
   PKCS #8 key can be encrypted with a password: PBES2 with PBKDF2 and DES,
   3DES, AES-128 or AES-256 in CBC mode, or PKCS #12 PBE. Public keys are
   RSA, EC, X25519, X448 and ML-DSA, PEM or DER, SubjectPublicKeyInfo or,
-  for RSA, PKCS #1. EC keys are on the curves the PSA engine has. PEM needs
-  wolfCrypt's `WOLFSSL_PEM_TO_DER` and certificate code: with `NO_CERTS`,
-  keys are DER.
+  for RSA with wolfCrypt's `WOLFSSL_KEY_TO_DER`, PKCS #1. EC keys are on the
+  curves the PSA engine has. PEM needs wolfCrypt's `WOLFSSL_PEM_TO_DER` and
+  certificate code: with `NO_CERTS`, keys are DER.
 - ML-DSA keys need wolfCrypt's `WOLFSSL_HAVE_MLDSA`, without
   `WOLFSSL_MLDSA_NO_ASN1` or `NO_ASN`. Private keys are PKCS #8 with the
   seed, the expanded key or both, or with the expanded key and then the
@@ -484,7 +490,10 @@ TLS:
   nothing more, and `mbedtls_ssl_write` returns `MBEDTLS_ERR_SSL_CONN_EOF`.
   Mbed TLS leaves the connection as it was.
 - `mbedtls_ssl_ciphersuite_t` has the ID, name and TLS versions only, not the
-  cipher, MAC, key exchange or flags.
+  cipher, MAC, key exchange or flags. The first lookup that returns one, or a
+  name, allocates them all. `mbedtls_psa_crypto_free` frees them, so do not
+  use them after it. Without memory for it, `mbedtls_ssl_ciphersuite_from_id`
+  returns NULL and `mbedtls_ssl_get_ciphersuite_name` returns `"unknown"`.
 - The `state` field is `MBEDTLS_SSL_HELLO_REQUEST` before the handshake,
   `MBEDTLS_SSL_CLIENT_HELLO` while it or a renegotiation runs and
   `MBEDTLS_SSL_HANDSHAKE_OVER` once `mbedtls_ssl_is_handshake_over` returns

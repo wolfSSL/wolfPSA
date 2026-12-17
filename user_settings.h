@@ -74,7 +74,14 @@
  * backends. */
 #ifndef WOLFPSA_AES_FAST
 #define WC_AES_BITSLICED
+#include <stdint.h>
+/* sizeof(Aes) is 2 KB at word size 8, 123 KB at wolfCrypt's default of 64.
+ * Bulk ECB, CTR and GCM are faster at 16, the default of wolfSSL's Zephyr
+ * module, but Aes is then 8 KB. */
+#if !defined(WC_AES_BS_WORD_SIZE) && UINTPTR_MAX <= 0xFFFFFFFF
+#define WC_AES_BS_WORD_SIZE 8
 #endif
+#endif /* !WOLFPSA_AES_FAST */
 #define WOLFSSL_HAVE_PRF
 #define HAVE_HKDF
 #define HAVE_PBKDF2
@@ -151,6 +158,9 @@
 #ifdef WOLFPSA_MBEDTLS_COMPAT
 /* mbedtls_ssl_session_save() and _load(), and the TLS 1.3 ticket signal */
 #define HAVE_EXT_CACHE
+/* Mbed TLS has its own session cache, so keep wolfSSL's to one entry */
+#define MICRO_SESSION_CACHE
+#define NO_CLIENT_CACHE
 /* Client session tickets. The server sends none, as in Mbed TLS without
  * mbedtls_ssl_conf_session_tickets_cb(). */
 #define HAVE_SESSION_TICKET

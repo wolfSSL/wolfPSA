@@ -40,7 +40,9 @@ WOLFCRYPT_SRC := \
 	$(WOLFSSL_PATH)/wolfcrypt/src/ed25519.c \
 	$(WOLFSSL_PATH)/wolfcrypt/src/ed448.c \
 	$(WOLFSSL_PATH)/wolfcrypt/src/error.c \
+	$(WOLFSSL_PATH)/wolfcrypt/src/fe_low_mem.c \
 	$(WOLFSSL_PATH)/wolfcrypt/src/fe_operations.c \
+	$(WOLFSSL_PATH)/wolfcrypt/src/ge_low_mem.c \
 	$(WOLFSSL_PATH)/wolfcrypt/src/ge_operations.c \
 	$(WOLFSSL_PATH)/wolfcrypt/src/fe_448.c \
 	$(WOLFSSL_PATH)/wolfcrypt/src/ge_448.c \

@@ -111,13 +111,22 @@ static void test_pem(int want, const char *what)
     #define SESSION_LOAD_ERR MBEDTLS_ERR_SSL_FEATURE_UNAVAILABLE
 #endif /* HAVE_EXT_CACHE */
 
+static void check_suite_name(const char *when)
+{
+    const int id = mbedtls_ssl_list_ciphersuites()[0];
+    char what[64];
+
+    snprintf(what, sizeof(what), "mbedtls_ssl_get_ciphersuite_name %s", when);
+    check(what, id != 0 && mbedtls_ssl_get_ciphersuite_id(
+              mbedtls_ssl_get_ciphersuite_name(id)) == id, 1);
+}
+
 /* The calls that allocate what the config or context keeps */
 static void test_ssl(int want, const char *when)
 {
     mbedtls_ssl_config conf;
     mbedtls_ssl_context ssl;
     mbedtls_ssl_session session;
-    const int *ids = mbedtls_ssl_list_ciphersuites();
     char what[64];
 
     mbedtls_ssl_config_init(&conf);
@@ -135,8 +144,7 @@ static void test_ssl(int want, const char *when)
           (want != 0) ? want : SESSION_LOAD_ERR);
     /* Allocates nothing, so works before init too, as in Mbed TLS */
     snprintf(what, sizeof(what), "mbedtls_ssl_list_ciphersuites %s", when);
-    check(what, ids[0] != 0 && mbedtls_ssl_get_ciphersuite_id(
-              mbedtls_ssl_get_ciphersuite_name(ids[0])) == ids[0], 1);
+    check(what, mbedtls_ssl_list_ciphersuites()[0] != 0, 1);
     mbedtls_ssl_free(&ssl);
     mbedtls_ssl_config_free(&conf);
 }
@@ -305,6 +313,7 @@ static void test_after_init(void)
 #endif /* MBEDTLS_PEM_PARSE_C */
 #ifdef MBEDTLS_SSL_TLS_C
     test_ssl(0, "after init");
+    check_suite_name("after init");
 #endif /* MBEDTLS_SSL_TLS_C */
 #ifdef MBEDTLS_MD_C
     st = mbedtls_md_starts(&md);
@@ -357,6 +366,19 @@ static void check_released(const memoryStats *stats)
     check_tracker(stats);
 }
 
+#ifdef MBEDTLS_SSL_TLS_C
+/* Names from before init are not the tracker's to free. Last, as they stay. */
+static void test_suite_name_before_init(const memoryStats *stats)
+{
+    check_suite_name("before init");
+    check("psa_crypto_init for names", psa_crypto_init(), PSA_SUCCESS);
+    check_suite_name("from before init");
+    mbedtls_psa_crypto_free();
+    check_tracker(stats);
+    check_suite_name("after free");
+}
+#endif /* MBEDTLS_SSL_TLS_C */
+
 int main(void)
 {
     const memoryStats *stats;
@@ -369,6 +391,9 @@ int main(void)
     mbedtls_psa_crypto_free();
     check_tracker(stats);
     check_released(stats);
+#ifdef MBEDTLS_SSL_TLS_C
+    test_suite_name_before_init(stats);
+#endif /* MBEDTLS_SSL_TLS_C */
 
     if (failures != 0) {
         printf("PSA track memory test: %d failure(s)\n", failures);
