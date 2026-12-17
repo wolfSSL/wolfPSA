@@ -33,6 +33,11 @@ of the TF-PSA-Crypto parts that every build has. See
   cross-signed root. This needs `WOLFSSL_ALT_CERT_CHAINS`, which wolfPSA's
   `user_settings.h` defines. A build with its own `USER_SETTINGS_PATH`
   defines it too.
+- As in Mbed TLS, a certificate in the CA list can only sign others if it has
+  the CA basic constraint and, with a key usage extension, `keyCertSign`. X.509
+  v1 and v2 certificates have no extensions and can always sign. A self-signed
+  server certificate in the list is trusted without either, but TLS still
+  checks its key usage and extended key usage.
 - TLS 1.3 offers the ML-KEM hybrid groups first, and not ML-KEM on its own.
   A client sends an X25519MLKEM768 key share, so a server that has it needs
   no HelloRetryRequest. This needs `WOLFSSL_PQC_HYBRIDS` and

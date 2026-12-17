@@ -1230,6 +1230,14 @@ static int MbedSigned(const mbedtls_x509_buf* raw, const mbedtls_x509_buf* tbs,
         MBEDTLS_ERR_X509_ALLOC_FAILED : 0;
 }
 
+/* As Mbed TLS: whether crt may sign others, v1 and v2 only from the CA list */
+static int MbedMaySign(const mbedtls_x509_crt* crt, int fromList)
+{
+    return (fromList && crt->version < 3) || (crt->ca_istrue &&
+        mbedtls_x509_crt_check_key_usage(crt,
+            MBEDTLS_X509_KU_KEY_CERT_SIGN) == 0);
+}
+
 /* Finds crt's issuer by name and key, else by name in the chain sent */
 static int MbedIssuerFind(const mbedtls_x509_crt* crt, mbedtls_x509_crt* list,
     const byte* loaded, int count, mbedtls_x509_crt** issuer, int* pos,
@@ -1242,12 +1250,13 @@ static int MbedIssuerFind(const mbedtls_x509_crt* crt, mbedtls_x509_crt* list,
     *good = 0;
     for (i = 0; ret == 0 && !*good && list != NULL && i < count;
             list = list->next, i++) {
+        /* loaded is NULL for the chain sent */
         if ((loaded != NULL && !loaded[i]) ||
-                !MbedNameSame(&crt->issuer, &list->subject)) {
+                !MbedNameSame(&crt->issuer, &list->subject) ||
+                !MbedMaySign(list, loaded != NULL)) {
             continue;
         }
         ret = MbedSigned(&crt->raw, &crt->tbs, list, good);
-        /* loaded is NULL for the chain sent */
         if (*good || (loaded == NULL && *issuer == NULL)) {
             *issuer = list;
             *pos = i;

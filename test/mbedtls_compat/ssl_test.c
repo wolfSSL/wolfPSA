@@ -135,6 +135,15 @@ int mbedtls_ssl_flush_output(mbedtls_ssl_context* ssl);
 #define RSAPSS_REVOKED_FILE WOLFSSL_CERTS_DIR "/rsapss/server-rsapss.pem"
 #define RSAPSS_REVOKED_KEY_FILE \
     WOLFSSL_CERTS_DIR "/rsapss/server-rsapss-priv.pem"
+/* A root, the CA:FALSE certificate it issued, and one signed by that */
+#define NOT_CA_DIR WOLFSSL_CERTS_DIR "/intermediate/ca_false_intermediate"
+#define NOT_CA_ROOT_FILE NOT_CA_DIR "/test_ca.pem"
+#define NOT_CA_FILE NOT_CA_DIR "/test_int_not_cacert.pem"
+#define NOT_CA_LEAF_FILE NOT_CA_DIR "/test_sign_bynoca_srv.pem"
+#define NOT_CA_LEAF_KEY_FILE NOT_CA_DIR "/server.key"
+/* Same name and key, without basic constraints or key usage */
+#define NO_CA_BIT_FILE WOLFSSL_CERTS_DIR "/test/server-goodcn.pem"
+#define NO_CA_BIT_LEAF_FILE WOLFSSL_CERTS_DIR "/test/server-localhost.pem"
 /* RSA-4096 intermediate CA, and the P-256 localhost certificate it issued */
 #define RSA4096_CA_FILE "test-int-ca.crt"
 #define RSA4096_LEAF_FILE "server7.crt"
@@ -6234,6 +6243,7 @@ static int VerifyPath(mbedtls_x509_crt* cas, int caAt, mbedtls_x509_crl* crls,
     mbedtls_pk_context ownKey;
     const Certs certs = { cas, own, &ownKey, crls };
     const int want = (flags == 0) ? 0 : MBEDTLS_ERR_X509_CERT_VERIFY_FAILED;
+    const int calls = (caAt < 0) ? len : len + 1;
     Verify v;
     int s;
     int i;
@@ -6241,13 +6251,15 @@ static int VerifyPath(mbedtls_x509_crt* cas, int caAt, mbedtls_x509_crl* crls,
 
     mbedtls_pk_init(&ownKey);
     VerifyInit(&v);
-    v.want[len] = ListAt(cas, caAt);
+    if (caAt >= 0) {
+        v.want[len] = ListAt(cas, caAt);
+    }
     for (i = 0; i < len; i++) {
         v.want[i] = ListAt(own, path[i]);
     }
     ok = mbedtls_pk_parse_keyfile(&ownKey, keyFile, NULL) == 0 &&
         VerifyPeers(MBEDTLS_SSL_VERIFY_REQUIRED, &certs, NULL, &v) &&
-        Handshake(&s) == want && TopDown(&v, len + 1) && v.same &&
+        Handshake(&s) == want && TopDown(&v, calls) && v.same &&
         mbedtls_ssl_get_verify_result(&cli.ssl) == flags;
     PeerFree(&cli);
     PeerFree(&srv);
@@ -6263,6 +6275,7 @@ static const struct {
     int len;
     int path[3];
     uint32_t flags;
+    int caAt; /* -1 for no CA */
 } pathCases[] = {
     /* A CA sent with CA 3's name but another key is not on the path */
     { { ROOT_FILE }, ROOT_CRL_FILE,
@@ -6270,7 +6283,31 @@ static const struct {
         LEAF_KEY_FILE, 3, { 0, 2, 3 }, MBEDTLS_X509_BADCRL_EXPIRED },
     /* A server certificate in the CA list is checked against its CA's CRL */
     { { CA_FILE, REVOKED_FILE }, CRL_FILE, { REVOKED_FILE },
-        REVOKED_KEY_FILE, 1, { 0 }, MBEDTLS_X509_BADCERT_REVOKED }
+        REVOKED_KEY_FILE, 1, { 0 }, MBEDTLS_X509_BADCERT_REVOKED },
+    /* A CA:FALSE certificate is not an issuer, in the CA list or sent */
+    { { NOT_CA_FILE }, NULL, { NOT_CA_LEAF_FILE }, NOT_CA_LEAF_KEY_FILE,
+        1, { 0 }, MBEDTLS_X509_BADCERT_NOT_TRUSTED, -1 },
+    { { NOT_CA_FILE, NOT_CA_ROOT_FILE }, NULL,
+        { NOT_CA_LEAF_FILE, NOT_CA_FILE }, NOT_CA_LEAF_KEY_FILE,
+        1, { 0 }, MBEDTLS_X509_BADCERT_NOT_TRUSTED, -1 },
+    /* Nor is one without basic constraints, even with no key usage */
+    { { NO_CA_BIT_FILE }, NULL, { NO_CA_BIT_LEAF_FILE },
+        SINGLE_LABEL_KEY_FILE, 1, { 0 }, MBEDTLS_X509_BADCERT_NOT_TRUSTED,
+        -1 },
+    /* A CA:FALSE one is trusted as the server's own, when self-signed */
+    { { "server5-selfsigned.crt" }, NULL, { "server5-selfsigned.crt" },
+        KEY_FILE, 1, { 0 }, 0, -1 },
+    /* A CA without keyCertSign is no issuer, the next of its name can be */
+    { { "test-ca2.ku-crl.crt" }, NULL, { "ecdsa_secp256r1.crt" },
+        "ecdsa_secp256r1.key", 1, { 0 }, MBEDTLS_X509_BADCERT_NOT_TRUSTED,
+        -1 },
+    { { "test-ca2.ku-crl.crt", "test-ca2.ku-crt.crt" }, NULL,
+        { "ecdsa_secp256r1.crt" }, "ecdsa_secp256r1.key", 1, { 0 }, 0, 1 },
+    /* An X.509 v1 certificate is an issuer only in the CA list */
+    { { "test-ca-v1.crt" }, NULL, { "server1-v1.crt" }, "server1.key",
+        1, { 0 }, 0, 0 },
+    { { "test-ca-v1.crt" }, NULL, { "server2-v1.crt", "server1-v1.crt" },
+        "server2.key", 1, { 0 }, MBEDTLS_X509_BADCERT_NOT_TRUSTED, -1 }
 };
 
 static int ParseFiles(mbedtls_x509_crt* crts, const char* const* files,
@@ -6295,14 +6332,18 @@ static int PathCases(void)
     int ok = 1;
 
     for (i = 0; i < sizeof(pathCases) / sizeof(pathCases[0]); i++) {
+        const char* const crlFile = pathCases[i].crl;
+
         mbedtls_x509_crt_init(&cas);
         mbedtls_x509_crl_init(&crls);
         mbedtls_x509_crt_init(&own);
         if (!ParseFiles(&cas, pathCases[i].cas, 2) ||
-                mbedtls_x509_crl_parse_file(&crls, pathCases[i].crl) != 0 ||
+                (crlFile != NULL &&
+                    mbedtls_x509_crl_parse_file(&crls, crlFile) != 0) ||
                 !ParseFiles(&own, pathCases[i].own, 4) ||
-                !VerifyPath(&cas, 0, &crls, &own, pathCases[i].key,
-                    pathCases[i].path, pathCases[i].len, pathCases[i].flags)) {
+                !VerifyPath(&cas, pathCases[i].caAt, &crls, &own,
+                    pathCases[i].key, pathCases[i].path, pathCases[i].len,
+                    pathCases[i].flags)) {
             printf("FAIL: path case %zu\n", i);
             ok = 0;
         }
@@ -7799,8 +7840,7 @@ static const struct {
     { "CRL revoking the server, verify callback and authmode", CrlRevoked },
     { "CRL with a bad signature", CrlBadSig },
     { "CRL of a CA above the first CA from the list", CrlAboveCa },
-    { "path past a CA sent with another key, and server in the CA list",
-        PathCases },
+    { "paths, with CAs that may not sign certificates", PathCases },
     { "path with two CAs of the same name", PathSameName },
     { "allocation failures in a CRL check", CrlNoMemoryModes },
     { "CRL of a server revoking the client", CrlServer },
