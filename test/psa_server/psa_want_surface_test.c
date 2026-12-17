@@ -170,6 +170,9 @@ static psa_status_t run_kdf(psa_algorithm_t alg,
     };
     psa_key_derivation_operation_t op = PSA_KEY_DERIVATION_OPERATION_INIT;
     uint8_t input[32]; /* HKDF-Expand needs a secret of the hash length */
+    /* An AES-128 key for CMAC, as AES-256 may be compiled out */
+    const size_t secret_len = (alg == PSA_ALG_SP800_108_COUNTER_CMAC) ? 16 :
+        sizeof(input);
     uint8_t out[16];
     size_t i;
     psa_status_t status;
@@ -179,6 +182,7 @@ static psa_status_t run_kdf(psa_algorithm_t alg,
     for (i = 0; i < sizeof(steps) / sizeof(steps[0]); i++) {
         if (status == PSA_SUCCESS && steps[i] != 0) {
             status = psa_key_derivation_input_bytes(&op, steps[i], input,
+                steps[i] == PSA_KEY_DERIVATION_INPUT_SECRET ? secret_len :
                 sizeof(input));
         }
     }
