@@ -96,8 +96,10 @@ typedef struct {
 } MbedPathCert;
 
 /* Finds the path from chain's first certificate to a CA marked in loaded, by
- * name and signature. path has room for chainLen. *ca is NULL for none, and
- * also when the first is itself a trusted, self-issued CA. */
+ * name and signature. Each issuer needs the CA bit and, with key usage,
+ * keyCertSign, but v1 and v2 issuers in cas need neither. path has room for
+ * chainLen. *ca is NULL for none, and also when the first is self-issued and
+ * loaded in cas, with or without the CA bit. */
 WOLFSSL_LOCAL int MbedCertPath(struct mbedtls_x509_crt* chain, int chainLen,
     struct mbedtls_x509_crt* cas, const byte* loaded, int caCount,
     MbedPathCert* path, int* len, struct mbedtls_x509_crt** ca, int* trusted);
