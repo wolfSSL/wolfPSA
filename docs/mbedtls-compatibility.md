@@ -63,7 +63,10 @@ of the TF-PSA-Crypto parts that every build has. See
   `HAVE_SESSION_TICKET`, `HAVE_EXT_CACHE` and wolfSSL's session cache (no
   `NO_SESSION_CACHE`), which wolfPSA's `user_settings.h` has, with
   `HAVE_SYS_TIME_H` for the ticket's age. A build with its own
-  `USER_SETTINGS_PATH` defines them too.
+  `USER_SETTINGS_PATH` defines them too. A server's tickets, and
+  `MBEDTLS_SSL_TICKET_C`, need the same. In a build without wolfSSL's
+  client (`NO_WOLFSSL_CLIENT`), a TLS 1.2 server that rejects a ticket
+  sends no new one.
 - The session cache (`MBEDTLS_SSL_CACHE_C`) needs `HAVE_EXT_CACHE` and
   wolfSSL's session cache (no `NO_SESSION_CACHE`), which wolfPSA's
   `user_settings.h` has. Without either, `mbedtls_ssl_conf_session_cache`
@@ -183,6 +186,20 @@ TLS:
   1.3 client's `mbedtls_ssl_read` returns
   `MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET` for each ticket, before any
   data after it, and `mbedtls_ssl_get_session` then has the ticket.
+- Server session tickets, with `MBEDTLS_SSL_SESSION_TICKETS`:
+  `mbedtls_ssl_conf_session_tickets_cb`,
+  `mbedtls_ssl_conf_new_session_tickets` and
+  `mbedtls_ssl_session_get_ticket_creation_time`, and with
+  `MBEDTLS_SSL_TICKET_C` the stock callbacks of `mbedtls/ssl_ticket.h`
+  (`mbedtls_ssl_ticket_*`: init, setup, rotate, write, parse, free), with a
+  PSA key for AES-GCM, AES-CCM or ChaCha20-Poly1305. As in Mbed TLS, a
+  server sends tickets only with both callbacks, which get the server's
+  session to save and load, so an application's own callbacks, such as
+  ones around the stock ones, work too. The callbacks decide how long a
+  ticket lasts, a resumed session has the verify result of the handshake it
+  came from, and a TLS 1.3 server sends
+  `MBEDTLS_SSL_TLS1_3_DEFAULT_NEW_SESSION_TICKETS` (1) tickets after a full
+  handshake and one after a resumed one.
 - The server's session cache, with `MBEDTLS_SSL_CACHE_C`:
   `mbedtls_ssl_conf_session_cache` and `mbedtls/ssl_cache.h`
   (`mbedtls_ssl_cache_*`: init, free, get, set, remove, set_max_entries,
@@ -254,6 +271,12 @@ Mbed TLS 3.6, with `WOLFPSA_MBEDTLS_3`:
 - `mbedtls_ssl_conf_tls13_enable_signal_new_session_tickets`. As in 3.6, a
   TLS 1.3 client returns no ticket from `mbedtls_ssl_read` until it is
   turned on.
+- `mbedtls_ssl_ticket_setup` with `f_rng`, `p_rng` and a cipher:
+  `MBEDTLS_CIPHER_AES_128_GCM`, `_192_GCM`, `_256_GCM`, `_128_CCM`,
+  `_192_CCM`, `_256_CCM` or `MBEDTLS_CIPHER_CHACHA20_POLY1305`, which
+  `mbedtls/ssl_ticket.h` defines. Others return
+  `MBEDTLS_ERR_SSL_BAD_INPUT_DATA`. The keys and IVs come from the PSA RNG,
+  not `f_rng`.
 - `mbedtls_ctr_drbg_*`: init, free, seed, random, reseed,
   set_prediction_resistance, on wolfCrypt's RNG
 - `mbedtls_entropy_*`: init, free, add_source, func
@@ -328,11 +351,6 @@ TF-PSA-Crypto, in every build:
 
 TLS:
 
-- Server session tickets (`mbedtls/ssl_ticket.h`). Until then, a server
-  sends no tickets. `mbedtls_ssl_conf_session_tickets_cb`,
-  `mbedtls_ssl_conf_new_session_tickets` and
-  `mbedtls_ssl_session_get_ticket_creation_time` are placeholders so server
-  code builds: the first two do nothing and the last returns an error.
 - Opaque keys, and opaque PSKs (`mbedtls_ssl_conf_psk_opaque`,
   `mbedtls_ssl_set_hs_psk_opaque`)
 - `mbedtls_ssl_conf_tls13_key_exchange_modes`. Until then, a TLS 1.3
@@ -430,6 +448,31 @@ TLS:
   not resumed, as RFC 5246 asks. Mbed TLS keeps it. A cache of the
   application's own callbacks keeps it too, having no callback to remove
   it.
+- A server's ticket has wolfSSL's layout: a 16-byte key name, a 16-byte
+  IV, a length, the encrypted part and a 32-byte MAC. What `f_ticket_write`
+  writes is spread over them, and it gets room for wolfSSL's ticket state
+  and 91 bytes: 252 bytes in wolfPSA's build, where a stock ticket takes
+  219. Mbed TLS gives it the rest of the record.
+- A TLS 1.3 server sends at most 256 tickets after a handshake, as wolfSSL
+  numbers them with one byte. With more in
+  `mbedtls_ssl_conf_new_session_tickets`, `mbedtls_ssl_setup` returns
+  `MBEDTLS_ERR_SSL_FEATURE_UNAVAILABLE`. Mbed TLS takes up to 65535.
+- The server's session that the ticket callbacks get is wolfSSL's ticket
+  state, with the verify result and creation time. `mbedtls_ssl_session_save`
+  and `mbedtls_ssl_session_load` take it with another format number in the
+  header, and the wolfSSL options and size of that state, so servers with
+  another build do not resume the ticket. `mbedtls_ssl_set_session` refuses
+  it with `MBEDTLS_ERR_SSL_BAD_INPUT_DATA`. Mbed TLS saves a server's
+  session as it does a client's.
+- When `f_ticket_write` fails in TLS 1.2, the server sends a ticket that
+  never parses, where Mbed TLS sends an empty one. In TLS 1.3, as in Mbed
+  TLS, the handshake fails with its error.
+- A TLS 1.2 server sends a ticket lifetime over 7 days as 7 days, the most
+  wolfSSL takes. Mbed TLS sends it as it is. A TLS 1.3 server fails with
+  `MBEDTLS_ERR_SSL_BAD_INPUT_DATA`, as in Mbed TLS.
+- A TLS 1.2 server with tickets does not resume a cached session for a
+  client that asks for a ticket: the server makes a full handshake and
+  sends a ticket. Mbed TLS resumes the session from the cache.
 - A TLS 1.3 client keeps each ticket, even when `mbedtls_ssl_read` does not
   return it (the Mbed TLS 3.6 default), so a session from
   `mbedtls_ssl_get_session` after a ticket arrived resumes with it. Mbed TLS

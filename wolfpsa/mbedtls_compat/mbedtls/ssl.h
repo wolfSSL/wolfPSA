@@ -83,6 +83,10 @@
 #ifndef MBEDTLS_SSL_OUT_CONTENT_LEN
 #define MBEDTLS_SSL_OUT_CONTENT_LEN       16384
 #endif /* !MBEDTLS_SSL_OUT_CONTENT_LEN */
+/* Tickets a TLS 1.3 server sends, as in Mbed TLS */
+#ifndef MBEDTLS_SSL_TLS1_3_DEFAULT_NEW_SESSION_TICKETS
+#define MBEDTLS_SSL_TLS1_3_DEFAULT_NEW_SESSION_TICKETS 1
+#endif /* !MBEDTLS_SSL_TLS1_3_DEFAULT_NEW_SESSION_TICKETS */
 #if MBEDTLS_SSL_IN_CONTENT_LEN != 16384 || MBEDTLS_SSL_OUT_CONTENT_LEN != 16384
     #error "wolfPSA: MBEDTLS_SSL_IN/OUT_CONTENT_LEN must be 16384"
 #endif /* MBEDTLS_SSL_IN/OUT_CONTENT_LEN != 16384 */
@@ -295,6 +299,13 @@ typedef int mbedtls_ssl_cache_set_t(void* data,
     unsigned char const* session_id, size_t session_id_len,
     const struct mbedtls_ssl_session* session);
 
+/* A server's session tickets */
+typedef int mbedtls_ssl_ticket_write_t(void* p_ticket,
+    const struct mbedtls_ssl_session* session, unsigned char* start,
+    const unsigned char* end, size_t* tlen, uint32_t* lifetime);
+typedef int mbedtls_ssl_ticket_parse_t(void* p_ticket,
+    struct mbedtls_ssl_session* session, unsigned char* buf, size_t len);
+
 typedef struct mbedtls_ssl_config {
     struct WOLFSSL_CTX* ctx;
     int err[3]; /* by kind of conf call, returned at setup and reset */
@@ -319,6 +330,10 @@ typedef struct mbedtls_ssl_config {
     mbedtls_ssl_cache_get_t* f_get_cache; /* server's, NULL for none */
     mbedtls_ssl_cache_set_t* f_set_cache;
     void* p_cache;
+    mbedtls_ssl_ticket_write_t* f_ticket_write; /* server's, NULL for none */
+    mbedtls_ssl_ticket_parse_t* f_ticket_parse;
+    void* p_ticket;
+    uint16_t new_session_tickets; /* sent after a TLS 1.3 handshake */
     uint32_t read_timeout; /* ms, passed to f_recv_timeout */
     int session_tickets; /* MBEDTLS_SSL_SESSION_TICKETS_*, TLS 1.2 client */
     int signal_tickets; /* mbedtls_ssl_read() reports new TLS 1.3 tickets */
@@ -338,6 +353,10 @@ typedef struct mbedtls_ssl_config {
 typedef struct mbedtls_ssl_session {
     struct WOLFSSL_SESSION* session;
     uint32_t verify_result; /* of the handshake the session is from */
+    /* A server's, for a ticket: wolfSSL's ticket state, in place of session */
+    unsigned char* ticket_state;
+    size_t ticket_state_len;
+    int64_t ticket_creation_time; /* ms, as mbedtls_ms_time() */
 } mbedtls_ssl_session;
 
 typedef struct mbedtls_ssl_context {
@@ -351,9 +370,13 @@ typedef struct mbedtls_ssl_context {
     int hostname_changed; /* ssl needs a new WOLFSSL for the host name */
     int hostname_at_start; /* hostname_set when the handshake started */
     int session_set; /* mbedtls_ssl_set_session() was called */
-    int session_cached; /* a server's session is from the cache */
+    int session_cached; /* a server's session is from the cache or a ticket */
     struct WOLFSSL_SESSION* cache_session; /* to cache once all is sent */
     uint32_t session_verify; /* verify_result of the session set or cached */
+    int ticket_ret; /* the server's ticket write error, in TLS 1.3 */
+    int tickets_left; /* for a TLS 1.3 server to make */
+    int ticket_queued; /* a blocked one, while wolfSSL has output queued */
+    int ticket_hint_locked; /* until wolfSSL has read the lifetime hint */
     void* p_bio;
     mbedtls_ssl_send_t* f_send;
     mbedtls_ssl_recv_t* f_recv;
@@ -479,15 +502,7 @@ static inline int wolfPSA_MbedSslConfigDefaults3(mbedtls_ssl_config* conf,
 #endif /* WOLFPSA_MBEDTLS_3 && MBEDTLS_SSL_PROTO_TLS1_3 */
 #endif /* MBEDTLS_SSL_SESSION_TICKETS && MBEDTLS_SSL_CLI_C */
 
-typedef int mbedtls_ssl_ticket_write_t(void* p_ticket,
-    const mbedtls_ssl_session* session, unsigned char* start,
-    const unsigned char* end, size_t* tlen, uint32_t* lifetime);
-typedef int mbedtls_ssl_ticket_parse_t(void* p_ticket,
-    mbedtls_ssl_session* session, unsigned char* buf, size_t len);
-
 #if defined(MBEDTLS_SSL_SESSION_TICKETS) && defined(MBEDTLS_SSL_SRV_C)
-/* Placeholders to allow compilation until server tickets are added. The
- * server sends no tickets. */
 void mbedtls_ssl_conf_session_tickets_cb(mbedtls_ssl_config* conf,
     mbedtls_ssl_ticket_write_t* f_ticket_write,
     mbedtls_ssl_ticket_parse_t* f_ticket_parse, void* p_ticket);
@@ -496,12 +511,16 @@ void mbedtls_ssl_conf_new_session_tickets(mbedtls_ssl_config* conf,
     uint16_t num_tickets);
 #endif /* MBEDTLS_SSL_PROTO_TLS1_3 */
 #ifdef MBEDTLS_HAVE_TIME
+/* Of a server's session, as the ticket callbacks get it */
 static inline int mbedtls_ssl_session_get_ticket_creation_time(
     mbedtls_ssl_session* session, mbedtls_ms_time_t* ticket_creation_time)
 {
-    (void)session;
-    (void)ticket_creation_time;
-    return MBEDTLS_ERR_SSL_BAD_INPUT_DATA;
+    if (session == NULL || ticket_creation_time == NULL ||
+            session->ticket_state == NULL) {
+        return MBEDTLS_ERR_SSL_BAD_INPUT_DATA;
+    }
+    *ticket_creation_time = session->ticket_creation_time;
+    return 0;
 }
 #endif /* MBEDTLS_HAVE_TIME */
 #endif /* MBEDTLS_SSL_SESSION_TICKETS && MBEDTLS_SSL_SRV_C */

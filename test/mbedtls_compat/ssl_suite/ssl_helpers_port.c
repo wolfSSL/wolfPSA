@@ -65,12 +65,13 @@ int mbedtls_test_move_handshake_to_state(mbedtls_ssl_context *ssl,
     return ret;
 }
 
-/* Server tickets, which wolfPSA does not send yet */
-#if defined(MBEDTLS_SSL_SESSION_TICKETS) && !defined(TEST_WOLFPSA)
-    #define PORT_SERVER_TICKETS
-#endif /* MBEDTLS_SSL_SESSION_TICKETS && !TEST_WOLFPSA */
+#if defined(MBEDTLS_SSL_SESSION_TICKETS)
+#if defined(TEST_WOLFPSA)
+/* From wolfSSL, whose headers are not on the path */
+int wolfSSL_set_SessionTicket(struct WOLFSSL *ssl, const unsigned char *buf,
+    unsigned int bufSz);
+#endif /* TEST_WOLFPSA */
 
-#if defined(PORT_SERVER_TICKETS)
 typedef struct {
     mbedtls_ssl_session *session; /* gets the server's session, then NULL */
     size_t ticketLen;
@@ -97,7 +98,8 @@ static int CopySession(mbedtls_ssl_session *dst,
     return ret;
 }
 
-/* A ticket of ticketLen bytes, filled as Mbed TLS's helper filled it */
+/* A ticket of ticketLen bytes, filled as Mbed TLS's helper filled it, or of
+ * as many as fit: see SetTicket() */
 static int TicketWrite(void *p_ticket, const mbedtls_ssl_session *session,
     unsigned char *start, const unsigned char *end, size_t *tlen,
     uint32_t *lifetime)
@@ -108,15 +110,39 @@ static int TicketWrite(void *p_ticket, const mbedtls_ssl_session *session,
         param->ret = CopySession(param->session, session);
         param->session = NULL;
     }
-    if ((size_t)(end - start) < param->ticketLen) {
-        return MBEDTLS_ERR_SSL_BUFFER_TOO_SMALL;
-    }
-    memset(start, 33, param->ticketLen);
     *tlen = param->ticketLen;
+    if ((size_t)(end - start) < *tlen) {
+        *tlen = (size_t)(end - start);
+    }
+    memset(start, 33, *tlen);
     *lifetime = 86401;
     return 0;
 }
-#endif /* PORT_SERVER_TICKETS */
+
+/* The client's ticket has ticketLen bytes, as from another server: wolfSSL's
+ * server sends its own size, with less room than Mbed TLS's */
+static int SetTicket(mbedtls_ssl_context *ssl, size_t ticketLen)
+{
+    int ret = 0;
+#if defined(TEST_WOLFPSA)
+    unsigned char *ticket = mbedtls_calloc(1, ticketLen);
+
+    if (ticket == NULL) {
+        return MBEDTLS_ERR_SSL_ALLOC_FAILED;
+    }
+    memset(ticket, 33, ticketLen);
+    if (wolfSSL_set_SessionTicket(ssl->ssl, ticket,
+                                  (unsigned int)ticketLen) != 1) {
+        ret = MBEDTLS_ERR_SSL_BAD_INPUT_DATA;
+    }
+    mbedtls_free(ticket);
+#else
+    (void)ssl;
+    (void)ticketLen;
+#endif /* TEST_WOLFPSA */
+    return ret;
+}
+#endif /* MBEDTLS_SSL_SESSION_TICKETS */
 
 #if defined(MBEDTLS_SSL_PROTO_TLS1_3) && defined(MBEDTLS_SSL_SESSION_TICKETS)
 static int ReadTicket(mbedtls_ssl_context *ssl)
@@ -144,12 +170,13 @@ static int PopulateSession(mbedtls_ssl_session *session,
     static uint8_t pskKey[] = "populate_session";
     data_t psk = { pskKey, sizeof(pskKey) - 1 };
 #endif /* MBEDTLS_SSL_HANDSHAKE_WITH_PSK_ENABLED */
-#if defined(PORT_SERVER_TICKETS)
+#if defined(MBEDTLS_SSL_SESSION_TICKETS)
     TicketParam param = { NULL, 0, 0 };
-#endif /* PORT_SERVER_TICKETS */
+#endif /* MBEDTLS_SSL_SESSION_TICKETS */
     mbedtls_test_handshake_test_options options;
     mbedtls_test_ssl_endpoint client;
     mbedtls_test_ssl_endpoint server;
+    size_t len = 0;
     int ok = 0;
 
     memset(&client, 0, sizeof(client));
@@ -184,7 +211,7 @@ static int PopulateSession(mbedtls_ssl_session *session,
                                               &options), 0);
 
     if (ticketLen > 0 || endpoint_type == MBEDTLS_SSL_IS_SERVER) {
-#if defined(PORT_SERVER_TICKETS)
+#if defined(MBEDTLS_SSL_SESSION_TICKETS)
         param.ticketLen = ticketLen;
         if (endpoint_type == MBEDTLS_SSL_IS_SERVER) {
             param.session = session;
@@ -194,17 +221,17 @@ static int PopulateSession(mbedtls_ssl_session *session,
                                             &param);
 #else
         TEST_FAIL("needs server session tickets");
-#endif /* PORT_SERVER_TICKETS */
+#endif /* MBEDTLS_SSL_SESSION_TICKETS */
     }
 
     TEST_ASSERT(mbedtls_test_ssl_perform_connection(&options, &client,
                                                     &server));
 
     if (endpoint_type == MBEDTLS_SSL_IS_SERVER) {
-#if defined(PORT_SERVER_TICKETS)
+#if defined(MBEDTLS_SSL_SESSION_TICKETS)
         TEST_ASSERT(param.session == NULL);
         TEST_EQUAL(param.ret, 0);
-#endif /* PORT_SERVER_TICKETS */
+#endif /* MBEDTLS_SSL_SESSION_TICKETS */
     }
     else {
 #if defined(MBEDTLS_SSL_PROTO_TLS1_3) && defined(MBEDTLS_SSL_SESSION_TICKETS)
@@ -212,8 +239,17 @@ static int PopulateSession(mbedtls_ssl_session *session,
             TEST_EQUAL(ReadTicket(&client.ssl), 0);
         }
 #endif /* MBEDTLS_SSL_PROTO_TLS1_3 && MBEDTLS_SSL_SESSION_TICKETS */
+#if defined(MBEDTLS_SSL_SESSION_TICKETS)
+        if (version == MBEDTLS_SSL_VERSION_TLS1_2 && ticketLen > 0) {
+            TEST_EQUAL(SetTicket(&client.ssl, ticketLen), 0);
+        }
+#endif /* MBEDTLS_SSL_SESSION_TICKETS */
         TEST_EQUAL(mbedtls_ssl_get_session(&client.ssl, session), 0);
     }
+    /* The saved session has the ticket */
+    TEST_EQUAL(mbedtls_ssl_session_save(session, NULL, 0, &len),
+               MBEDTLS_ERR_SSL_BUFFER_TOO_SMALL);
+    TEST_ASSERT(len > ticketLen);
     ok = 1;
 
 exit:

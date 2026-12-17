@@ -424,6 +424,10 @@ __WPSA_EMIT__MBEDTLS_SSL_RENEGOTIATION
 #if defined(HAVE_SESSION_TICKET) && defined(HAVE_EXT_CACHE) && \
     !defined(NO_SESSION_CACHE)
 __WPSA_EMIT__MBEDTLS_SSL_SESSION_TICKETS
+/* A server's tickets, from wolfSSL's ticket encryption callback */
+#if !defined(NO_WOLFSSL_SERVER)
+__WPSA_EMIT__MBEDTLS_SSL_TICKET_C
+#endif /* !NO_WOLFSSL_SERVER */
 #endif /* HAVE_SESSION_TICKET && HAVE_EXT_CACHE && !NO_SESSION_CACHE */
 /* Saved sessions, which a server reaches through wolfSSL's callbacks */
 #if defined(HAVE_EXT_CACHE) && !defined(NO_SESSION_CACHE)
