@@ -28,13 +28,13 @@
 
 #include "psa/crypto_config.h"
 
-/* The TF-PSA-Crypto API version wolfPSA follows, from Mbed TLS 4.2.0 */
+/* The TF-PSA-Crypto API version wolfPSA follows, from Mbed TLS 4.3.0 */
 #define TF_PSA_CRYPTO_VERSION_MAJOR  1
-#define TF_PSA_CRYPTO_VERSION_MINOR  2
+#define TF_PSA_CRYPTO_VERSION_MINOR  3
 #define TF_PSA_CRYPTO_VERSION_PATCH  0
-#define TF_PSA_CRYPTO_VERSION_NUMBER         0x01020000
-#define TF_PSA_CRYPTO_VERSION_STRING         "1.2.0"
-#define TF_PSA_CRYPTO_VERSION_STRING_FULL    "TF-PSA-Crypto 1.2.0"
+#define TF_PSA_CRYPTO_VERSION_NUMBER         0x01030000
+#define TF_PSA_CRYPTO_VERSION_STRING         "1.3.0"
+#define TF_PSA_CRYPTO_VERSION_STRING_FULL    "TF-PSA-Crypto 1.3.0"
 
 #define MBEDTLS_PSA_CRYPTO_C
 #define MBEDTLS_PSA_CRYPTO_CLIENT

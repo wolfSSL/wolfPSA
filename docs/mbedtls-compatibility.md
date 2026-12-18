@@ -353,6 +353,7 @@ X.509:
 
 - `mbedtls_x509_crt_verify` and `mbedtls_x509_crt_verify_with_profile`
 - `mbedtls_x509_parse_subject_alt_name`
+- `mbedtls_x509_get_sig_alg` and `mbedtls_x509_oid_get_md_alg`
 - CSR parsing (`mbedtls/x509_csr.h`)
 - Certificate and CSR writing (`mbedtls_x509write_crt_*`,
   `mbedtls_x509write_csr_*`)
@@ -640,8 +641,8 @@ X.509:
   test certificates and CRLs have such salts.
 - wolfSSL parses some certificates differently. For example, it rejects a
   pathlen above `WOLFSSL_MAX_PATH_LEN` and accepts spaces in PEM.
-- An empty authority key identifier is accepted, as in Mbed TLS releases
-  after 4.2.0.
+- An empty authority key identifier is accepted, as in Mbed TLS since 4.3.0
+  and 3.6.8.
 
 Other:
 
