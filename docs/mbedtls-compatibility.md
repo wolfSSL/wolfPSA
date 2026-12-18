@@ -224,8 +224,9 @@ X.509:
   and `mbedtls_x509_crt_profile_default`, `_next`, `_suiteb` and `_none`
 - `mbedtls_oid_get_numeric_string`. Of the `MBEDTLS_OID_*` values,
   `mbedtls/oid.h` has only the attribute types of names, such as
-  `MBEDTLS_OID_AT_CN`, and the prefixes they are built from, such as
-  `MBEDTLS_OID_AT` and `MBEDTLS_OID_PKCS9`. `mbedtls/asn1.h` has
+  `MBEDTLS_OID_AT_CN`, the extended key usages, such as
+  `MBEDTLS_OID_SERVER_AUTH`, and the prefixes they are built from, such as
+  `MBEDTLS_OID_AT` and `MBEDTLS_OID_KP`. `mbedtls/asn1.h` has
   `MBEDTLS_OID_CMP` and `MBEDTLS_OID_CMP_RAW` to compare them.
 
 Other:
@@ -234,7 +235,8 @@ Other:
 - `mbedtls_debug_set_threshold`
 - `mbedtls_net_*`: init, connect, bind, accept (TCP and UDP), close, free,
   recv, recv_timeout, send, set_block, set_nonblock, poll, usleep
-- `mbedtls_pem_*`: init, read_buffer, get_buffer, free
+- `mbedtls_pem_*`: init, read_buffer, get_buffer, free, and write_buffer
+  with `MBEDTLS_PEM_WRITE_C`
 - `mbedtls_timing_*`: get_timer, set_delay, get_delay, get_final_delay
 - `mbedtls_ms_time` and `mbedtls_time`
 - The timers and `mbedtls_ms_time` use a monotonic clock.
@@ -321,8 +323,8 @@ TF-PSA-Crypto, in every build:
 - `mbedtls/psa_util.h`: `mbedtls_md_psa_alg_from_type` and
   `mbedtls_md_type_from_psa_alg`
 - `mbedtls/threading.h` with `MBEDTLS_THREADING_C`, on pthreads
-- `mbedtls_psa_crypto_free`, `mbedtls_platform_zeroize` and
-  `mbedtls/platform.h`
+- `mbedtls_psa_crypto_free`, `mbedtls_platform_zeroize`,
+  `mbedtls_ct_memcmp` (`mbedtls/constant_time.h`) and `mbedtls/platform.h`
 
 ## Coming soon
 
@@ -362,7 +364,7 @@ Other:
 - The rest of `mbedtls/pk.h`: sign and verify, PSA key wrapping,
   `mbedtls_pk_write_pubkey_psa`
 - The `mbedtls/asn1.h` functions. The header has the types and constants.
-- `mbedtls/asn1write.h`, `mbedtls/nist_kw.h` and `mbedtls/constant_time.h`
+- `mbedtls/asn1write.h` and `mbedtls/nist_kw.h`
 - The rest of `mbedtls/psa_util.h`: `mbedtls_psa_get_random` and ECDSA
   signature conversion
 - Build files: pkg-config, a CMake package and Mbed TLS's library names
@@ -651,7 +653,7 @@ Other:
   unknown. As in Mbed TLS, PSA codes, and the codes that are PSA values such
   as `MBEDTLS_ERR_SSL_BAD_INPUT_DATA`, are unknown.
 - `mbedtls_pem_read_buffer` returns `MBEDTLS_ERR_PEM_FEATURE_UNAVAILABLE`
-  for encrypted PEM. No `mbedtls_pem_write_buffer`.
+  for encrypted PEM.
 - `mbedtls_pk_parse_key` and `mbedtls_pk_parse_public_key` do not take EC
   keys with a compressed public key. `mbedtls_pk_parse_key` returns
   `MBEDTLS_ERR_PK_FEATURE_UNAVAILABLE` for a traditional encrypted PEM key
@@ -661,9 +663,9 @@ Other:
   `MBEDTLS_ERR_PK_PASSWORD_MISMATCH`. It decrypts PKCS #12 PBE keys, as
   Mbed TLS 3.6 does, where TF-PSA-Crypto 1.x returns
   `MBEDTLS_ERR_PK_FEATURE_UNAVAILABLE`.
-- `MBEDTLS_PEM_WRITE_C` is not defined, as there is no
-  `mbedtls_pem_write_buffer`, but `mbedtls_pk_write_key_pem` and
-  `mbedtls_pk_write_pubkey_pem` are there with `MBEDTLS_PK_WRITE_C`.
+- `MBEDTLS_PEM_WRITE_C` is defined with `MBEDTLS_COMPAT=1` only, but
+  `mbedtls_pk_write_key_pem` and `mbedtls_pk_write_pubkey_pem` are in every
+  build with `MBEDTLS_PK_WRITE_C`.
 - `mbedtls_pk_write_key_der` of an EC public key returns
   `PSA_ERROR_NOT_SUPPORTED`, also with a buffer too small for the public
   key and curve, where TF-PSA-Crypto returns `PSA_ERROR_BUFFER_TOO_SMALL`.

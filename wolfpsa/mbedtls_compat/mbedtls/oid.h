@@ -19,8 +19,8 @@
  * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1335, USA
  */
 
-/* The functions, and of the MBEDTLS_OID_* values the name attributes and
- * the prefixes they are built from */
+/* The functions, and of the MBEDTLS_OID_* values the name attributes, the
+ * extended key usages and the prefixes they are built from */
 
 #ifndef MBEDTLS_OID_H
 #define MBEDTLS_OID_H
@@ -31,6 +31,7 @@
 #include <stddef.h>
 
 #define MBEDTLS_OID_ISO_MEMBER_BODIES       "\x2a"
+#define MBEDTLS_OID_ISO_IDENTIFIED_ORG      "\x2b"
 #define MBEDTLS_OID_ISO_CCITT_DS            "\x55"
 #define MBEDTLS_OID_COUNTRY_US              "\x86\x48"
 #define MBEDTLS_OID_ORG_RSA_DATA_SECURITY   "\x86\xf7\x0d"
@@ -39,6 +40,25 @@
 #define MBEDTLS_OID_PKCS                    MBEDTLS_OID_RSA_COMPANY "\x01"
 #define MBEDTLS_OID_PKCS9                   MBEDTLS_OID_PKCS "\x09"
 #define MBEDTLS_OID_PKCS9_EMAIL             MBEDTLS_OID_PKCS9 "\x01"
+
+#define MBEDTLS_OID_ORG_DOD                 "\x06"
+#define MBEDTLS_OID_INTERNET                MBEDTLS_OID_ISO_IDENTIFIED_ORG \
+    MBEDTLS_OID_ORG_DOD "\x01"
+#define MBEDTLS_OID_PKIX                    MBEDTLS_OID_INTERNET "\x05\x05\x07"
+
+#define MBEDTLS_OID_ID_CE                   MBEDTLS_OID_ISO_CCITT_DS "\x1D"
+#define MBEDTLS_OID_EXTENDED_KEY_USAGE      MBEDTLS_OID_ID_CE "\x25"
+#define MBEDTLS_OID_ANY_EXTENDED_KEY_USAGE  MBEDTLS_OID_EXTENDED_KEY_USAGE \
+    "\x00"
+#define MBEDTLS_OID_KP                      MBEDTLS_OID_PKIX "\x03"
+#define MBEDTLS_OID_SERVER_AUTH             MBEDTLS_OID_KP "\x01"
+#define MBEDTLS_OID_CLIENT_AUTH             MBEDTLS_OID_KP "\x02"
+#define MBEDTLS_OID_CODE_SIGNING            MBEDTLS_OID_KP "\x03"
+#define MBEDTLS_OID_EMAIL_PROTECTION        MBEDTLS_OID_KP "\x04"
+#define MBEDTLS_OID_TIME_STAMPING           MBEDTLS_OID_KP "\x08"
+#define MBEDTLS_OID_OCSP_SIGNING            MBEDTLS_OID_KP "\x09"
+#define MBEDTLS_OID_WISUN_FAN               MBEDTLS_OID_INTERNET \
+    "\x04\x01\x82\xe4\x25\x01"
 
 #define MBEDTLS_OID_AT                      MBEDTLS_OID_ISO_CCITT_DS "\x04"
 #define MBEDTLS_OID_AT_CN                   MBEDTLS_OID_AT "\x03"
