@@ -252,7 +252,8 @@ Other:
 - `mbedtls_debug_set_threshold`
 - `mbedtls_net_*`: init, connect, bind, accept (TCP and UDP), close, free,
   recv, recv_timeout, send, set_block, set_nonblock, poll, usleep
-- `mbedtls_pem_*`: init, read_buffer, get_buffer, free
+- `mbedtls_pem_*`: init, read_buffer, get_buffer, free, and write_buffer
+  with `MBEDTLS_PEM_WRITE_C`
 - `mbedtls_timing_*`: get_timer, set_delay, get_delay, get_final_delay
 - `mbedtls_ms_time` and `mbedtls_time`
 - The timers and `mbedtls_ms_time` use a monotonic clock.
@@ -708,7 +709,7 @@ Other:
   unknown. As in Mbed TLS, PSA codes, and the codes that are PSA values such
   as `MBEDTLS_ERR_SSL_BAD_INPUT_DATA`, are unknown.
 - `mbedtls_pem_read_buffer` returns `MBEDTLS_ERR_PEM_FEATURE_UNAVAILABLE`
-  for encrypted PEM. No `mbedtls_pem_write_buffer`.
+  for encrypted PEM.
 - `mbedtls_pk_parse_key` and `mbedtls_pk_parse_public_key` do not take EC
   keys with a compressed public key. `mbedtls_pk_parse_key` returns
   `MBEDTLS_ERR_PK_FEATURE_UNAVAILABLE` for a traditional encrypted PEM key
@@ -722,9 +723,9 @@ Other:
   limit is wolfCrypt's `WC_PBKDF_DEFAULT_MAX_ITERATIONS` (10000000, as in
   Mbed TLS) or `wc_PBKDF_max_iterations_set()`, which also limits PSA's
   PBKDF2.
-- `MBEDTLS_PEM_WRITE_C` is not defined, as there is no
-  `mbedtls_pem_write_buffer`, but `mbedtls_pk_write_key_pem` and
-  `mbedtls_pk_write_pubkey_pem` are there with `MBEDTLS_PK_WRITE_C`.
+- `MBEDTLS_PEM_WRITE_C` is defined with `MBEDTLS_COMPAT=1` only, but
+  `mbedtls_pk_write_key_pem` and `mbedtls_pk_write_pubkey_pem` are in every
+  build with `MBEDTLS_PK_WRITE_C`.
 - `mbedtls_pk_write_key_der` of an EC public key returns
   `PSA_ERROR_NOT_SUPPORTED`, also with a buffer too small for the public
   key and curve, where TF-PSA-Crypto returns `PSA_ERROR_BUFFER_TOO_SMALL`.

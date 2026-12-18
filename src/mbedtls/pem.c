@@ -19,7 +19,7 @@
  * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1335, USA
  */
 
-/* Mbed TLS 4.x PEM decoding (MBEDTLS_COMPAT=1). */
+/* Mbed TLS 4.x PEM decoding and encoding (MBEDTLS_COMPAT=1). */
 
 #ifdef HAVE_CONFIG_H
     #include <config.h>
@@ -34,12 +34,16 @@
 #include <wolfpsa/psa_engine.h>
 #include <mbedtls/base64.h>
 #include <mbedtls/pem.h>
+#include "psa_tf_psa_internal.h"
 
 /* As in Mbed TLS, PEM needs Base64. It also needs pk to parse PEM keys. */
 #if defined(MBEDTLS_PEM_PARSE_C) != (defined(MBEDTLS_BASE64_C) && \
         defined(WOLFSSL_PEM_TO_DER) && !defined(NO_CERTS))
     #error "MBEDTLS_PEM_PARSE_C must match Base64 and pk PEM key parsing"
 #endif /* MBEDTLS_PEM_PARSE_C != (Base64 && PEM keys) */
+#if defined(MBEDTLS_PEM_WRITE_C) != defined(MBEDTLS_BASE64_C)
+    #error "MBEDTLS_PEM_WRITE_C must match MBEDTLS_BASE64_C"
+#endif /* MBEDTLS_PEM_WRITE_C != MBEDTLS_BASE64_C */
 
 #if defined(MBEDTLS_PEM_PARSE_C)
 
@@ -150,5 +154,39 @@ void mbedtls_pem_free(mbedtls_pem_context* ctx)
 }
 
 #endif /* MBEDTLS_PEM_PARSE_C */
+
+#if defined(MBEDTLS_PEM_WRITE_C)
+
+/* As in Mbed TLS, buf may overlap der_data, so this encodes a copy */
+int mbedtls_pem_write_buffer(const char* header, const char* footer,
+    const unsigned char* der_data, size_t der_len, unsigned char* buf,
+    size_t buf_len, size_t* olen)
+{
+    unsigned char* der = NULL;
+    int ret;
+
+    WOLFSSL_ENTER("mbedtls_pem_write_buffer");
+
+    if (header == NULL || footer == NULL || olen == NULL ||
+            (der_data == NULL && der_len > 0)) {
+        return MBEDTLS_ERR_PEM_BAD_INPUT_DATA;
+    }
+    if (buf != NULL && der_len > 0) {
+        der = (unsigned char*)XMALLOC(der_len, NULL, DYNAMIC_TYPE_TMP_BUFFER);
+        if (der == NULL) {
+            return MBEDTLS_ERR_PEM_ALLOC_FAILED;
+        }
+        XMEMCPY(der, der_data, der_len);
+    }
+    ret = wolfPSA_MbedPemWrite(header, footer, der, der_len, buf, buf_len,
+        olen);
+    if (der != NULL) {
+        wc_ForceZero(der, der_len);
+        XFREE(der, NULL, DYNAMIC_TYPE_TMP_BUFFER);
+    }
+    return ret;
+}
+
+#endif /* MBEDTLS_PEM_WRITE_C */
 
 #endif /* WOLFSSL_PSA_ENGINE && WOLFPSA_MBEDTLS_COMPAT */
