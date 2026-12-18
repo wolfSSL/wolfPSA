@@ -35,6 +35,7 @@
 #include <psa/error.h>
 #include <psa/initial_attestation.h>
 #include <mbedtls/base64.h>
+#include <mbedtls/constant_time.h>
 #include <mbedtls/md.h>
 #include <mbedtls/pk.h>
 #include <mbedtls/platform.h>
