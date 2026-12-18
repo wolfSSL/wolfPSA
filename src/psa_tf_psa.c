@@ -34,6 +34,7 @@
 
 #include <psa/crypto.h>
 #include <mbedtls/base64.h>
+#include <mbedtls/constant_time.h>
 #include <mbedtls/md.h>
 #include <mbedtls/pk.h>
 #include <mbedtls/platform_util.h>
@@ -97,6 +98,13 @@ void mbedtls_platform_zeroize(void *buf, size_t len)
     if (buf != NULL && len > 0) {
         wc_ForceZero(buf, len);
     }
+}
+
+int mbedtls_ct_memcmp(const void* a, const void* b, size_t n)
+{
+    /* Too long for ConstantCompare(): report a difference */
+    return (n > INT_MAX) ? 1 :
+        ConstantCompare((const byte*)a, (const byte*)b, (int)n);
 }
 
 void mbedtls_pk_init(mbedtls_pk_context* ctx)

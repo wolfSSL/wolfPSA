@@ -20,6 +20,7 @@
  */
 
 #include <wolfpsa/psa/crypto.h>
+#include <mbedtls/constant_time.h>
 #include <mbedtls/platform_util.h>
 
 #include <stdio.h>
@@ -143,6 +144,35 @@ static void test_zeroize(void)
     mbedtls_platform_zeroize(NULL, 0);
 }
 
+static void test_ct_memcmp(void)
+{
+    unsigned char a[33];
+    unsigned char b[sizeof(a)];
+    size_t i;
+
+    memset(a, 0xa5, sizeof(a));
+    memset(b, 0xa5, sizeof(b));
+    if (mbedtls_ct_memcmp(a, b, sizeof(a)) != 0 ||
+            mbedtls_ct_memcmp(a, b, 0) != 0) {
+        printf("FAIL ct_memcmp: equal buffers\n");
+        failures++;
+    }
+    /* Reads neither buffer. As an int, this length can be 0. */
+    if (mbedtls_ct_memcmp(a, b, SIZE_MAX / 2 + 1) == 0) {
+        printf("FAIL ct_memcmp: length over INT_MAX\n");
+        failures++;
+    }
+    for (i = 0; i < sizeof(a); i++) {
+        b[i] ^= 0x80;
+        if (mbedtls_ct_memcmp(a, b, sizeof(a)) == 0 ||
+                mbedtls_ct_memcmp(a, b, i) != 0) {
+            printf("FAIL ct_memcmp: byte %u\n", (unsigned)i);
+            failures++;
+        }
+        b[i] ^= 0x80;
+    }
+}
+
 int main(void)
 {
     /* Fresh persistent store, removed on success. */
@@ -161,6 +191,7 @@ int main(void)
     test_crypto_free();
     test_svc_key_id();
     test_zeroize();
+    test_ct_memcmp();
 
     if (failures != 0) {
         printf("PSA TF-PSA-Crypto extensions test: FAIL (%d)\n", failures);

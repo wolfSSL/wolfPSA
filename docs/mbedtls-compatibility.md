@@ -322,8 +322,8 @@ TF-PSA-Crypto, in every build:
 - `mbedtls/psa_util.h`: `mbedtls_md_psa_alg_from_type` and
   `mbedtls_md_type_from_psa_alg`
 - `mbedtls/threading.h` with `MBEDTLS_THREADING_C`, on pthreads
-- `mbedtls_psa_crypto_free`, `mbedtls_platform_zeroize` and
-  `mbedtls/platform.h`
+- `mbedtls_psa_crypto_free`, `mbedtls_platform_zeroize`,
+  `mbedtls_ct_memcmp` (`mbedtls/constant_time.h`) and `mbedtls/platform.h`
 
 ## Coming soon
 
@@ -363,7 +363,7 @@ Other:
 - The rest of `mbedtls/pk.h`: sign and verify, PSA key wrapping,
   `mbedtls_pk_write_pubkey_psa`
 - The `mbedtls/asn1.h` functions. The header has the types and constants.
-- `mbedtls/asn1write.h`, `mbedtls/nist_kw.h` and `mbedtls/constant_time.h`
+- `mbedtls/asn1write.h` and `mbedtls/nist_kw.h`
 - The rest of `mbedtls/psa_util.h`: `mbedtls_psa_get_random` and ECDSA
   signature conversion
 - Build files: pkg-config, a CMake package and Mbed TLS's library names
