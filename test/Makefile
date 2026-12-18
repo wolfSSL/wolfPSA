@@ -447,8 +447,8 @@ psa_tf_psa_threading_test: psa_server/psa_tf_psa_threading_test.c \
 
 # The memory tracker is installed by the real wolfCrypt_Init(), so its test
 # has a library built with it. Here MBEDTLS_COMPAT=1 is the default and adds
-# the Mbed TLS API, which allocates too. It needs wolfSSL master: use
-# MBEDTLS_COMPAT=0 with a wolfSSL release.
+# the Mbed TLS API, which allocates too. It needs wolfSSL 5.9.6 or later: use
+# MBEDTLS_COMPAT=0 with an older one.
 MBEDTLS_COMPAT ?= 1
 TRACK_BUILD_DIR := $(abspath .)/build-track$(if $(SANITIZE_FLAGS),-asan)
 TRACK_LIB := $(TRACK_BUILD_DIR)/libwolfpsa-track.a

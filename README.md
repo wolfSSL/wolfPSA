@@ -1,7 +1,7 @@
 # wolfPSA
 
 wolfPSA provides the Mbed TLS 4.x API on top of wolfCrypt, wolfSSL's crypto
-library. Built with `MBEDTLS_COMPAT=1` against wolfSSL master, it lets
+library. Built with `MBEDTLS_COMPAT=1` against wolfSSL 5.9.6 or later, it lets
 applications written for Mbed TLS 4.x build without source changes and link
 `libwolfpsa.a` in place of Mbed TLS's libraries. Parts of the API are not
 available yet, such as server session tickets and DTLS, and some behave
@@ -75,9 +75,9 @@ master next to this repository:
 git clone https://github.com/wolfSSL/wolfssl ../wolfssl
 ```
 
-`MBEDTLS_COMPAT=1` needs wolfSSL master. Without it, wolfPSA also builds
-against the matching wolfSSL release: wolfPSA v5.9.4 is tested against
-wolfSSL `v5.9.4-stable`. To use a wolfSSL tree elsewhere, set
+`MBEDTLS_COMPAT=1` needs wolfSSL 5.9.6 or later. wolfPSA master is tested
+against wolfSSL master and `v5.9.6-stable`, and the wolfPSA v5.9.4 release
+against wolfSSL `v5.9.4-stable`. To use a wolfSSL tree elsewhere, set
 `WOLFSSL_PATH`, for example `make WOLFSSL_PATH=~/src/wolfssl`.
 
 Build with the Mbed TLS API:
@@ -158,7 +158,7 @@ output and emits everything from `psa_aead_finish()` is refused.
 
 See `test-psa-api/README.md` for instructions on how to run the tests.
 
-### Current PSA crypto test results (wolfSSL v5.9.4-stable):
+### Current PSA crypto test results (wolfSSL v5.9.6-stable):
 
 ```
 ************ Crypto Suite Report ************
