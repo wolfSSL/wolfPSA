@@ -60,6 +60,7 @@
 #endif
 
 /* The 4.x functions, also in a library built with WOLFPSA_MBEDTLS_3 */
+#undef mbedtls_pk_check_pair
 #undef mbedtls_pk_parse_key
 #undef mbedtls_pk_parse_keyfile
 
@@ -124,6 +125,12 @@ size_t mbedtls_pk_get_bitlen(const mbedtls_pk_context* ctx)
 psa_key_type_t mbedtls_pk_get_key_type(const mbedtls_pk_context* ctx)
 {
     return (ctx == NULL) ? PSA_KEY_TYPE_NONE : ctx->psa_type;
+}
+
+/* A context from mbedtls_pk_setup() has a type but no key yet */
+static int PkHasKey(const mbedtls_pk_context* ctx)
+{
+    return ctx != NULL && (ctx->der != NULL || ctx->pub != NULL);
 }
 
 int wolfPSA_MbedRet(int wcRet, int err)
@@ -940,9 +947,7 @@ static int PkToDer(const mbedtls_pk_context* ctx, int form, byte** der,
     const PkWriter* w = NULL;
     size_t i;
 
-    /* A context from mbedtls_pk_setup() has a type but no key yet */
-    for (i = 0; ctx != NULL && (ctx->der != NULL || ctx->pub != NULL) &&
-            i < XELEM_CNT(pkWriters); i++) {
+    for (i = 0; PkHasKey(ctx) && i < XELEM_CNT(pkWriters); i++) {
         if (pkWriters[i].type == ctx->type &&
                 (pkWriters[i].bits == 0 || pkWriters[i].bits == ctx->bits)) {
             w = &pkWriters[i];
@@ -1088,6 +1093,85 @@ int mbedtls_pk_write_key_pem(const mbedtls_pk_context* ctx,
 }
 #endif /* MBEDTLS_BASE64_C */
 #endif /* MBEDTLS_PK_WRITE_C */
+
+#if defined(PK_MLDSA) && defined(WOLFSSL_MLDSA_CHECK_KEY)
+/* prv may have no public key, so check pub against its private values */
+static int PkMlDsaCheckPair(const mbedtls_pk_context* pub,
+    const mbedtls_pk_context* prv)
+{
+    wc_MlDsaKey* mldsa;
+    word32 idx = 0;
+    int ret;
+
+    mldsa = wc_MlDsaKey_New(NULL, wolfPSA_GetDefaultDevID());
+    if (mldsa == NULL) {
+        return PSA_ERROR_INSUFFICIENT_MEMORY;
+    }
+    PRIVATE_KEY_UNLOCK();
+    ret = wc_MlDsaKey_PrivateKeyDecode(mldsa, prv->der, (word32)prv->der_len,
+        &idx);
+    PRIVATE_KEY_LOCK();
+    if (ret == 0) {
+        idx = 0;
+        ret = wc_MlDsaKey_PublicKeyDecode(mldsa, pub->pub,
+            (word32)pub->pub_len, &idx);
+    }
+    if (ret == 0) {
+        ret = wc_MlDsaKey_CheckKey(mldsa);
+    }
+    wc_MlDsaKey_Delete(mldsa, &mldsa);
+    return wolfPSA_MbedRet(ret, MBEDTLS_ERR_PK_TYPE_MISMATCH);
+}
+#endif /* PK_MLDSA && WOLFSSL_MLDSA_CHECK_KEY */
+
+/* Compares the SubjectPublicKeyInfo of each */
+static int PkSpkiCheckPair(const mbedtls_pk_context* pub,
+    const mbedtls_pk_context* prv)
+{
+#if defined(MBEDTLS_PK_WRITE_C)
+    const PkWriter* writer;
+    byte* pubDer = NULL;
+    byte* prvDer = NULL;
+    word32 pubLen = 0;
+    word32 prvLen = 0;
+    int ret;
+
+    ret = PkToDer(pub, PK_FORM_SPKI, &pubDer, &pubLen, &writer);
+    if (ret == 0) {
+        ret = PkToDer(prv, PK_FORM_SPKI, &prvDer, &prvLen, &writer);
+    }
+    if (ret == 0 && (pubLen != prvLen ||
+            XMEMCMP(pubDer, prvDer, pubLen) != 0)) {
+        ret = MBEDTLS_ERR_PK_TYPE_MISMATCH;
+    }
+    PkFreeDer(pubDer, pubLen);
+    PkFreeDer(prvDer, prvLen);
+    return ret;
+#else
+    (void)pub;
+    (void)prv;
+    return MBEDTLS_ERR_PK_FEATURE_UNAVAILABLE;
+#endif /* MBEDTLS_PK_WRITE_C */
+}
+
+int mbedtls_pk_check_pair(const mbedtls_pk_context* pub,
+    const mbedtls_pk_context* prv)
+{
+    if (!PkHasKey(pub) || !PkHasKey(prv)) {
+        return PSA_ERROR_INVALID_ARGUMENT;
+    }
+    if (!PSA_KEY_TYPE_IS_KEY_PAIR(prv->psa_type) || pub->psa_type !=
+            PSA_KEY_TYPE_PUBLIC_KEY_OF_KEY_PAIR(prv->psa_type) ||
+            pub->bits != prv->bits) {
+        return MBEDTLS_ERR_PK_TYPE_MISMATCH;
+    }
+#if defined(PK_MLDSA) && defined(WOLFSSL_MLDSA_CHECK_KEY)
+    if (prv->type == PK_TYPE_MLDSA) {
+        return PkMlDsaCheckPair(pub, prv);
+    }
+#endif /* PK_MLDSA && WOLFSSL_MLDSA_CHECK_KEY */
+    return PkSpkiCheckPair(pub, prv);
+}
 #else
 /* Key parsing decodes ASN.1 */
 int mbedtls_pk_parse_key(mbedtls_pk_context* ctx, const unsigned char* key,
@@ -1107,6 +1191,14 @@ int mbedtls_pk_parse_public_key(mbedtls_pk_context* ctx,
     (void)ctx;
     (void)key;
     (void)keylen;
+    return MBEDTLS_ERR_PK_FEATURE_UNAVAILABLE;
+}
+
+int mbedtls_pk_check_pair(const mbedtls_pk_context* pub,
+    const mbedtls_pk_context* prv)
+{
+    (void)pub;
+    (void)prv;
     return MBEDTLS_ERR_PK_FEATURE_UNAVAILABLE;
 }
 #endif /* !NO_ASN */
@@ -1158,8 +1250,7 @@ int mbedtls_pk_can_do_psa(const mbedtls_pk_context* pk, psa_algorithm_t alg,
 {
     size_t i;
 
-    /* A context from mbedtls_pk_setup() has a type but no key yet */
-    if (pk == NULL || (pk->der == NULL && pk->pub == NULL)) {
+    if (!PkHasKey(pk)) {
         return 0;
     }
     /* A public key can also do ECDH with a KDF */
