@@ -28,7 +28,6 @@ jobs:
       - name: Install gcovr
         run: pipx install 'gcovr==8.6'
 
-      # The Mbed TLS compat tests need wolfSSL master
       - name: Clone sibling wolfSSL
         run: |
           git clone --depth 1 --branch master \

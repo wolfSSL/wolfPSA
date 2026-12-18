@@ -14,7 +14,7 @@ section of `../CLAUDE.md` for the architecture.
   extension point to plug into. Persistent keys additionally use the
   `secure_storage` subsystem (Zephyr 4.0+), which the 4.3 floor already covers.
 - **Tested on Zephyr 4.3, 4.4 and 4.5** (CI builds and runs the samples/tests
-  on native_sim for each). Zephyr 4.5 needs wolfSSL newer than 5.9.4.
+  on native_sim for each). Zephyr 4.5 needs wolfSSL 5.9.6 or later.
 
 (This floor is specific to wolfPSA-as-a-PSA-provider. The sibling wolfSSL module
 that supplies the wolfCrypt core is a plain library and supports a much wider
@@ -48,7 +48,7 @@ boot-time seed hook. The shared Hash-DRBG is seeded on demand by wolfCrypt's own
 `wc_GenerateSeed()`, which on Zephyr reads the hardware entropy driver
 **directly** (`entropy_get_entropy()` on the `zephyr,entropy` chosen node) and
 falls back to `sys_rand_get()` when there is no chosen node or no entropy driver
-(wolfSSL after 5.9.4 only with `WOLFSSL_ACCEPT_WEAK_ENTROPY` defined, as a
+(wolfSSL 5.9.6 or later only with `WOLFSSL_ACCEPT_WEAK_ENTROPY` defined, as a
 test-only opt-in). A dead entropy source fails `wc_InitRng()` with
 `RNG_FAILURE_E` rather than yielding weak output. wolfPSA requires the
 Hash-DRBG itself: `zephyr/zephyr_init.c` has a build-time `#error` if
@@ -105,7 +105,7 @@ config, wolfPSA's Kconfig turns both on; a settings file must set them itself:
   can avoid the waiver for the Arm assembly on AArch64 with NEON and
   `WOLFSSL_ARMASM_NEON_NO_TABLE_LOOKUP`, or on 32-bit Thumb-2 or
   `WOLFSSL_ARMASM_NO_HW_CRYPTO` with `WOLFSSL_AES_TOUCH_LINES` and no AES-GCM on
-  wolfSSL after 5.9.4. The wolfSSL module's own settings allow neither, since
+  wolfSSL 5.9.6 or later. The wolfSSL module's own settings allow neither, since
   they define `WOLFSSL_ARMASM_NO_NEON` and `HAVE_AESGCM`.
 - `WC_ALLOW_ECC_ZERO_HASH` when `HAVE_ECC` is on, because
   `psa_sign_hash()`/`psa_verify_hash()` must accept an all-zero digest.
