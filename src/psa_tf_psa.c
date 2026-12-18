@@ -1702,14 +1702,21 @@ int wolfPSA_MbedPemWrite(const char* begin, const char* end,
 {
     const size_t beginLen = XSTRLEN(begin);
     const size_t endLen = XSTRLEN(end);
-    const size_t lines = (derLen + PEM_LINE_BYTES - 1) / PEM_LINE_BYTES;
+    const size_t lines = derLen / PEM_LINE_BYTES +
+        (derLen % PEM_LINE_BYTES != 0);
+    const size_t blocks = derLen / 3 + (derLen % 3 != 0);
+    const size_t extra = beginLen + lines + endLen + 1;
     unsigned char* p = buf;
     size_t len;
     size_t n;
     size_t i;
     int ret = 0;
 
-    *olen = beginLen + (derLen + 2) / 3 * 4 + lines + endLen + 1;
+    if (blocks > (SIZE_MAX - extra) / 4) {
+        *olen = SIZE_MAX;
+        return MBEDTLS_ERR_BASE64_BUFFER_TOO_SMALL;
+    }
+    *olen = blocks * 4 + extra;
     if (size < *olen) {
         return MBEDTLS_ERR_BASE64_BUFFER_TOO_SMALL;
     }
