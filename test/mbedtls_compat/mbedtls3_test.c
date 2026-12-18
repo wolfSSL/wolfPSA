@@ -892,6 +892,7 @@ static int FailRng(void* p_rng, unsigned char* output, size_t len)
 static int PkCheckPairRng(const mbedtls_pk_context* prv, mbedtls_f_rng_t* rng,
     int* calls)
 {
+#if defined(MBEDTLS_PK_WRITE_C)
     unsigned char der[1024];
     mbedtls_pk_context pub;
     int len = mbedtls_pk_write_pubkey_der(prv, der, sizeof(der));
@@ -905,6 +906,10 @@ static int PkCheckPairRng(const mbedtls_pk_context* prv, mbedtls_f_rng_t* rng,
             MBEDTLS_ERR_PK_TYPE_MISMATCH;
     mbedtls_pk_free(&pub);
     return ok;
+#else
+    return mbedtls_pk_check_pair(prv, prv, rng, calls) ==
+        MBEDTLS_ERR_PK_TYPE_MISMATCH;
+#endif /* MBEDTLS_PK_WRITE_C */
 }
 
 /* 3.6's forms, with an RNG they do not call. The calls fail to compile with

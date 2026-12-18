@@ -1124,6 +1124,39 @@ static int PkMlDsaCheckPair(const mbedtls_pk_context* pub,
 }
 #endif /* PK_MLDSA && WOLFSSL_MLDSA_CHECK_KEY */
 
+#ifdef HAVE_ECC
+/* prv's DER can have another key's public key, so derive it */
+static int PkEccCheckPair(const mbedtls_pk_context* pub,
+    const mbedtls_pk_context* prv)
+{
+    ecc_key* pubKey = wc_ecc_key_new(NULL);
+    ecc_key* prvKey = wc_ecc_key_new_ex(NULL, wolfPSA_GetDefaultDevID());
+    word32 pubIdx = 0;
+    word32 prvIdx = 0;
+    int ret = WC_NO_ERR_TRACE(MEMORY_E);
+
+    if (pubKey != NULL && prvKey != NULL) {
+        ret = wc_EccPublicKeyDecode(pub->pub, &pubIdx, pubKey,
+            (word32)pub->pub_len);
+    }
+    if (ret == 0) {
+        ret = wc_EccPrivateKeyDecode(prv->der, &prvIdx, prvKey,
+            (word32)prv->der_len);
+    }
+    if (ret == 0) {
+        ret = wc_ecc_make_pub(prvKey, NULL);
+    }
+    if (ret == 0 &&
+            wc_ecc_cmp_point(&pubKey->pubkey, &prvKey->pubkey) != MP_EQ) {
+        ret = WC_NO_ERR_TRACE(ECC_PRIV_KEY_E);
+    }
+    wc_ecc_key_free(pubKey);
+    wc_ecc_key_free(prvKey);
+    return wolfPSA_MbedRet(ret, (ret == WC_NO_ERR_TRACE(NOT_COMPILED_IN)) ?
+        MBEDTLS_ERR_PK_FEATURE_UNAVAILABLE : MBEDTLS_ERR_PK_TYPE_MISMATCH);
+}
+#endif /* HAVE_ECC */
+
 /* Compares the SubjectPublicKeyInfo of each */
 static int PkSpkiCheckPair(const mbedtls_pk_context* pub,
     const mbedtls_pk_context* prv)
@@ -1170,6 +1203,11 @@ int mbedtls_pk_check_pair(const mbedtls_pk_context* pub,
         return PkMlDsaCheckPair(pub, prv);
     }
 #endif /* PK_MLDSA && WOLFSSL_MLDSA_CHECK_KEY */
+#ifdef HAVE_ECC
+    if (prv->type == PK_TYPE_ECC) {
+        return PkEccCheckPair(pub, prv);
+    }
+#endif /* HAVE_ECC */
     return PkSpkiCheckPair(pub, prv);
 }
 #else
