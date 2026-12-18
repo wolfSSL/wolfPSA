@@ -224,8 +224,9 @@ X.509:
   and `mbedtls_x509_crt_profile_default`, `_next`, `_suiteb` and `_none`
 - `mbedtls_oid_get_numeric_string`. Of the `MBEDTLS_OID_*` values,
   `mbedtls/oid.h` has only the attribute types of names, such as
-  `MBEDTLS_OID_AT_CN`, and the prefixes they are built from, such as
-  `MBEDTLS_OID_AT` and `MBEDTLS_OID_PKCS9`. `mbedtls/asn1.h` has
+  `MBEDTLS_OID_AT_CN`, the extended key usages, such as
+  `MBEDTLS_OID_SERVER_AUTH`, and the prefixes they are built from, such as
+  `MBEDTLS_OID_AT` and `MBEDTLS_OID_KP`. `mbedtls/asn1.h` has
   `MBEDTLS_OID_CMP` and `MBEDTLS_OID_CMP_RAW` to compare them.
 
 Other:

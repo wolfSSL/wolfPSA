@@ -171,7 +171,11 @@ int mbedtls_pem_write_buffer(const char* header, const char* footer,
             (der_data == NULL && der_len > 0)) {
         return MBEDTLS_ERR_PEM_BAD_INPUT_DATA;
     }
-    if (buf != NULL && der_len > 0) {
+    ret = wolfPSA_MbedPemWrite(header, footer, NULL, der_len, NULL, 0, olen);
+    if (buf == NULL || buf_len < *olen) {
+        return ret;
+    }
+    if (der_len > 0) {
         der = (unsigned char*)XMALLOC(der_len, NULL, DYNAMIC_TYPE_TMP_BUFFER);
         if (der == NULL) {
             return MBEDTLS_ERR_PEM_ALLOC_FAILED;

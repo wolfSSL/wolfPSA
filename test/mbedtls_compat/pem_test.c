@@ -142,6 +142,33 @@ static int Write(const unsigned char* der, size_t derLen, const char* want)
         olen == need && memcmp(buf, want, need) == 0;
 }
 
+/* The length needed, without reading or copying the DER */
+static int WriteLength(void)
+{
+    /* The second has Base64 that fits in a size_t, without its line ends */
+    static const size_t tooLong[] = { SIZE_MAX, SIZE_MAX / 4 * 3 };
+    const unsigned char der[1] = { 0 };
+    unsigned char buf[8];
+    size_t olen = 0;
+    size_t i;
+    int ok;
+
+    ok = mbedtls_pem_write_buffer("^\n", "$\n", der, sizeof(der), NULL, 256,
+            &olen) == MBEDTLS_ERR_BASE64_BUFFER_TOO_SMALL &&
+        olen == sizeof("^\nAA==\n$\n");
+    olen = 0;
+    ok = ok && mbedtls_pem_write_buffer("^\n", "$\n", der, SIZE_MAX / 2, buf,
+            sizeof(buf), &olen) == MBEDTLS_ERR_BASE64_BUFFER_TOO_SMALL &&
+        olen > SIZE_MAX / 2 && olen < SIZE_MAX;
+    for (i = 0; ok && i < sizeof(tooLong) / sizeof(tooLong[0]); i++) {
+        olen = 0;
+        ok = mbedtls_pem_write_buffer("^\n", "$\n", der, tooLong[i], NULL, 0,
+                &olen) == MBEDTLS_ERR_BASE64_BUFFER_TOO_SMALL &&
+            olen == SIZE_MAX;
+    }
+    return ok;
+}
+
 /* None, one, a line and a byte, and two lines of 48 bytes */
 static int WriteBuffer(void)
 {
@@ -232,6 +259,13 @@ int main(void)
     }
     else {
         printf("FAIL: write\n");
+        fails++;
+    }
+    if (WriteLength()) {
+        printf("PASS: write length\n");
+    }
+    else {
+        printf("FAIL: write length\n");
         fails++;
     }
 #endif /* MBEDTLS_PEM_WRITE_C */

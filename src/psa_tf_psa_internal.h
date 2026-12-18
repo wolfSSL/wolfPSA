@@ -68,7 +68,8 @@ WOLFSSL_LOCAL int wolfPSA_MbedPkWriteDer(const mbedtls_pk_context* ctx,
 #endif /* MBEDTLS_PK_WRITE_C */
 
 #if defined(MBEDTLS_BASE64_C)
-/* As mbedtls_pem_write_buffer(), but der and buf must not overlap */
+/* As mbedtls_pem_write_buffer(), but der and buf must not overlap, and size
+ * must be 0 when buf is NULL */
 WOLFSSL_LOCAL int wolfPSA_MbedPemWrite(const char* begin, const char* end,
     const unsigned char* der, size_t derLen, unsigned char* buf, size_t size,
     size_t* olen);

@@ -636,11 +636,11 @@ static int Usage(void)
         const char* oid;
         int ret;
     } eku[] = {
-        { "server5.crt", "\x2b\x06\x01\x05\x05\x07\x03\x01", 0 },
-        { "server5.eku-cli.crt", "\x2b\x06\x01\x05\x05\x07\x03\x01",
+        { "server5.crt", MBEDTLS_OID_SERVER_AUTH, 0 },
+        { "server5.eku-cli.crt", MBEDTLS_OID_SERVER_AUTH,
             MBEDTLS_ERR_X509_BAD_INPUT_DATA },
-        { "server5.eku-srv_cli.crt", "\x2b\x06\x01\x05\x05\x07\x03\x02", 0 },
-        { "server5.eku-srv_cli.crt", "\x2b\x06\x01\x05\x05\x07\x03\x03",
+        { "server5.eku-srv_cli.crt", MBEDTLS_OID_CLIENT_AUTH, 0 },
+        { "server5.eku-srv_cli.crt", MBEDTLS_OID_CODE_SIGNING,
             MBEDTLS_ERR_X509_BAD_INPUT_DATA },
         { "server5.eku-cs_any.crt", "\x2b\x06\x01\x05\x05\x07\x03\xff", 0 }
     };
