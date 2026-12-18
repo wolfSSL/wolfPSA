@@ -888,6 +888,25 @@ static int FailRng(void* p_rng, unsigned char* output, size_t len)
     return -1;
 }
 
+/* A public key written from prv is its pair, also with 3.6's RNG arguments */
+static int PkCheckPairRng(const mbedtls_pk_context* prv, mbedtls_f_rng_t* rng,
+    int* calls)
+{
+    unsigned char der[1024];
+    mbedtls_pk_context pub;
+    int len = mbedtls_pk_write_pubkey_der(prv, der, sizeof(der));
+    int ok;
+
+    mbedtls_pk_init(&pub);
+    ok = len > 0 && mbedtls_pk_parse_public_key(&pub,
+            der + sizeof(der) - len, (size_t)len) == 0 &&
+        mbedtls_pk_check_pair(&pub, prv, rng, calls) == 0 &&
+        mbedtls_pk_check_pair(&pub, &pub, rng, calls) ==
+            MBEDTLS_ERR_PK_TYPE_MISMATCH;
+    mbedtls_pk_free(&pub);
+    return ok;
+}
+
 /* 3.6's forms, with an RNG they do not call. The calls fail to compile with
  * 4.x's. */
 static int PkParseKeyRng(void)
@@ -918,7 +937,8 @@ static int PkParseKeyRng(void)
                 &calls) == 0 &&
             mbedtls_pk_get_type(&byBuf) == keys[i].type &&
             mbedtls_pk_get_type(&byFile) == keys[i].type &&
-            PkCanSign(&byBuf) && PkCanSign(&byFile);
+            PkCanSign(&byBuf) && PkCanSign(&byFile) &&
+            PkCheckPairRng(&byBuf, rng, &calls);
         mbedtls_pk_free(&byBuf);
         mbedtls_pk_free(&byFile);
     }

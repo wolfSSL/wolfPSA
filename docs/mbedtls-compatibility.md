@@ -263,8 +263,8 @@ Mbed TLS 3.6, with `WOLFPSA_MBEDTLS_3`:
 - `mbedtls_pk_ec` and `mbedtls_pk_rsa`, with `mbedtls_pk_get_type`, and
   `mbedtls_pk_setup` and `mbedtls_pk_info_from_type` for `MBEDTLS_PK_RSA`
   and `MBEDTLS_PK_ECKEY`
-- `mbedtls_pk_parse_key` and `mbedtls_pk_parse_keyfile` with `f_rng` and
-  `p_rng`
+- `mbedtls_pk_parse_key`, `mbedtls_pk_parse_keyfile` and
+  `mbedtls_pk_check_pair` with `f_rng` and `p_rng`
 - `mbedtls_ecp_gen_key` and `mbedtls_rsa_gen_key` on a context from
   `mbedtls_pk_setup`, and `mbedtls_rsa_get_len`
 - `mbedtls_pk_write_pubkey`, with `MBEDTLS_PK_WRITE_C`
@@ -314,6 +314,10 @@ TF-PSA-Crypto, in every build:
   `MBEDTLS_ERR_ASN1_BUF_TOO_SMALL`, and `MBEDTLS_MPI_MAX_SIZE` (1024, as
   Mbed TLS's default) and `MBEDTLS_ECP_MAX_BYTES` (1 without EC curves, as
   in Mbed TLS), which applications use to size the buffers.
+- `mbedtls_pk_check_pair`. RSA and EC keys need what
+  `mbedtls_pk_write_pubkey_der` does, and ML-DSA keys wolfCrypt's
+  `WOLFSSL_MLDSA_CHECK_KEY`, on by default. Without them, it returns
+  `MBEDTLS_ERR_PK_FEATURE_UNAVAILABLE`.
 - `mbedtls_base64_*`: encode, decode
 - `mbedtls_md_*`: info_from_type, init, free, setup, clone, get_size,
   get_size_from_type, get_type, starts, update, finish, and `mbedtls_md`,
