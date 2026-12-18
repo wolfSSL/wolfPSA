@@ -19,7 +19,7 @@
  * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1335, USA
  */
 
-/* PEM decoding through the TF-PSA-Crypto 1.x API. The unencrypted cases come
+/* PEM through the TF-PSA-Crypto 1.x API. The unencrypted cases come
  * from TF-PSA-Crypto's tests/suites/test_suite_pem.data. Run from
  * framework/data_files in an Mbed TLS checkout. */
 
@@ -111,6 +111,57 @@ static int TwoCerts(void)
     return ok;
 }
 
+#if defined(MBEDTLS_PEM_WRITE_C)
+#define LINE "AAECAwQFBgcICQoLDA0ODwABAgMEBQYHCAkKCwwNDg8AAQIDBAUGBwgJCgsMDQ4P"
+
+/* der as PEM, in buffers too small, of its length and larger */
+static int Write(const unsigned char* der, size_t derLen, const char* want)
+{
+    const size_t need = strlen(want) + 1;
+    unsigned char buf[256];
+    size_t olen = 0;
+    int ok;
+
+    ok = mbedtls_pem_write_buffer("^\n", "$\n", der, derLen, NULL, 0, &olen) ==
+            MBEDTLS_ERR_BASE64_BUFFER_TOO_SMALL && olen == need;
+    olen = 0;
+    ok = ok && mbedtls_pem_write_buffer("^\n", "$\n", der, derLen, buf,
+            need - 1, &olen) == MBEDTLS_ERR_BASE64_BUFFER_TOO_SMALL &&
+        olen == need;
+    memset(buf, 0xA5, sizeof(buf));
+    ok = ok && mbedtls_pem_write_buffer("^\n", "$\n", der, derLen, buf, need,
+            &olen) == 0 &&
+        olen == need && memcmp(buf, want, need) == 0 && buf[need] == 0xA5;
+    ok = ok && mbedtls_pem_write_buffer("^\n", "$\n", der, derLen, buf,
+            sizeof(buf), &olen) == 0 &&
+        olen == need && buf[need] == 0 && buf[sizeof(buf) - 1] == 0;
+    /* buf may overlap the DER */
+    memcpy(buf, der, derLen);
+    return ok && mbedtls_pem_write_buffer("^\n", "$\n", buf, derLen, buf,
+            sizeof(buf), &olen) == 0 &&
+        olen == need && memcmp(buf, want, need) == 0;
+}
+
+/* None, one, a line and a byte, and two lines of 48 bytes */
+static int WriteBuffer(void)
+{
+    unsigned char der[96];
+    size_t olen = 0;
+    size_t i;
+
+    for (i = 0; i < sizeof(der); i++) {
+        der[i] = (unsigned char)(i % 16);
+    }
+    return Write(der, 0, "^\n$\n") && Write(der, 1, "^\nAA==\n$\n") &&
+        Write(der, 49, "^\n" LINE "\nAA==\n$\n") &&
+        Write(der, 96, "^\n" LINE "\n" LINE "\n$\n") &&
+        mbedtls_pem_write_buffer(NULL, "$\n", der, 1, NULL, 0, &olen) ==
+            MBEDTLS_ERR_PEM_BAD_INPUT_DATA &&
+        mbedtls_pem_write_buffer("^\n", "$\n", NULL, 1, NULL, 0, &olen) ==
+            MBEDTLS_ERR_PEM_BAD_INPUT_DATA;
+}
+#endif /* MBEDTLS_PEM_WRITE_C */
+
 static int BadInput(void)
 {
     mbedtls_pem_context ctx;
@@ -175,6 +226,15 @@ int main(void)
         printf("FAIL: two certificates\n");
         fails++;
     }
+#if defined(MBEDTLS_PEM_WRITE_C)
+    if (WriteBuffer()) {
+        printf("PASS: write\n");
+    }
+    else {
+        printf("FAIL: write\n");
+        fails++;
+    }
+#endif /* MBEDTLS_PEM_WRITE_C */
     if (BadInput()) {
         printf("PASS: bad input\n");
     }

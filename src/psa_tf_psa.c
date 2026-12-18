@@ -705,8 +705,6 @@ int mbedtls_pk_parse_public_key(mbedtls_pk_context* ctx,
 /* A PEM header and footer, as Mbed TLS writes them */
 #define PK_PEM_BEGIN(label) "-----BEGIN " label "-----\n"
 #define PK_PEM_END(label)   "-----END " label "-----\n"
-/* DER bytes in a line of 64 Base64 digits */
-#define PK_PEM_LINE_BYTES   48
 
 /* Encodes key as form, or with out NULL returns the length */
 typedef int (*PkEncodeFn)(void* key, int form, byte* out, word32 outSz);
@@ -1008,51 +1006,6 @@ int mbedtls_pk_write_pubkey_der(const mbedtls_pk_context* ctx,
 }
 
 #if defined(MBEDTLS_BASE64_C)
-/* der as PEM between begin and end, NUL terminated, rest of buf zeroed */
-static int PkDerToPem(const char* begin, const char* end, const byte* der,
-    word32 derLen, unsigned char* buf, size_t size)
-{
-    size_t beginLen = XSTRLEN(begin);
-    size_t endLen = XSTRLEN(end);
-    size_t lines = ((size_t)derLen + PK_PEM_LINE_BYTES - 1) /
-        PK_PEM_LINE_BYTES;
-    size_t digits = ((size_t)derLen + 2) / 3 * 4;
-    unsigned char* p = buf;
-    size_t olen;
-    word32 i;
-    word32 n;
-    int ret = 0;
-
-    if (size < beginLen + digits + lines + endLen + 1) {
-        return MBEDTLS_ERR_BASE64_BUFFER_TOO_SMALL;
-    }
-    if (buf == NULL) {
-        return PSA_ERROR_INVALID_ARGUMENT;
-    }
-    XMEMCPY(p, begin, beginLen);
-    p += beginLen;
-    for (i = 0; ret == 0 && i < derLen; i += n) {
-        n = (derLen - i < PK_PEM_LINE_BYTES) ? derLen - i :
-            PK_PEM_LINE_BYTES;
-        ret = mbedtls_base64_encode(p, size - (size_t)(p - buf), &olen,
-            der + i, n);
-        if (ret == 0) {
-            p += olen;
-            *p++ = '\n';
-        }
-    }
-    if (ret == 0) {
-        XMEMCPY(p, end, endLen);
-        p += endLen;
-        *p++ = '\0';
-        XMEMSET(p, 0, size - (size_t)(p - buf));
-    }
-    else {
-        mbedtls_platform_zeroize(buf, size);
-    }
-    return ret;
-}
-
 static int PkWritePem(const mbedtls_pk_context* ctx, int form,
     unsigned char* buf, size_t size)
 {
@@ -1061,6 +1014,7 @@ static int PkWritePem(const mbedtls_pk_context* ctx, int form,
     const PkWriter* writer;
     byte* der = NULL;
     word32 derLen = 0;
+    size_t olen;
     int ret;
 
     ret = PkToDer(ctx, form, &der, &derLen, &writer);
@@ -1069,7 +1023,7 @@ static int PkWritePem(const mbedtls_pk_context* ctx, int form,
         end = writer->pemEnd;
     }
     if (ret == 0) {
-        ret = PkDerToPem(begin, end, der, derLen, buf, size);
+        ret = wolfPSA_MbedPemWrite(begin, end, der, derLen, buf, size, &olen);
     }
     PkFreeDer(der, derLen);
     return ret;
@@ -1588,6 +1542,51 @@ int mbedtls_base64_encode(unsigned char* dst, size_t dlen, size_t* olen,
     *olen = n;
     wc_ForceZero(&x, sizeof(x));
     return 0;
+}
+
+/* DER bytes in a line of 64 Base64 digits */
+#define PEM_LINE_BYTES 48
+
+int wolfPSA_MbedPemWrite(const char* begin, const char* end,
+    const unsigned char* der, size_t derLen, unsigned char* buf, size_t size,
+    size_t* olen)
+{
+    const size_t beginLen = XSTRLEN(begin);
+    const size_t endLen = XSTRLEN(end);
+    const size_t lines = (derLen + PEM_LINE_BYTES - 1) / PEM_LINE_BYTES;
+    unsigned char* p = buf;
+    size_t len;
+    size_t n;
+    size_t i;
+    int ret = 0;
+
+    *olen = beginLen + (derLen + 2) / 3 * 4 + lines + endLen + 1;
+    if (size < *olen) {
+        return MBEDTLS_ERR_BASE64_BUFFER_TOO_SMALL;
+    }
+    if (buf == NULL) {
+        return PSA_ERROR_INVALID_ARGUMENT;
+    }
+    XMEMCPY(p, begin, beginLen);
+    p += beginLen;
+    for (i = 0; ret == 0 && i < derLen; i += n) {
+        n = (derLen - i < PEM_LINE_BYTES) ? derLen - i : PEM_LINE_BYTES;
+        ret = mbedtls_base64_encode(p, size - (size_t)(p - buf), &len,
+            der + i, n);
+        if (ret == 0) {
+            p += len;
+            *p++ = '\n';
+        }
+    }
+    if (ret == 0) {
+        XMEMCPY(p, end, endLen);
+        p += endLen;
+        XMEMSET(p, 0, size - (size_t)(p - buf));
+    }
+    else {
+        mbedtls_platform_zeroize(buf, size);
+    }
+    return ret;
 }
 #endif /* MBEDTLS_BASE64_C */
 
