@@ -13,7 +13,7 @@ jobs:
       fail-fast: false
       matrix:
         # wolfSSL master plus the -stable tag wolfPSA is validated against.
-        wolfssl-ref: [ master, v5.9.4-stable ]
+        wolfssl-ref: [ master, v5.9.6-stable ]
         config:
           - name: baseline
             modifiers: ""
@@ -93,12 +93,8 @@ jobs:
             modifiers: "-HAVE_HKDF -HAVE_ECC_ENCRYPT"
           - name: tls-prf
             modifiers: "-WOLFSSL_HAVE_PRF"
-          # Static library: the shared library has an undefined wc_PBKDF2()
-          # until the wolfSSL -stable ref has the HAVE_PBKDF2 caller guards.
-          # Drop 'target' then.
           - name: pbkdf2
             modifiers: "-HAVE_PBKDF2 +NO_PBKDF2"
-            target: libwolfpsa.a
           - name: no-pwdbased
             modifiers: "+NO_PWDBASED"
           - name: ecc384
@@ -146,7 +142,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        wolfssl-ref: [ master, v5.9.4-stable ]
+        wolfssl-ref: [ master, v5.9.6-stable ]
     steps:
       - name: Check out wolfPSA
         uses: actions/checkout@v4
