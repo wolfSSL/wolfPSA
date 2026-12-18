@@ -324,6 +324,7 @@
 #define PSA_ALG_CATEGORY_ASYMMETRIC_ENCRYPTION  ((psa_algorithm_t) 0x07000000)
 #define PSA_ALG_CATEGORY_KEY_DERIVATION         ((psa_algorithm_t) 0x08000000)
 #define PSA_ALG_CATEGORY_KEY_AGREEMENT          ((psa_algorithm_t) 0x09000000)
+#define PSA_ALG_CATEGORY_PAKE                   ((psa_algorithm_t) 0x0A000000)
 
 
 #define PSA_ALG_IS_VENDOR_DEFINED(alg)                                  \
@@ -985,50 +986,59 @@ static inline int psa_key_id_is_null(psa_key_id_t key)
 #define PSA_PAKE_INPUT_SIZE(alg, primitive, input_step) \
     (PSA_PAKE_INPUT_MAX_SIZE)
 
-#define PSA_ALG_JPAKE_BASE            ((psa_algorithm_t) 0x0A000700)
-#define PSA_ALG_JPAKE(hash_alg)       ((psa_algorithm_t)(PSA_ALG_JPAKE_BASE | ((hash_alg) & 0x0000ffffu)))
-#define PSA_ALG_IS_JPAKE(alg)         (((alg) & 0xffff0000u) == PSA_ALG_JPAKE_BASE)
+#define PSA_ALG_JPAKE_BASE            ((psa_algorithm_t) 0x0A000100)
+#define PSA_ALG_JPAKE(hash_alg) \
+    ((psa_algorithm_t) (PSA_ALG_JPAKE_BASE | ((hash_alg) & PSA_ALG_HASH_MASK)))
+#define PSA_ALG_IS_JPAKE(alg) \
+    (((alg) & ~PSA_ALG_HASH_MASK) == PSA_ALG_JPAKE_BASE)
 
-#define PSA_ALG_SPAKE2P_HMAC_BASE     ((psa_algorithm_t) 0x0A000800)
-#define PSA_ALG_SPAKE2P_CMAC_BASE     ((psa_algorithm_t) 0x0A000900)
-#define PSA_ALG_SPAKE2P_MATTER        ((psa_algorithm_t) 0x0A00090A)
+#define PSA_ALG_SPAKE2P_HMAC_BASE     ((psa_algorithm_t) 0x0A000400)
+#define PSA_ALG_SPAKE2P_CMAC_BASE     ((psa_algorithm_t) 0x0A000500)
+#define PSA_ALG_SPAKE2P_MATTER        ((psa_algorithm_t) 0x0A000609)
 
 #define PSA_ALG_SPAKE2P_HMAC(hash_alg) \
-    ((psa_algorithm_t)(PSA_ALG_SPAKE2P_HMAC_BASE | ((hash_alg) & 0x0000ffffu)))
+    ((psa_algorithm_t) (PSA_ALG_SPAKE2P_HMAC_BASE | \
+                        ((hash_alg) & PSA_ALG_HASH_MASK)))
 #define PSA_ALG_SPAKE2P_CMAC(hash_alg) \
-    ((psa_algorithm_t)(PSA_ALG_SPAKE2P_CMAC_BASE | ((hash_alg) & 0x0000ffffu)))
-
-#define PSA_ALG_IS_SPAKE2P(alg) \
-    ((((alg) & 0xffff0000u) == PSA_ALG_SPAKE2P_HMAC_BASE) || \
-     (((alg) & 0xffff0000u) == PSA_ALG_SPAKE2P_CMAC_BASE) || \
-     ((alg) == PSA_ALG_SPAKE2P_MATTER))
+    ((psa_algorithm_t) (PSA_ALG_SPAKE2P_CMAC_BASE | \
+                        ((hash_alg) & PSA_ALG_HASH_MASK)))
 
 #define PSA_ALG_IS_SPAKE2P_HMAC(alg) \
-    (((alg) & 0xffff0000u) == PSA_ALG_SPAKE2P_HMAC_BASE)
+    (((alg) & ~PSA_ALG_HASH_MASK) == PSA_ALG_SPAKE2P_HMAC_BASE)
 
 #define PSA_ALG_IS_SPAKE2P_CMAC(alg) \
-    (((alg) & 0xffff0000u) == PSA_ALG_SPAKE2P_CMAC_BASE)
+    (((alg) & ~PSA_ALG_HASH_MASK) == PSA_ALG_SPAKE2P_CMAC_BASE)
+
+#define PSA_ALG_IS_SPAKE2P(alg) \
+    (PSA_ALG_IS_SPAKE2P_HMAC(alg) || PSA_ALG_IS_SPAKE2P_CMAC(alg) || \
+     (alg) == PSA_ALG_SPAKE2P_MATTER)
 
 #define PSA_ALG_IS_PAKE(alg) \
-    (PSA_ALG_IS_JPAKE(alg) || PSA_ALG_IS_SPAKE2P(alg) || PSA_ALG_IS_WPA3_SAE(alg))
+    (((alg) & PSA_ALG_CATEGORY_MASK) == PSA_ALG_CATEGORY_PAKE)
+
+#define PSA_KEY_TYPE_SPAKE2P_PUBLIC_KEY_BASE    ((psa_key_type_t) 0x4400)
+#define PSA_KEY_TYPE_SPAKE2P_KEY_PAIR_BASE      ((psa_key_type_t) 0x7400)
 
 #define PSA_KEY_TYPE_SPAKE2P_KEY_PAIR(curve) \
-    ((psa_key_type_t) (0x7200u | ((curve) & 0xffu)))
+    ((psa_key_type_t) (PSA_KEY_TYPE_SPAKE2P_KEY_PAIR_BASE | (curve)))
 
 #define PSA_KEY_TYPE_SPAKE2P_PUBLIC_KEY(curve) \
-    ((psa_key_type_t) (0x5200u | ((curve) & 0xffu)))
+    ((psa_key_type_t) (PSA_KEY_TYPE_SPAKE2P_PUBLIC_KEY_BASE | (curve)))
 
 #define PSA_KEY_TYPE_IS_SPAKE2P(type) \
-    ((((type) & 0xff00u) == 0x7200u) || (((type) & 0xff00u) == 0x5200u))
+    (PSA_KEY_TYPE_IS_SPAKE2P_KEY_PAIR(type) || \
+     PSA_KEY_TYPE_IS_SPAKE2P_PUBLIC_KEY(type))
 
 #define PSA_KEY_TYPE_IS_SPAKE2P_KEY_PAIR(type) \
-    (((type) & 0xff00u) == 0x7200u)
+    (((type) & ~PSA_KEY_TYPE_ECC_CURVE_MASK) == \
+     PSA_KEY_TYPE_SPAKE2P_KEY_PAIR_BASE)
 
 #define PSA_KEY_TYPE_IS_SPAKE2P_PUBLIC_KEY(type) \
-    (((type) & 0xff00u) == 0x5200u)
+    (((type) & ~PSA_KEY_TYPE_ECC_CURVE_MASK) == \
+     PSA_KEY_TYPE_SPAKE2P_PUBLIC_KEY_BASE)
 
 #define PSA_KEY_TYPE_SPAKE2P_GET_FAMILY(type) \
-    ((psa_ecc_family_t)((type) & 0xffu))
+    ((psa_ecc_family_t) ((type) & PSA_KEY_TYPE_ECC_CURVE_MASK))
 
 
 /* PSA Crypto API 1.4: XOF algorithms (category 0x0D) */
