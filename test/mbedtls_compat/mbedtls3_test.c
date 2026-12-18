@@ -37,6 +37,9 @@
 #include <mbedtls/rsa.h>
 #include <mbedtls/sha256.h>
 #include <mbedtls/ssl.h>
+#ifdef MBEDTLS_SSL_TICKET_C
+    #include <mbedtls/ssl_ticket.h>
+#endif /* MBEDTLS_SSL_TICKET_C */
 #include <mbedtls/version.h>
 #include <mbedtls/x509_crt.h>
 #include <wolfssl/wolfcrypt/settings.h>
@@ -527,6 +530,46 @@ static int SignalTickets(void)
     return ok;
 }
 #endif /* MBEDTLS_SSL_SESSION_TICKETS && MBEDTLS_SSL_CLI_C && TLS1_3 */
+
+#ifdef MBEDTLS_SSL_TICKET_C
+/* 3.6's ticket setup takes an RNG and an AEAD cipher. ssl_test has the
+ * tickets. */
+static int TicketSetup(void)
+{
+    static const struct {
+        mbedtls_cipher_type_t cipher;
+        psa_algorithm_t alg;
+        size_t bits;
+    } ciphers[] = {
+        { MBEDTLS_CIPHER_AES_128_GCM, PSA_ALG_GCM, 128 },
+        { MBEDTLS_CIPHER_AES_256_GCM, PSA_ALG_GCM, 256 },
+        { MBEDTLS_CIPHER_AES_128_CCM, PSA_ALG_CCM, 128 },
+        { MBEDTLS_CIPHER_CHACHA20_POLY1305, PSA_ALG_CHACHA20_POLY1305, 256 },
+        { MBEDTLS_CIPHER_NONE, 0, 0 },
+        /* MBEDTLS_CIPHER_AES_128_CBC, no AEAD */
+        { (mbedtls_cipher_type_t)5, 0, 0 }
+    };
+    mbedtls_ssl_ticket_context ctx;
+    const mbedtls_ssl_ticket_key* k;
+    size_t i;
+    int ret;
+    int ok = 1;
+
+    for (i = 0; ok && i < ARRAY_LEN(ciphers); i++) {
+        mbedtls_ssl_ticket_init(&ctx);
+        ret = mbedtls_ssl_ticket_setup(&ctx, TestRng, NULL,
+            ciphers[i].cipher, 60);
+        k = &ctx.MBEDTLS_PRIVATE(keys)[0];
+        ok = (ciphers[i].bits == 0) ?
+            ret == MBEDTLS_ERR_SSL_BAD_INPUT_DATA :
+            ret == 0 && k->MBEDTLS_PRIVATE(alg) == ciphers[i].alg &&
+                k->MBEDTLS_PRIVATE(key_bits) == ciphers[i].bits &&
+                k->MBEDTLS_PRIVATE(lifetime) == 60;
+        mbedtls_ssl_ticket_free(&ctx);
+    }
+    return ok;
+}
+#endif /* MBEDTLS_SSL_TICKET_C */
 
 #ifdef MBEDTLS_SHA256_C
 #ifdef MBEDTLS_SHA224_C
@@ -1682,6 +1725,9 @@ static const struct {
     defined(MBEDTLS_SSL_PROTO_TLS1_3)
     { "TLS 1.3 tickets signaled only once turned on", SignalTickets },
 #endif /* MBEDTLS_SSL_SESSION_TICKETS && MBEDTLS_SSL_CLI_C && TLS1_3 */
+#ifdef MBEDTLS_SSL_TICKET_C
+    { "ticket setup with an RNG and a cipher", TicketSetup },
+#endif /* MBEDTLS_SSL_TICKET_C */
 #ifdef MBEDTLS_SHA256_C
     { "sha256 known answers", Sha256Kat },
     { "sha256 updates split at each length", Sha256Split },
