@@ -808,7 +808,7 @@ static int Extensions(void)
     }
     mbedtls_x509_crt_free(&crt);
 
-    /* Refused by Mbed TLS 4.2.0, accepted by later releases */
+    /* Accepted by Mbed TLS 4.3.0 and later */
     mbedtls_x509_crt_init(&crt);
     ret = ParseExts(&crt, "30090603551D2304023000");
     if (ret == 0 && !mbedtls_x509_crt_has_ext_type(&crt,
