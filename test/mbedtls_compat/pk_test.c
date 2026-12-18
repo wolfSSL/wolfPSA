@@ -35,9 +35,13 @@
 #include <mbedtls/x509_crt.h>
 #endif /* MBEDTLS_X509_CRT_PARSE_C */
 #include <wolfssl/wolfcrypt/settings.h>
+#ifdef WOLFSSL_HAVE_MLDSA
+#include <wolfssl/wolfcrypt/wc_mldsa.h>
+#endif /* WOLFSSL_HAVE_MLDSA */
 
 #define INVALID MBEDTLS_ERR_PK_KEY_INVALID_FORMAT
 #define UNAVAILABLE MBEDTLS_ERR_PK_FEATURE_UNAVAILABLE
+#define MISMATCH MBEDTLS_ERR_PK_TYPE_MISMATCH
 #define PWD "PolarSSLTest"
 #define BAD_PWD "PolarSSLTes"
 #define NO_CURVE MBEDTLS_ERR_PK_UNKNOWN_NAMED_CURVE
@@ -344,6 +348,70 @@ static void KeyType(void)
     }
 }
 
+/* As TF-PSA-Crypto's test_suite_pk.data: pub is prv's public key, or not */
+static void CheckPair(void)
+{
+    static const struct {
+        const char* pub;
+        const char* prv;
+        int ret;
+    } cases[] = {
+        { "ec_256_pub.pem", "ec_256_prv.pem", 0 },
+        { "ec_256_pub.pem", "server5.key", MISMATCH },
+        { "server1.pubkey", "server1.key", 0 },
+        { "server1.pubkey", "server2.key", MISMATCH },
+        { "ec_256_pub.pem", "server1.key", MISMATCH },
+        { "ec_521_pub.pem", "ec_521_prv.pem", 0 },
+        { "ec_521_pub.pem", "ec_256_prv.pem", MISMATCH },
+        { "ec_256_pub.pem", "ec_521_prv.pem", MISMATCH },
+        { "rsa4096_pub.pem", "server1.key", MISMATCH },
+        { "server1.pubkey", "rsa4096_prv.pem", MISMATCH },
+        { "rsa4096_pub.pem", "rsa4096_prv.pem", 0 },
+        /* Not in TF-PSA-Crypto's cases */
+        { "rsa_pkcs1_2048_public.der", "server1.key", MISMATCH },
+        { CERT("ecc-keyPub.der"), CERT("ecc-keyPkcs8.der"), 0 },
+        { CERT("ecc-keyPub.der"), CERT("ecc-privkey.der"), 0 },
+        { X25519_PUB, "ec_256_prv.pem", MISMATCH },
+#if defined(TEST_MLDSA) && defined(WOLFSSL_MLDSA_CHECK_KEY) && \
+    !defined(WOLFSSL_NO_ML_DSA_44) && !defined(WOLFSSL_NO_ML_DSA_87)
+        { MLDSA_PUB, MLDSA("mldsa44_priv-only.der"), 0 },
+        /* With another public key after the private key */
+        { MLDSA_PUB, MLDSA("mldsa44_oqskeypair.der"), MISMATCH },
+        { MLDSA_PUB, MLDSA("mldsa44-key.der"), MISMATCH },
+        { MLDSA("mldsa87_pub-spki.der"), MLDSA("mldsa44_priv-only.der"),
+            MISMATCH },
+        { "ec_256_pub.pem", MLDSA("mldsa87_priv-only.der"), MISMATCH }
+#endif /* TEST_MLDSA && WOLFSSL_MLDSA_CHECK_KEY && ML-DSA-44 and 87 */
+    };
+    mbedtls_pk_context pub;
+    mbedtls_pk_context prv;
+    mbedtls_pk_context empty;
+    char name[256];
+    size_t i;
+
+    mbedtls_pk_init(&empty);
+    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        (void)snprintf(name, sizeof(name), "check_pair %s %s", cases[i].pub,
+            cases[i].prv);
+        mbedtls_pk_init(&pub);
+        mbedtls_pk_init(&prv);
+        Check(ParseKey(&pub, cases[i].pub, 1) == 0 &&
+            ParseKey(&prv, cases[i].prv, 0) == 0 &&
+            mbedtls_pk_check_pair(&pub, &prv) == cases[i].ret &&
+            mbedtls_pk_check_pair(&pub, &empty) ==
+                PSA_ERROR_INVALID_ARGUMENT &&
+            mbedtls_pk_check_pair(&empty, &prv) ==
+                PSA_ERROR_INVALID_ARGUMENT &&
+            mbedtls_pk_check_pair(NULL, &prv) ==
+                PSA_ERROR_INVALID_ARGUMENT &&
+            mbedtls_pk_check_pair(&pub, &pub) == MISMATCH &&
+            mbedtls_pk_check_pair(&prv, &prv) == MISMATCH &&
+            mbedtls_pk_check_pair(&prv, &pub) == MISMATCH, name);
+        mbedtls_pk_free(&pub);
+        mbedtls_pk_free(&prv);
+    }
+}
+
 /* The file in buf, with room for a byte after it */
 static size_t ReadFile(const char* file, unsigned char* buf, size_t size)
 {
@@ -356,6 +424,25 @@ static size_t ReadFile(const char* file, unsigned char* buf, size_t size)
         (void)fclose(f);
     }
     return len;
+}
+
+/* A private key that does not match the public key in its own DER */
+static void CheckPairEccPoint(void)
+{
+    unsigned char der[256];
+    size_t len = ReadFile("ec_256_prv.der", der, sizeof(der));
+    mbedtls_pk_context pub;
+    mbedtls_pk_context prv;
+
+    mbedtls_pk_init(&pub);
+    mbedtls_pk_init(&prv);
+    der[7] ^= 1; /* The first byte of the private key */
+    Check(len > 0 && mbedtls_pk_parse_public_keyfile(&pub, EC_PUB) == 0 &&
+        mbedtls_pk_parse_key(&prv, der, len, NULL, 0) == 0 &&
+        mbedtls_pk_check_pair(&pub, &prv) == MISMATCH,
+        "check_pair EC key with another public key");
+    mbedtls_pk_free(&pub);
+    mbedtls_pk_free(&prv);
 }
 
 #if defined(TEST_MLDSA) && !defined(WOLFSSL_NO_ML_DSA_44)
@@ -676,6 +763,42 @@ static void Write(void)
 }
 
 #if defined(MBEDTLS_X509_CRT_PARSE_C)
+/* A certificate and its private key, as applications check them */
+static void CheckPairCert(void)
+{
+    static const struct {
+        const char* crt;
+        const char* key;
+        int ret;
+    } cases[] = {
+        { "server2.crt", "server2.key", 0 },
+        { "server5.crt", "server5.key", 0 },
+        { "server5.crt", "server6.key", MISMATCH },
+#if defined(TEST_MLDSA) && defined(WOLFSSL_MLDSA_CHECK_KEY) && \
+    !defined(WOLFSSL_NO_ML_DSA_44)
+        { MLDSA("mldsa44-cert.der"), MLDSA("mldsa44-key.der"), 0 },
+        { MLDSA("mldsa44-cert.der"), MLDSA("mldsa44_priv-only.der"),
+            MISMATCH },
+#endif /* TEST_MLDSA && WOLFSSL_MLDSA_CHECK_KEY && ML-DSA-44 */
+    };
+    mbedtls_x509_crt crt;
+    mbedtls_pk_context key;
+    char name[256];
+    size_t i;
+
+    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        (void)snprintf(name, sizeof(name), "check_pair %s %s", cases[i].crt,
+            cases[i].key);
+        mbedtls_x509_crt_init(&crt);
+        mbedtls_pk_init(&key);
+        Check(mbedtls_x509_crt_parse_file(&crt, cases[i].crt) == 0 &&
+            mbedtls_pk_parse_keyfile(&key, cases[i].key, NULL) == 0 &&
+            mbedtls_pk_check_pair(&crt.pk, &key) == cases[i].ret, name);
+        mbedtls_pk_free(&key);
+        mbedtls_x509_crt_free(&crt);
+    }
+}
+
 /* The key of a parsed certificate, as curl writes it to pin it */
 static void WriteCert(void)
 {
@@ -797,6 +920,10 @@ int main(void)
         ParsePublicKeyFile, "parse_public_keyfile", NULL);
     CanDo();
     KeyType();
+#if defined(MBEDTLS_PK_WRITE_C)
+    CheckPair();
+#endif /* MBEDTLS_PK_WRITE_C */
+    CheckPairEccPoint();
 #if defined(TEST_MLDSA) && !defined(WOLFSSL_NO_ML_DSA_44)
     MlDsaUnused();
     MlDsaDer();
@@ -809,6 +936,7 @@ int main(void)
 #if defined(MBEDTLS_PK_WRITE_C)
     Write();
 #if defined(MBEDTLS_X509_CRT_PARSE_C)
+    CheckPairCert();
     WriteCert();
 #endif /* MBEDTLS_X509_CRT_PARSE_C */
     WriteErrors();
