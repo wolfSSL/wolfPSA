@@ -8862,7 +8862,7 @@ static int test_tls12_prf(void)
      * WC_HASH_TYPE_* value to wc_PRF_TLS: WC_HASH_TYPE_SHA256 aliases
      * sha512_mac, so the PRF returned HASH_TYPE_E on SHA-512-less builds and
      * the wrong digest otherwise. */
-#if !defined(WOLFSSL_HAVE_PRF) || defined(NO_HMAC) || defined(NO_SHA256)
+#if !defined(WOLFSSL_HAVE_PRF) || defined(NO_SHA256)
     return TEST_SKIPPED;
 #else
     static const uint8_t secret[] = "tls12 prf secret material";

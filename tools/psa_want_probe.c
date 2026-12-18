@@ -76,10 +76,8 @@ __WPSA_EMIT__PSA_WANT_ALG_RIPEMD160
 #endif
 
 /* ----- MAC ----- */
-#if !defined(NO_HMAC)
 __WPSA_EMIT__PSA_WANT_ALG_HMAC
 __WPSA_EMIT__PSA_WANT_KEY_TYPE_HMAC
-#endif
 #if defined(WOLFSSL_CMAC)
 __WPSA_EMIT__PSA_WANT_ALG_CMAC
 #endif
@@ -236,18 +234,13 @@ __WPSA_EMIT__PSA_WANT_ALG_HKDF_EXPAND
 #endif
 /* Keep in sync with src/psa_key_derivation.c. */
 #if defined(HAVE_PBKDF2) && !defined(NO_PWDBASED)
-#if !defined(NO_HMAC)
 #define WPSA_PBKDF2
 __WPSA_EMIT__PSA_WANT_ALG_PBKDF2_HMAC
-#endif
 #if defined(WOLFSSL_CMAC) && !defined(NO_AES)
-#define WPSA_PBKDF2
 __WPSA_EMIT__PSA_WANT_ALG_PBKDF2_AES_CMAC_PRF_128
 #endif
 #endif /* HAVE_PBKDF2 && !NO_PWDBASED */
-#if !defined(NO_HMAC)
 __WPSA_EMIT__PSA_WANT_ALG_SP800_108_COUNTER_HMAC
-#endif
 #if defined(WOLFSSL_CMAC) && !defined(NO_AES)
 __WPSA_EMIT__PSA_WANT_ALG_SP800_108_COUNTER_CMAC
 #endif

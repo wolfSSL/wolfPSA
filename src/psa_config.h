@@ -102,8 +102,7 @@
     #define WOLFPSA_AES_HW_BACKEND
 #endif
 
-/* These run GHASH in assembly, except GHASH() under GCM_SMALL on AArch64,
- * which keeps the branching C GMULT. */
+/* These run GHASH in assembly, except under GCM_SMALL on AArch64. */
 #undef WOLFPSA_GHASH_HW_BACKEND
 #if defined(WOLFPSA_RISCV_CRYPTO_CT) || \
     (defined(WOLFPSA_ARM64_NEON_CT) && !defined(GCM_SMALL))
@@ -126,14 +125,26 @@
 #error "wolfPSA: the AES backend is not constant time: the T-table core's timing depends on the key and data. Select WC_AES_BITSLICED (constant time, larger Aes) or WOLFSSL_AES_TOUCH_LINES (constant time, slower), or define WOLFPSA_AES_FAST to trade the timing leak for speed."
 #endif
 
-/* Only the 64-bit GHASH built with no GCM method set is masked; FIPS v5 masks
- * it only under AES_GCM_GMULT_CT, and FIPS v2 never does. */
+/* GCM_SMALL and GCM_WORD32 are masked after wolfSSL 5.9.4. FIPS dev builds the
+ * tree's aes.c, but WOLFSSL_FIPS_READY is also set for the v7 module. */
+#undef WOLFPSA_GHASH_MASKED
+#if defined(WC_AES_GCM_GMULT_CACHE_RESIST) && \
+    (!defined(HAVE_FIPS) || defined(WOLFSSL_FIPS_DEV))
+    #define WOLFPSA_GHASH_MASKED
+#endif
+
+/* FIPS v5 masks GHASH only under AES_GCM_GMULT_CT, and FIPS v2 never does. */
 #if defined(HAVE_AESGCM) && !defined(WOLFPSA_GHASH_HW_BACKEND)
-#if defined(GCM_SMALL) || defined(GCM_WORD32) || defined(GCM_TABLE) || \
-    defined(GCM_TABLE_4BIT) || defined(AES_GCM_GMULT_NCT)
-#error "wolfPSA: GHASH is not constant time: GCM_SMALL and GCM_WORD32 branch on the hash key, and the GCM tables and AES_GCM_GMULT_NCT load from secret-indexed memory. Leave the GCM method unset and AES_GCM_GMULT_NCT undefined for the masked multiply (an LTC part without its GCM engine sets GCM_TABLE itself), or define WOLFPSA_AES_FAST to trade the timing leak for speed."
-#elif !defined(WORD64_AVAILABLE)
-#error "wolfPSA: GHASH is not constant time without a 64-bit type: WORD64_AVAILABLE is off (NO_64BIT, or a 16-bit CPU), so wolfCrypt uses a multiply that branches on the hash key. Remove NO_64BIT, or define WOLFPSA_AES_FAST to trade the timing leak for speed."
+#if defined(GCM_TABLE) || defined(GCM_TABLE_4BIT) || \
+    defined(AES_GCM_GMULT_NCT)
+#error "wolfPSA: GHASH is not constant time: the GCM tables load from secret-indexed memory, and AES_GCM_GMULT_NCT branches on the hash key. Remove both and define GCM_WORD64 for the masked multiply: with no GCM method set, wolfSSL picks a table under WC_NO_CACHE_RESISTANT or AES_GCM_GMULT_NO_CACHE_RESIST (an LTC part without its GCM engine always sets GCM_TABLE); or define WOLFPSA_AES_FAST to trade the timing leak for speed."
+#elif defined(GCM_INT_MUL) && defined(WC_GCM_MUL_VAR_TIME)
+#error "wolfPSA: GHASH is not constant time: GCM_INT_MUL depends on the CPU's multiply, whose timing may depend on the data on this CPU (WC_GCM_MUL_VAR_TIME). Leave the GCM method unset or define GCM_WORD64 for a masked GHASH without multiplies, or define WOLFPSA_AES_FAST to trade the timing leak for speed."
+#elif !defined(WOLFPSA_GHASH_MASKED) && \
+    (defined(GCM_SMALL) || defined(GCM_WORD32))
+#error "wolfPSA: GHASH is not constant time: GCM_SMALL and GCM_WORD32 branch on the hash key in wolfSSL up to 5.9.4 and in FIPS modules, and are accepted only in later wolfSSL outside FIPS or in FIPS dev, with wolfSSL's cache resistance on (WC_AES_GCM_GMULT_CACHE_RESIST). Define GCM_WORD64 instead for the masked multiply, or define WOLFPSA_AES_FAST to trade the timing leak for speed."
+#elif !defined(WOLFPSA_GHASH_MASKED) && !defined(WORD64_AVAILABLE)
+#error "wolfPSA: GHASH is not constant time without a 64-bit type in wolfSSL up to 5.9.4, in FIPS builds other than dev and with wolfSSL's cache resistance off: WORD64_AVAILABLE is off (NO_64BIT, or a 16-bit CPU), so wolfCrypt uses a multiply that branches on the hash key. Remove NO_64BIT, or define WOLFPSA_AES_FAST to trade the timing leak for speed."
 #elif defined(HAVE_FIPS) && FIPS_VERSION3_LT(5,0,0)
 #error "wolfPSA: GHASH in FIPS v2 is not constant time. Define WOLFPSA_AES_FAST to trade the timing leak for speed."
 #elif defined(HAVE_FIPS) && FIPS_VERSION3_LT(6,0,0) && \
@@ -168,6 +179,10 @@
 #if defined(WOLFSSL_PSA_ENGINE) && !defined(NO_RSA) && defined(NO_CERTS)
 #error "wolfPSA: RSA needs wolfCrypt's certificate code, which NO_CERTS removes"
 #endif /* WOLFSSL_PSA_ENGINE && !NO_RSA && NO_CERTS */
+
+#if defined(WOLFSSL_PSA_ENGINE) && defined(NO_HMAC)
+#error "wolfPSA: NO_HMAC is not supported: the MAC and key derivation code needs wolfCrypt's HMAC"
+#endif
 
 /* Require init when using TRACK_MEMORY, or hardware crypto engines */
 #if defined(WOLFSSL_PSA_ENGINE) && \
