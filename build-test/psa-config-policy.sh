@@ -151,7 +151,9 @@ check "${new_refused}" ${fips6} ${varmul}
 check pass ${fips6} ${varmul} -DGCM_WORD64
 check "${ghash}" ${fips7} -DGCM_SMALL
 check "${no64}" ${fips7} -DNO_64BIT
-check "${masked}" ${fips7} -DWOLFSSL_FIPS_READY -DGCM_SMALL
+check "${ghash}" ${fips7} -DWOLFSSL_FIPS_READY -DGCM_SMALL
+check "${no64}" ${fips7} -DWOLFSSL_FIPS_READY -DNO_64BIT
+check "${masked}" ${fips7} -DWOLFSSL_FIPS_DEV -DGCM_SMALL
 check "${masked_no64}" ${fips7} -DWOLFSSL_FIPS_DEV -DNO_64BIT
 check "the AES backend is not constant time" ${fips6} ${nobs} ${hwaes}
 check "the RISC-V assembly" ${fips5} ${nobs} -DWOLFSSL_RISCV_ASM \

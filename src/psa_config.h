@@ -125,12 +125,11 @@
 #error "wolfPSA: the AES backend is not constant time: the T-table core's timing depends on the key and data. Select WC_AES_BITSLICED (constant time, larger Aes) or WOLFSSL_AES_TOUCH_LINES (constant time, slower), or define WOLFPSA_AES_FAST to trade the timing leak for speed."
 #endif
 
-/* GCM_SMALL and GCM_WORD32 are masked after wolfSSL 5.9.4. FIPS ready and dev
- * build the tree's aes.c, FIPS modules their own. */
+/* GCM_SMALL and GCM_WORD32 are masked after wolfSSL 5.9.4. FIPS dev builds the
+ * tree's aes.c, but WOLFSSL_FIPS_READY is also set for the v7 module. */
 #undef WOLFPSA_GHASH_MASKED
 #if defined(WC_AES_GCM_GMULT_CACHE_RESIST) && \
-    (!defined(HAVE_FIPS) || defined(WOLFSSL_FIPS_READY) || \
-     defined(WOLFSSL_FIPS_DEV))
+    (!defined(HAVE_FIPS) || defined(WOLFSSL_FIPS_DEV))
     #define WOLFPSA_GHASH_MASKED
 #endif
 
@@ -143,9 +142,9 @@
 #error "wolfPSA: GHASH is not constant time: GCM_INT_MUL depends on the CPU's multiply, whose timing may depend on the data on this CPU (WC_GCM_MUL_VAR_TIME). Leave the GCM method unset or define GCM_WORD64 for a masked GHASH without multiplies, or define WOLFPSA_AES_FAST to trade the timing leak for speed."
 #elif !defined(WOLFPSA_GHASH_MASKED) && \
     (defined(GCM_SMALL) || defined(GCM_WORD32))
-#error "wolfPSA: GHASH is not constant time: GCM_SMALL and GCM_WORD32 branch on the hash key in wolfSSL up to 5.9.4 and in FIPS modules, and are accepted only in later wolfSSL outside FIPS or in FIPS ready or dev, with wolfSSL's cache resistance on (WC_AES_GCM_GMULT_CACHE_RESIST). Define GCM_WORD64 instead for the masked multiply, or define WOLFPSA_AES_FAST to trade the timing leak for speed."
+#error "wolfPSA: GHASH is not constant time: GCM_SMALL and GCM_WORD32 branch on the hash key in wolfSSL up to 5.9.4 and in FIPS modules, and are accepted only in later wolfSSL outside FIPS or in FIPS dev, with wolfSSL's cache resistance on (WC_AES_GCM_GMULT_CACHE_RESIST). Define GCM_WORD64 instead for the masked multiply, or define WOLFPSA_AES_FAST to trade the timing leak for speed."
 #elif !defined(WOLFPSA_GHASH_MASKED) && !defined(WORD64_AVAILABLE)
-#error "wolfPSA: GHASH is not constant time without a 64-bit type in wolfSSL up to 5.9.4, in FIPS modules and with wolfSSL's cache resistance off: WORD64_AVAILABLE is off (NO_64BIT, or a 16-bit CPU), so wolfCrypt uses a multiply that branches on the hash key. Remove NO_64BIT, or define WOLFPSA_AES_FAST to trade the timing leak for speed."
+#error "wolfPSA: GHASH is not constant time without a 64-bit type in wolfSSL up to 5.9.4, in FIPS builds other than dev and with wolfSSL's cache resistance off: WORD64_AVAILABLE is off (NO_64BIT, or a 16-bit CPU), so wolfCrypt uses a multiply that branches on the hash key. Remove NO_64BIT, or define WOLFPSA_AES_FAST to trade the timing leak for speed."
 #elif defined(HAVE_FIPS) && FIPS_VERSION3_LT(5,0,0)
 #error "wolfPSA: GHASH in FIPS v2 is not constant time. Define WOLFPSA_AES_FAST to trade the timing leak for speed."
 #elif defined(HAVE_FIPS) && FIPS_VERSION3_LT(6,0,0) && \

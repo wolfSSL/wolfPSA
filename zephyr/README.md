@@ -92,8 +92,8 @@ config, wolfPSA's Kconfig turns both on; a settings file must set them itself:
   check unless `WOLFPSA_AES_FAST` is set, as does `GCM_INT_MUL` on a CPU whose
   multiply may not be constant time, such as RISC-V without Zkt. `GCM_SMALL`,
   `GCM_WORD32` and a build without a 64-bit type fail it with wolfSSL up to
-  5.9.4, with FIPS modules other than FIPS ready and dev, and with wolfSSL's
-  cache resistance off (`WC_NO_CACHE_RESISTANT` or
+  5.9.4, with FIPS builds other than FIPS dev, and with wolfSSL's cache
+  resistance off (`WC_NO_CACHE_RESISTANT` or
   `AES_GCM_GMULT_NO_CACHE_RESIST`). The wolfSSL 5.9.4 module always sets
   `GCM_SMALL`, so there a build needs a settings file or `WOLFPSA_AES_FAST`. The
   Arm symmetric assembly (`CONFIG_WOLFCRYPT_ARM_SYMMETRIC_ASM`, which
