@@ -426,6 +426,25 @@ static size_t ReadFile(const char* file, unsigned char* buf, size_t size)
     return len;
 }
 
+/* A private key that does not match the public key in its own DER */
+static void CheckPairEccPoint(void)
+{
+    unsigned char der[256];
+    size_t len = ReadFile("ec_256_prv.der", der, sizeof(der));
+    mbedtls_pk_context pub;
+    mbedtls_pk_context prv;
+
+    mbedtls_pk_init(&pub);
+    mbedtls_pk_init(&prv);
+    der[7] ^= 1; /* The first byte of the private key */
+    Check(len > 0 && mbedtls_pk_parse_public_keyfile(&pub, EC_PUB) == 0 &&
+        mbedtls_pk_parse_key(&prv, der, len, NULL, 0) == 0 &&
+        mbedtls_pk_check_pair(&pub, &prv) == MISMATCH,
+        "check_pair EC key with another public key");
+    mbedtls_pk_free(&pub);
+    mbedtls_pk_free(&prv);
+}
+
 #if defined(TEST_MLDSA) && !defined(WOLFSSL_NO_ML_DSA_44)
 /* ML-DSA keys are not used through PSA, and private keys are not written */
 static void MlDsaUnused(void)
@@ -904,6 +923,7 @@ int main(void)
 #if defined(MBEDTLS_PK_WRITE_C)
     CheckPair();
 #endif /* MBEDTLS_PK_WRITE_C */
+    CheckPairEccPoint();
 #if defined(TEST_MLDSA) && !defined(WOLFSSL_NO_ML_DSA_44)
     MlDsaUnused();
     MlDsaDer();
