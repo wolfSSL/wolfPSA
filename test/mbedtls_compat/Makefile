@@ -238,6 +238,21 @@ EEPP_DIR := $(BUILD_DIR)/eepp
 EEPP_STAMP := $(EEPP_DIR).stamp
 EEPP_TESTS := $(EEPP_DIR)/eepp/bin/unit_tests/eepp-unit_tests
 
+# mongoose's unit tests on its Mbed TLS backend, built for the 4.x API and,
+# with WOLFPSA_MBEDTLS_3, for the 3.6 API. The options of its own Makefile, no
+# IPv6 as in its CI, and a local MQTT broker. NO_ABORT: run all tests after a
+# failure. NO_SNTP_CHECK: SNTP has no TLS, and needs public servers.
+MONGOOSE_URL := https://github.com/cesanta/mongoose.git
+MONGOOSE_REF := 7.24
+MONGOOSE := $(BUILD_DIR)/mongoose
+MONGOOSE_SRC := $(MONGOOSE)/src
+MONGOOSE_STAMP := $(MONGOOSE_SRC)-$(MONGOOSE_REF)
+MONGOOSE_TESTS := $(addprefix $(MONGOOSE)/,mbedtls4/unit_test \
+	mbedtls3/unit_test)
+MONGOOSE_OPTS := -DMG_TLS=MG_TLS_MBED -DMG_ENABLE_LINES -DMG_ENABLE_SSI=1 \
+	-DMG_ENABLE_ASSERT=1 -DMG_ENABLE_IPV6=0 -DMG_ENABLE_MDASH=1 \
+	-DMQTT_LOCALHOST -DNO_SNTP_CHECK -DNO_ABORT
+
 # $(call run_suite,title,check.py options) runs the suite $< from the clone's
 # tests/, for the .data's ../framework/data_files paths. check.py compares
 # each case with cases.txt, and the exit status with the outcomes.
@@ -292,7 +307,8 @@ export ASAN_OPTIONS := $(if $(ASAN_OPTIONS),$(ASAN_OPTIONS):)$(ASAN_LINK_ORDER)
 export PYTHONDONTWRITEBYTECODE := 1
 
 .PHONY: test unit programs suite suite-ref suite-patch freertos libgit2 \
-	curl ixwebsocket openldap gauche eepp data-check wolfssl-check FORCE
+	curl ixwebsocket openldap gauche eepp mongoose data-check \
+	wolfssl-check FORCE
 
 # Everything that tests wolfPSA
 test: unit programs suite
@@ -352,6 +368,10 @@ gauche: $(GAUCHE_DONE)
 # eepp's TLS tests against openssl s_server on localhost
 eepp: $(EEPP_TESTS)
 	sh $(EEPP)/run.sh $(EEPP_DIR)
+
+# mongoose's unit tests for each API, need mosquitto and curl
+mongoose: $(MONGOOSE_TESTS)
+	sh $(CURDIR)/mongoose/run.sh $(MONGOOSE)
 
 # Saves the clone's changes to mbedtls.patch, below its license lines. A
 # clone that only unit or programs used has none.
@@ -591,6 +611,21 @@ $(EEPP_TESTS): $(EEPP_STAMP) $(EEPP)/build.sh $(WOLFPSA_SHLIB)
 		CXXFLAGS="$(SANITIZE_FLAGS)" LDFLAGS="$(WOLFPSA_LDFLAGS)" \
 		sh $(EEPP)/build.sh $(EEPP_DIR) $(WOLFPSA_SHLIB)
 	touch $@
+
+# packed_fs.c has the files the tests serve. CFLAGS for the tool that makes it.
+$(MONGOOSE_STAMP):
+	$(call clone,$(MONGOOSE_SRC),$(MONGOOSE_URL),$(MONGOOSE_REF))
+	$(MAKE) -C $(MONGOOSE_SRC)/test packed_fs.c CFLAGS=
+	touch $@
+
+.PRECIOUS: $(MONGOOSE_SRC)/%
+$(MONGOOSE_SRC)/%: | $(MONGOOSE_STAMP) ;
+
+$(MONGOOSE)/mbedtls3/unit_test: LAYER_FLAGS += -DWOLFPSA_MBEDTLS_3
+$(MONGOOSE_TESTS): $(addprefix $(MONGOOSE_SRC)/test/,mongoose.c unit_test.c \
+		packed_fs.c) $(MONGOOSE_STAMP) $(WOLFPSA_LIB)
+	@mkdir -p $(@D)
+	$(call link,$(LAYER_FLAGS) $(MONGOOSE_OPTS),$(LAYER_LIBS) -pthread)
 
 # configure refuses a clone that is configured in place. autogen.sh only adds
 # files git ignores.
