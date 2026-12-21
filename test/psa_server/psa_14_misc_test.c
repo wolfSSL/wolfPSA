@@ -1131,6 +1131,105 @@ static int test_hash_and_sign_macros(void)
     return 0;
 }
 
+/* Case 19: PAKE algorithm values, and the IS macros true for each */
+static int test_pake_alg_macros(void)
+{
+    enum {
+        JPAKE        = 0x01,
+        SPAKE2P      = 0x02,
+        SPAKE2P_HMAC = 0x04,
+        SPAKE2P_CMAC = 0x08,
+        WPA3_SAE     = 0x10,
+        PAKE         = 0x20
+    };
+    static const struct {
+        psa_algorithm_t alg;
+        psa_algorithm_t value;
+        unsigned int is;
+    } cases[] = {
+        { PSA_ALG_JPAKE(PSA_ALG_SHA_256), 0x0A000109, PAKE | JPAKE },
+        { PSA_ALG_SPAKE2P_HMAC(PSA_ALG_SHA_256), 0x0A000409,
+          PAKE | SPAKE2P | SPAKE2P_HMAC },
+        { PSA_ALG_SPAKE2P_CMAC(PSA_ALG_SHA_256), 0x0A000509,
+          PAKE | SPAKE2P | SPAKE2P_CMAC },
+        { PSA_ALG_SPAKE2P_MATTER, 0x0A000609, PAKE | SPAKE2P },
+        { PSA_ALG_WPA3_SAE_FIXED(PSA_ALG_SHA_256), 0x0A000809,
+          PAKE | WPA3_SAE },
+        { PSA_ALG_WPA3_SAE_GDH(PSA_ALG_SHA_384), 0x0A00090A,
+          PAKE | WPA3_SAE },
+        { PSA_ALG_WPA3_SAE_H2E(PSA_ALG_SHA_256), 0x08800409, 0 },
+        { PSA_ALG_SHA_256, 0x02000009, 0 },
+    };
+    size_t i;
+
+    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        const psa_algorithm_t alg = cases[i].alg;
+        const unsigned int is =
+            (PSA_ALG_IS_JPAKE(alg) ? JPAKE : 0) |
+            (PSA_ALG_IS_SPAKE2P(alg) ? SPAKE2P : 0) |
+            (PSA_ALG_IS_SPAKE2P_HMAC(alg) ? SPAKE2P_HMAC : 0) |
+            (PSA_ALG_IS_SPAKE2P_CMAC(alg) ? SPAKE2P_CMAC : 0) |
+            (PSA_ALG_IS_WPA3_SAE(alg) ? WPA3_SAE : 0) |
+            (PSA_ALG_IS_PAKE(alg) ? PAKE : 0);
+
+        if (alg != cases[i].value || is != cases[i].is) {
+            printf("FAIL PAKE alg=0x%08x expected=0x%08x is=0x%02x "
+                   "expected=0x%02x\n", (unsigned)alg,
+                   (unsigned)cases[i].value, is, cases[i].is);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* Case 20: SPAKE2+ key type values, distinct from ECC and DH key types */
+static int test_spake2p_key_type_macros(void)
+{
+    static const struct {
+        psa_key_type_t type;
+        psa_key_type_t value;
+        int is_spake2p;
+        psa_ecc_family_t family;
+    } cases[] = {
+        { PSA_KEY_TYPE_SPAKE2P_KEY_PAIR(PSA_ECC_FAMILY_SECP_R1), 0x7412, 1,
+          PSA_ECC_FAMILY_SECP_R1 },
+        { PSA_KEY_TYPE_SPAKE2P_PUBLIC_KEY(PSA_ECC_FAMILY_SECP_R1), 0x4412, 1,
+          PSA_ECC_FAMILY_SECP_R1 },
+        { PSA_KEY_TYPE_SPAKE2P_KEY_PAIR(PSA_ECC_FAMILY_TWISTED_EDWARDS),
+          0x7442, 1, PSA_ECC_FAMILY_TWISTED_EDWARDS },
+        { PSA_KEY_TYPE_SPAKE2P_PUBLIC_KEY(PSA_ECC_FAMILY_TWISTED_EDWARDS),
+          0x4442, 1, PSA_ECC_FAMILY_TWISTED_EDWARDS },
+        { PSA_KEY_TYPE_ECC_KEY_PAIR(PSA_ECC_FAMILY_SECP_R1), 0x7112, 0,
+          PSA_ECC_FAMILY_SECP_R1 },
+        { PSA_KEY_TYPE_ECC_PUBLIC_KEY(PSA_ECC_FAMILY_SECP_R1), 0x4112, 0,
+          PSA_ECC_FAMILY_SECP_R1 },
+        { PSA_KEY_TYPE_DH_KEY_PAIR(PSA_DH_FAMILY_RFC7919), 0x7203, 0, 0 },
+        { PSA_KEY_TYPE_DH_PUBLIC_KEY(PSA_DH_FAMILY_RFC7919), 0x4203, 0, 0 },
+    };
+    size_t i;
+
+    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        const psa_key_type_t type = cases[i].type;
+        const int is_spake2p = cases[i].is_spake2p;
+
+        if (type != cases[i].value ||
+            PSA_KEY_TYPE_IS_SPAKE2P(type) != is_spake2p ||
+            PSA_KEY_TYPE_IS_SPAKE2P_KEY_PAIR(type) !=
+                (is_spake2p && PSA_KEY_TYPE_IS_KEY_PAIR(type)) ||
+            PSA_KEY_TYPE_IS_SPAKE2P_PUBLIC_KEY(type) !=
+                (is_spake2p && PSA_KEY_TYPE_IS_PUBLIC_KEY(type)) ||
+            PSA_KEY_TYPE_HAS_ECC_FAMILY(type) != (cases[i].family != 0) ||
+            PSA_KEY_TYPE_ECC_GET_FAMILY(type) != cases[i].family ||
+            (is_spake2p &&
+             PSA_KEY_TYPE_SPAKE2P_GET_FAMILY(type) != cases[i].family)) {
+            printf("FAIL SPAKE2+ key type=0x%04x expected=0x%04x\n",
+                   (unsigned)type, (unsigned)cases[i].value);
+            return 1;
+        }
+    }
+    return 0;
+}
+
 int main(void)
 {
     psa_status_t st;
@@ -1214,6 +1313,14 @@ int main(void)
 
     /* Case 18: PSA_ALG_IS_HASH_AND_SIGN and PSA_ALG_SIGN_GET_HASH */
     if (test_hash_and_sign_macros() != 0)
+        return 1;
+
+    /* Case 19: PAKE algorithm identifiers */
+    if (test_pake_alg_macros() != 0)
+        return 1;
+
+    /* Case 20: SPAKE2+ key types */
+    if (test_spake2p_key_type_macros() != 0)
         return 1;
 
     printf("PSA 1.4 misc test: OK\n");
