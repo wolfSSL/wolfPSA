@@ -84,8 +84,7 @@
     (defined(WOLFSSL_ARMASM_THUMB2) || \
      defined(WOLFSSL_ARMASM_NO_HW_CRYPTO)) && \
     defined(WOLFSSL_AES_TOUCH_LINES) && !defined(HAVE_AESGCM) && \
-    !defined(HAVE_FIPS) && (defined(WOLFSSL_AES_TABLE_SECTION) || \
-    LIBWOLFSSL_VERSION_HEX > 0x05009004)
+    !defined(HAVE_FIPS) && defined(WOLFSSL_AES_TABLE_SECTION)
     #define WOLFPSA_ARM32_TOUCH_LINES_CT
 #endif
 
@@ -182,6 +181,10 @@
 
 #if defined(WOLFSSL_PSA_ENGINE) && defined(NO_HMAC)
 #error "wolfPSA: NO_HMAC is not supported: the MAC and key derivation code needs wolfCrypt's HMAC"
+#endif
+
+#if defined(WOLFPSA_MBEDTLS_COMPAT) && LIBWOLFSSL_VERSION_HEX < 0x05009006
+#error "wolfPSA: MBEDTLS_COMPAT=1 needs wolfSSL 5.9.6 or later"
 #endif
 
 /* Require init when using TRACK_MEMORY, or hardware crypto engines */

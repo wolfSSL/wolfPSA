@@ -587,9 +587,6 @@ Certificate verification:
   SANs only. Mbed TLS also matches a DNS SAN with the same text, or the CN
   of a certificate without SANs. It is not sent as the server name, which
   RFC 6066 does not allow and Mbed TLS does.
-- A DNS SAN with a wildcard in part of its first label, such as `r*` or
-  `r*.example.com`, matches `router` or `router.example.com`. Mbed TLS
-  takes a wildcard only as a whole first label, as in `*.example.com`.
 - A trailing dot in the host name or a DNS SAN is ignored, so `router.`
   matches `router`. Mbed TLS compares the names as they are.
 

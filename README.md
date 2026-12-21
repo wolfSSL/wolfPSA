@@ -75,9 +75,8 @@ master next to this repository:
 git clone https://github.com/wolfSSL/wolfssl ../wolfssl
 ```
 
-`MBEDTLS_COMPAT=1` needs wolfSSL 5.9.6 or later. wolfPSA master is tested
-against wolfSSL master and `v5.9.6-stable`, and the wolfPSA v5.9.4 release
-against wolfSSL `v5.9.4-stable`. To use a wolfSSL tree elsewhere, set
+wolfPSA master needs wolfSSL 5.9.6 or later and is tested against wolfSSL
+master and `v5.9.6-stable`. To use a wolfSSL tree elsewhere, set
 `WOLFSSL_PATH`, for example `make WOLFSSL_PATH=~/src/wolfssl`.
 
 Build with the Mbed TLS API:
