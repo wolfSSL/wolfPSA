@@ -24,11 +24,15 @@
  * framework/data_files in an Mbed TLS checkout. */
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <psa/crypto.h>
 #include <mbedtls/base64.h>
 #include <mbedtls/pem.h>
+
+#include <wolfssl/wolfcrypt/settings.h>
+#include <wolfssl/wolfcrypt/memory.h>
 
 #define CERT_BEGIN "-----BEGIN CERTIFICATE-----"
 #define CERT_END   "-----END CERTIFICATE-----"
@@ -187,6 +191,66 @@ static int WriteBuffer(void)
         mbedtls_pem_write_buffer("^\n", "$\n", NULL, 1, NULL, 0, &olen) ==
             MBEDTLS_ERR_PEM_BAD_INPUT_DATA;
 }
+
+static wolfSSL_Malloc_cb realMalloc;
+static wolfSSL_Free_cb realFree;
+static int failMalloc;
+/* The last allocation, and whether it was all zero when freed */
+static void* allocPtr;
+static size_t allocSz;
+static int allocZeroed;
+
+static void* HookMalloc(size_t size)
+{
+    /* wolfSSL uses malloc() when no allocator is set */
+    allocPtr = failMalloc ? NULL :
+        (realMalloc != NULL) ? realMalloc(size) : malloc(size);
+    allocSz = size;
+    return allocPtr;
+}
+
+static void HookFree(void* ptr)
+{
+    const unsigned char* p = (const unsigned char*)ptr;
+    unsigned char bits = 0;
+    size_t i;
+
+    if (ptr != NULL && ptr == allocPtr) {
+        for (i = 0; i < allocSz; i++) {
+            bits |= p[i];
+        }
+        allocZeroed = (bits == 0);
+    }
+    if (realFree != NULL) {
+        realFree(ptr);
+    }
+    else {
+        free(ptr);
+    }
+}
+
+/* The copy of the DER fails to allocate, and is zeroed when freed */
+static int WriteAlloc(void)
+{
+    static const unsigned char der[] = { 1, 2, 3 };
+    wolfSSL_Realloc_cb realRealloc;
+    unsigned char buf[32];
+    size_t olen = 0;
+    int ok;
+
+    (void)wolfSSL_GetAllocators(&realMalloc, &realFree, &realRealloc);
+    (void)wolfSSL_SetAllocators(HookMalloc, HookFree, realRealloc);
+    failMalloc = 1;
+    ok = mbedtls_pem_write_buffer("^\n", "$\n", der, sizeof(der), buf,
+            sizeof(buf), &olen) == MBEDTLS_ERR_PEM_ALLOC_FAILED;
+    failMalloc = 0;
+    allocZeroed = 0;
+    ok = ok && mbedtls_pem_write_buffer("^\n", "$\n", der, sizeof(der), buf,
+            sizeof(buf), &olen) == 0 &&
+        allocSz == sizeof(der) && allocZeroed;
+    (void)wolfSSL_SetAllocators(realMalloc, realFree, realRealloc);
+    return ok;
+}
 #endif /* MBEDTLS_PEM_WRITE_C */
 
 static int BadInput(void)
@@ -266,6 +330,13 @@ int main(void)
     }
     else {
         printf("FAIL: write length\n");
+        fails++;
+    }
+    if (WriteAlloc()) {
+        printf("PASS: write allocation\n");
+    }
+    else {
+        printf("FAIL: write allocation\n");
         fails++;
     }
 #endif /* MBEDTLS_PEM_WRITE_C */

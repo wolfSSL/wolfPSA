@@ -23,9 +23,11 @@
 #include <mbedtls/constant_time.h>
 #include <mbedtls/platform_util.h>
 
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <unistd.h>
 
 #define WOLFPSA_TEST_PERSISTENT_ID 0x0000a5f0
@@ -157,11 +159,6 @@ static void test_ct_memcmp(void)
         printf("FAIL ct_memcmp: equal buffers\n");
         failures++;
     }
-    /* Reads neither buffer. As an int, this length can be 0. */
-    if (mbedtls_ct_memcmp(a, b, SIZE_MAX / 2 + 1) == 0) {
-        printf("FAIL ct_memcmp: length over INT_MAX\n");
-        failures++;
-    }
     for (i = 0; i < sizeof(a); i++) {
         b[i] ^= 0x80;
         if (mbedtls_ct_memcmp(a, b, sizeof(a)) == 0 ||
@@ -170,6 +167,34 @@ static void test_ct_memcmp(void)
             failures++;
         }
         b[i] ^= 0x80;
+    }
+}
+
+/* Lengths over INT_MAX, on zero pages that are mapped but not written */
+static void test_ct_memcmp_long(void)
+{
+    const size_t n = (size_t)INT_MAX + 2;
+    unsigned char* a = (unsigned char*)mmap(NULL, n, PROT_READ | PROT_WRITE,
+        MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    unsigned char* b = (unsigned char*)mmap(NULL, n, PROT_READ | PROT_WRITE,
+        MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+
+    if (a == MAP_FAILED || b == MAP_FAILED) {
+        printf("SKIP ct_memcmp: mmap failed for %zu bytes\n", n);
+    }
+    else {
+        b[n - 1] = 1;
+        if (mbedtls_ct_memcmp(a, b, n - 1) != 0 ||
+                mbedtls_ct_memcmp(a, b, n) == 0) {
+            printf("FAIL ct_memcmp: length over INT_MAX\n");
+            failures++;
+        }
+    }
+    if (a != MAP_FAILED) {
+        (void)munmap(a, n);
+    }
+    if (b != MAP_FAILED) {
+        (void)munmap(b, n);
     }
 }
 
@@ -192,6 +217,7 @@ int main(void)
     test_svc_key_id();
     test_zeroize();
     test_ct_memcmp();
+    test_ct_memcmp_long();
 
     if (failures != 0) {
         printf("PSA TF-PSA-Crypto extensions test: FAIL (%d)\n", failures);

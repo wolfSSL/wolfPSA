@@ -103,9 +103,19 @@ void mbedtls_platform_zeroize(void *buf, size_t len)
 
 int mbedtls_ct_memcmp(const void* a, const void* b, size_t n)
 {
-    /* Too long for ConstantCompare(): report a difference */
-    return (n > INT_MAX) ? 1 :
-        ConstantCompare((const byte*)a, (const byte*)b, (int)n);
+    const byte* x = (const byte*)a;
+    const byte* y = (const byte*)b;
+    int diff = 0;
+    int len;
+
+    /* ConstantCompare() takes an int length */
+    for (; n > 0; n -= (size_t)len) {
+        len = (n > INT_MAX) ? INT_MAX : (int)n;
+        diff |= ConstantCompare(x, y, len);
+        x += len;
+        y += len;
+    }
+    return diff;
 }
 
 void mbedtls_pk_init(mbedtls_pk_context* ctx)

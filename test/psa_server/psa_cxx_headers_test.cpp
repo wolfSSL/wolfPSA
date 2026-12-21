@@ -95,6 +95,7 @@ int main()
     ok = ok && mbedtls_base64_encode(out, sizeof(out), &len, in,
         sizeof(in)) == 0 && len == 8;
     ok = ok && mbedtls_md_info_from_type(MBEDTLS_MD_SHA256) != NULL;
+    ok = ok && mbedtls_ct_memcmp(in, in, sizeof(in)) == 0;
     (void)psa_initial_attest_get_token_size(
         PSA_INITIAL_ATTEST_CHALLENGE_SIZE_32, &len);
     mbedtls_pk_init(&pk);

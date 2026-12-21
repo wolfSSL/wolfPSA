@@ -93,8 +93,9 @@ of the TF-PSA-Crypto parts that every build has. See
 - TLS needs the X.509 API and wolfSSL's TLS with `HAVE_SNI`: without them,
   for example with `WOLFCRYPT_ONLY`, `MBEDTLS_SSL_TLS_C` is not defined.
   `MBEDTLS_NET_C` needs TLS and wolfSSL's socket I/O (no `WOLFSSL_USER_IO`).
-  `MBEDTLS_PEM_PARSE_C` needs `MBEDTLS_BASE64_C`, which `NO_CODING` turns
-  off, and PEM keys in `mbedtls_pk_parse_key`, which `NO_CERTS` turns off.
+  `MBEDTLS_PEM_PARSE_C` and `MBEDTLS_PEM_WRITE_C` need `MBEDTLS_BASE64_C`,
+  which `NO_CODING` turns off. `MBEDTLS_PEM_PARSE_C` also needs PEM keys in
+  `mbedtls_pk_parse_key`, which `NO_CERTS` turns off.
 - The verify callbacks and `mbedtls_ssl_get_peer_cert` need
   `WOLFSSL_ALWAYS_VERIFY_CB`, and a server build (`MBEDTLS_SSL_SRV_C`) needs
   `WOLFSSL_CERT_SETUP_CB`. wolfPSA's `user_settings.h` defines both. A
@@ -242,7 +243,8 @@ X.509:
   and `mbedtls_x509_crt_profile_default`, `_next`, `_suiteb` and `_none`
 - `mbedtls_oid_get_numeric_string`. Of the `MBEDTLS_OID_*` values,
   `mbedtls/oid.h` has only the attribute types of names, such as
-  `MBEDTLS_OID_AT_CN`, the extended key usages, such as
+  `MBEDTLS_OID_AT_CN`, the certificate extensions, such as
+  `MBEDTLS_OID_BASIC_CONSTRAINTS`, the extended key usages, such as
   `MBEDTLS_OID_SERVER_AUTH`, and the prefixes they are built from, such as
   `MBEDTLS_OID_AT` and `MBEDTLS_OID_KP`. `mbedtls/asn1.h` has
   `MBEDTLS_OID_CMP` and `MBEDTLS_OID_CMP_RAW` to compare them.
@@ -724,7 +726,7 @@ Other:
   limit is wolfCrypt's `WC_PBKDF_DEFAULT_MAX_ITERATIONS` (10000000, as in
   Mbed TLS) or `wc_PBKDF_max_iterations_set()`, which also limits PSA's
   PBKDF2.
-- `MBEDTLS_PEM_WRITE_C` is defined with `MBEDTLS_COMPAT=1` only, but
+- `MBEDTLS_PEM_WRITE_C` needs `MBEDTLS_COMPAT=1`, but
   `mbedtls_pk_write_key_pem` and `mbedtls_pk_write_pubkey_pem` are in every
   build with `MBEDTLS_PK_WRITE_C`.
 - `mbedtls_pk_write_key_der` of an EC public key returns
@@ -854,8 +856,9 @@ runs these against `libwolfpsa.a`. Each is also a target of its own;
 - `mbedtls-compat-unit`: `test/mbedtls_compat/error_test.c` checks
   `mbedtls_strerror`. `x509_crt_test.c`, `pk_test.c` and `pem_test.c` parse
   Mbed TLS's test certificates and keys. `pk_test.c` also writes keys, with
-  the cases of Mbed TLS's pkwrite suite. `x509_crt_test.c` also parses CRLs,
-  and runs the `x509_cert_info` and CRL cases of Mbed TLS's x509parse suite.
+  the cases of Mbed TLS's pkwrite suite, and `pem_test.c` writes PEM.
+  `x509_crt_test.c` also parses CRLs, and runs the `x509_cert_info` and CRL
+  cases of Mbed TLS's x509parse suite.
   `ssl_test.c` checks return codes, verify results and the verify callbacks,
   with CRLs too, client and server in one process. `timing_test.c` checks
   the timers and `mbedtls_ms_time`, and `version_test.c` the version macros

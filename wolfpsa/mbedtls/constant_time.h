@@ -28,7 +28,7 @@
     extern "C" {
 #endif /* __cplusplus */
 
-/* 0 when the n bytes, up to INT_MAX, are the same. Time depends on n only. */
+/* 0 when the n bytes are the same. Time depends on n only. */
 int mbedtls_ct_memcmp(const void* a, const void* b, size_t n);
 
 #ifdef __cplusplus

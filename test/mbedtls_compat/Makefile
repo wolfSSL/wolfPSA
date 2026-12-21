@@ -394,7 +394,8 @@ data-check:
 	fi
 
 # Tests with wolfSSL's headers and options as for libwolfpsa.a
-$(addprefix $(BUILD_DIR)/,x509_crt_test ssl_test mbedtls3_test pk_test): \
+$(addprefix $(BUILD_DIR)/,x509_crt_test ssl_test mbedtls3_test pk_test \
+	pem_test): \
 	LAYER_FLAGS += $(WOLFSSL_FLAGS) -I$(WOLFPSA_PATH) \
 	-DWOLFSSL_CERTS_DIR='"$(WOLFSSL_PATH)/certs"'
 
