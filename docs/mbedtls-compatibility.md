@@ -417,6 +417,9 @@ TLS:
   session's cipher suite and the client offers it. Mbed TLS resumes only when
   it is the suite it would pick for a full handshake. A server looks up only
   session IDs of 32 bytes, the length Mbed TLS and wolfSSL servers send.
+- A client whose config no longer has the session's cipher suite may send
+  no session ID, so the server's cache is not checked. Mbed TLS sends the
+  ID and the server falls back to a full handshake.
 - The stock cache keeps each session as `mbedtls_ssl_session_save` writes
   it. When full, it replaces the entry set longest ago; Mbed TLS replaces
   the one with the oldest time, in seconds, which can differ for entries

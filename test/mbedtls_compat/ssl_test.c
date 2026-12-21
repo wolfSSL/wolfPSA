@@ -4652,7 +4652,9 @@ static int CacheSuiteChanged(Peer* p)
     }
     if (ok) {
         mbedtls_ssl_conf_ciphersuites(&p->conf, after);
-        ok = Reconnect(&session) == 0 && c.gets == 1 && c.found &&
+        /* The client may drop a session for a suite it no longer offers */
+        ok = Reconnect(&session) == 0 &&
+            ((c.gets == 1 && c.found) || (p == &cli && c.gets == 0)) &&
             mbedtls_ssl_get_ciphersuite_id_from_ssl(&srv.ssl) == after[0];
     }
     mbedtls_ssl_session_free(&session);
