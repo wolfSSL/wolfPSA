@@ -30,9 +30,7 @@
 
 /* NO_PWDBASED removes PBKDF2. Keep in sync with tools/psa_want_probe.c. */
 #if defined(HAVE_PBKDF2) && !defined(NO_PWDBASED)
-    #ifndef NO_HMAC
-        #define WOLFPSA_PBKDF2_HMAC
-    #endif
+    #define WOLFPSA_PBKDF2_HMAC
     #if defined(WOLFSSL_CMAC) && !defined(NO_AES)
         #define WOLFPSA_PBKDF2_CMAC
     #endif
@@ -40,7 +38,7 @@
 #if defined(WOLFPSA_PBKDF2_HMAC) || defined(WOLFPSA_PBKDF2_CMAC)
     #define WOLFPSA_PBKDF2
 #endif
-#if defined(WOLFSSL_HAVE_PRF) && !defined(NO_HMAC)
+#ifdef WOLFSSL_HAVE_PRF
     #define WOLFPSA_TLS12_PRF
 #endif
 
@@ -577,7 +575,7 @@ psa_status_t psa_key_derivation_setup(psa_key_derivation_operation_t *operation,
         return PSA_ERROR_NOT_SUPPORTED;
     }
 
-#if !defined(HAVE_HKDF) || defined(NO_HMAC)
+#ifndef HAVE_HKDF
     if (PSA_ALG_IS_ANY_HKDF(kdf_alg)) {
         return PSA_ERROR_NOT_SUPPORTED;
     }
@@ -1116,7 +1114,7 @@ static psa_status_t wolfpsa_kdf_hkdf(wolfpsa_kdf_ctx_t *ctx,
                                      uint8_t *output,
                                      size_t output_length)
 {
-#if !defined(HAVE_HKDF) || defined(NO_HMAC)
+#ifndef HAVE_HKDF
     (void)ctx;
     (void)output;
     (void)output_length;
@@ -1232,7 +1230,7 @@ static psa_status_t wolfpsa_kdf_hkdf(wolfpsa_kdf_ctx_t *ctx,
 
 /* Async HMAC and the HKDF crypto callback need wc_HKDF_Expand_ex, so those
  * builds keep the cached path. */
-#if defined(HAVE_HKDF) && !defined(NO_HMAC) && !defined(WOLF_CRYPTO_CB) && \
+#if defined(HAVE_HKDF) && !defined(WOLF_CRYPTO_CB) && \
     !(defined(WOLFSSL_ASYNC_CRYPT) && defined(WC_ASYNC_ENABLE_HMAC))
 #define WOLFPSA_HKDF_STREAM
 /* Next output_length bytes of HKDF-Expand: T(i) = HMAC(PRK, T(i-1)|info|i).
@@ -1670,12 +1668,6 @@ static psa_status_t wolfpsa_kdf_sp800_108_hmac(wolfpsa_kdf_ctx_t *ctx,
                                                uint8_t *output,
                                                size_t output_length)
 {
-#if defined(NO_HMAC)
-    (void)ctx;
-    (void)output;
-    (void)output_length;
-    return PSA_ERROR_NOT_SUPPORTED;
-#else
     int hash_type;
     int hmac_len;
     uint32_t L_bits_hi;
@@ -1797,7 +1789,6 @@ hmac_cleanup:
     }
     wc_ForceZero(block, sizeof(block));
     return status;
-#endif /* NO_HMAC */
 }
 #endif /* WOLFPSA_SP800_108_HMAC */
 

@@ -44,9 +44,8 @@
     (!defined(WOLFPSA_WANT_GATED) || defined(PSA_WANT_ALG_CCM_STAR_NO_TAG))
     #define WOLFPSA_CCM_STAR
 #endif
-#if !defined(NO_HMAC) && \
-    (!defined(WOLFPSA_WANT_GATED) || \
-     defined(PSA_WANT_ALG_SP800_108_COUNTER_HMAC))
+#if !defined(WOLFPSA_WANT_GATED) || \
+    defined(PSA_WANT_ALG_SP800_108_COUNTER_HMAC)
     #define WOLFPSA_SP800_108_HMAC
 #endif
 #if defined(WOLFSSL_CMAC) && !defined(NO_AES) && \
