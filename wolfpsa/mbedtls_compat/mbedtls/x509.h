@@ -106,6 +106,7 @@ typedef mbedtls_asn1_buf mbedtls_x509_buf;
 #define MBEDTLS_X509_EXT_FRESHEST_CRL              (1 << 14)
 #define MBEDTLS_X509_EXT_NS_CERT_TYPE              (1 << 16)
 
+#define MBEDTLS_X509_SAN_NONE                         -1
 #define MBEDTLS_X509_SAN_OTHER_NAME                   0
 #define MBEDTLS_X509_SAN_RFC822_NAME                  1
 #define MBEDTLS_X509_SAN_DNS_NAME                     2

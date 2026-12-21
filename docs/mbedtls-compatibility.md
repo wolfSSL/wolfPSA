@@ -395,10 +395,11 @@ TLS:
   callback.
 - A second `mbedtls_ssl_conf_own_cert` replaces the first. Mbed TLS keeps
   both and picks one for each handshake.
-- A host name that wolfSSL does not take as a DNS name, such as `my_host`
-  or `12345`, fails with `MBEDTLS_ERR_SSL_BAD_INPUT_DATA` from
-  `mbedtls_ssl_set_hostname`, or from `mbedtls_ssl_setup` when set before
-  it. Mbed TLS takes any name of up to 255 characters.
+- A host name that wolfSSL does not take as a DNS name, such as `my_host`,
+  `12345` or the URI `sip:voip.example.com`, fails with
+  `MBEDTLS_ERR_SSL_BAD_INPUT_DATA` from `mbedtls_ssl_set_hostname`, or from
+  `mbedtls_ssl_setup` when set before it. Mbed TLS takes any name of up to
+  255 characters, and matches a URI exactly against the URI SANs.
 - `mbedtls_ssl_set_hostname` during a handshake applies from the next
   `mbedtls_ssl_session_reset`. Mbed TLS uses the new name for the rest of
   that handshake.
@@ -641,8 +642,6 @@ X.509:
   test certificates and CRLs have such salts.
 - wolfSSL parses some certificates differently. For example, it rejects a
   pathlen above `WOLFSSL_MAX_PATH_LEN` and accepts spaces in PEM.
-- An empty authority key identifier is accepted, as in Mbed TLS since 4.3.0
-  and 3.6.8.
 
 Other:
 
@@ -665,6 +664,10 @@ Other:
   `MBEDTLS_ERR_PK_PASSWORD_MISMATCH`. It decrypts PKCS #12 PBE keys, as
   Mbed TLS 3.6 does, where TF-PSA-Crypto 1.x returns
   `MBEDTLS_ERR_PK_FEATURE_UNAVAILABLE`.
+- `MBEDTLS_PK_DECRYPT_MAX_ITERATIONS` is not used. The PBKDF2 iteration
+  limit is wolfCrypt's `WC_PBKDF_DEFAULT_MAX_ITERATIONS` (10000000, as in
+  Mbed TLS) or `wc_PBKDF_max_iterations_set()`, which also limits PSA's
+  PBKDF2.
 - `MBEDTLS_PEM_WRITE_C` is not defined, as there is no
   `mbedtls_pem_write_buffer`, but `mbedtls_pk_write_key_pem` and
   `mbedtls_pk_write_pubkey_pem` are there with `MBEDTLS_PK_WRITE_C`.
