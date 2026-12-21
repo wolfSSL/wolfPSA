@@ -1127,8 +1127,8 @@ static void MbedCacheRemoveCb(WOLFSSL_CTX* ctx, WOLFSSL_SESSION* session)
 #define MBED_TICKET_OUT_SZ  (WOLFSSL_TICKET_NAME_SZ - MBED_TICKET_HDR_SZ + \
     WOLFSSL_TICKET_IV_SZ - MBED_TICKET_MARK_SZ + \
     WOLFSSL_TICKET_MAC_SZ - MBED_TICKET_MARK_SZ)
-/* RFC 8446 4.6.1: 7 days */
-#define MBED_TICKET_MAX_LIFETIME 604800
+/* RFC 8446 4.6.1: 7 days, in seconds */
+#define MBED_TICKET_MAX_LIFETIME (7 * 24 * 60 * 60)
 /* wolfSSL's TLS 1.3 ticket nonce is one byte */
 #define MBED_TICKET_MAX_COUNT 256
 
@@ -1201,6 +1201,7 @@ static int MbedTicketWrite(mbedtls_ssl_context* s, byte* keyName, byte* iv,
     s->ticket_ret = 0;
     buf = (byte*)XMALLOC(room, NULL, DYNAMIC_TYPE_TMP_BUFFER);
     if (buf == NULL) {
+        s->ticket_ret = MBEDTLS_ERR_SSL_ALLOC_FAILED;
         return WOLFSSL_TICKET_RET_FATAL;
     }
     mbedtls_ssl_session_init(&session);
@@ -1220,13 +1221,12 @@ static int MbedTicketWrite(mbedtls_ssl_context* s, byte* keyName, byte* iv,
             lifetime > MBED_TICKET_MAX_LIFETIME) {
         ret = MBEDTLS_ERR_SSL_BAD_INPUT_DATA;
     }
-    if (ret == 0) {
-        MbedTicketHint(s, lifetime);
-    }
-    else {
+    if (ret != 0) {
         tlen = 0;
     }
     if (ret == 0 || !IsAtLeastTLSv1_3(s->ssl->version)) {
+        /* As in Mbed TLS, also for a TLS 1.2 ticket that failed */
+        MbedTicketHint(s, lifetime);
         keyName[0] = MBED_TICKET_MARK;
         c16toa((word16)tlen, keyName + MBED_TICKET_MARK_SZ);
         iv[0] = MBED_TICKET_MARK;
@@ -1270,11 +1270,18 @@ static int MbedTicketParse(mbedtls_ssl_context* s, byte* keyName, byte* iv,
     MbedTicketParts(parts, keyName, iv, ticket, (word32)inLen, mac);
     MbedTicketCopy(parts, buf, tlen, 0);
     mbedtls_ssl_session_init(&session);
+    /* wolfSSL may resume any ticket that parsed: all need one verify result */
     if (conf->f_ticket_parse(conf->p_ticket, &session, buf, tlen) == 0 &&
             session.ticket_state_len >= WOLFSSL_INTERNAL_TICKET_LEN &&
-            session.ticket_state_len <= (size_t)inLen) {
+            session.ticket_state_len <= (size_t)inLen &&
+            (!s->session_cached ||
+                session.verify_result == s->session_verify)) {
         XMEMCPY(ticket, session.ticket_state, session.ticket_state_len);
         *outLen = (int)session.ticket_state_len;
+        /* As in Mbed TLS, the callbacks limit a TLS 1.2 ticket's age */
+        if (!IsAtLeastTLSv1_3(s->ssl->version)) {
+            c32toa(LowResTimer(), ((InternalTicket*)ticket)->timestamp);
+        }
         s->session_cached = 1;
         s->session_verify = session.verify_result;
         ret = WOLFSSL_TICKET_RET_OK;
@@ -1298,8 +1305,7 @@ static int MbedTicketEncCb(WOLFSSL* ssl,
         MbedTicketParse(s, keyName, iv, mac, ticket, inLen, outLen);
 }
 
-/* As in Mbed TLS, a server sends tickets only with both callbacks, which
- * decide how long a ticket lasts. wolfSSL's own limit is RFC 8446's. */
+/* The config's ticket callbacks, which decide how long a ticket lasts */
 static int MbedServerTickets(mbedtls_ssl_context* ssl)
 {
     const mbedtls_ssl_config* conf = ssl->conf;
@@ -1308,23 +1314,28 @@ static int MbedServerTickets(mbedtls_ssl_context* ssl)
     /* See MbedNegotiate() */
     ssl->ssl->options.maxTicketTls13 = 0;
 #endif /* WOLFSSL_TLS13 */
+    /* As in Mbed TLS, TLS 1.3 tickets need f_ticket_write, TLS 1.2 both */
     if (conf->f_ticket_write == NULL || conf->f_ticket_parse == NULL) {
         (void)wolfSSL_NoTicketTLSv12(ssl->ssl);
+    }
+    if (conf->f_ticket_write == NULL) {
         return 0;
     }
     if (conf->new_session_tickets > MBED_TICKET_MAX_COUNT) {
         return MBEDTLS_ERR_SSL_FEATURE_UNAVAILABLE;
     }
     ssl->tickets_left = conf->new_session_tickets;
+    /* RFC 8446's limit for TLS 1.3, see MbedTicketParse() for TLS 1.2 */
     (void)wolfSSL_set_timeout(ssl->ssl, MBED_TICKET_MAX_LIFETIME);
 #ifndef NO_WOLFSSL_CLIENT
     /* As in Mbed TLS, a rejected TLS 1.2 ticket gets a new one. wolfSSL
      * sends it only with the extension set. */
-    return MbedRet(wolfSSL_UseSessionTicket(ssl->ssl),
-        MBEDTLS_ERR_SSL_ALLOC_FAILED);
-#else
-    return 0;
+    if (conf->f_ticket_parse != NULL) {
+        return MbedRet(wolfSSL_UseSessionTicket(ssl->ssl),
+            MBEDTLS_ERR_SSL_ALLOC_FAILED);
+    }
 #endif /* !NO_WOLFSSL_CLIENT */
+    return 0;
 }
 #endif /* MBEDTLS_SSL_TICKET_C */
 

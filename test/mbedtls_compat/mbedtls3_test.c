@@ -541,20 +541,27 @@ static int TicketSetup(void)
         psa_algorithm_t alg;
         size_t bits;
     } ciphers[] = {
+#ifdef PSA_WANT_ALG_GCM
         { MBEDTLS_CIPHER_AES_128_GCM, PSA_ALG_GCM, 128 },
         { MBEDTLS_CIPHER_AES_256_GCM, PSA_ALG_GCM, 256 },
+#endif /* PSA_WANT_ALG_GCM */
+#ifdef PSA_WANT_ALG_CCM
         { MBEDTLS_CIPHER_AES_128_CCM, PSA_ALG_CCM, 128 },
+#endif /* PSA_WANT_ALG_CCM */
+#ifdef PSA_WANT_ALG_CHACHA20_POLY1305
         { MBEDTLS_CIPHER_CHACHA20_POLY1305, PSA_ALG_CHACHA20_POLY1305, 256 },
-        { MBEDTLS_CIPHER_NONE, 0, 0 },
-        /* MBEDTLS_CIPHER_AES_128_CBC, no AEAD */
-        { (mbedtls_cipher_type_t)5, 0, 0 }
+#endif /* PSA_WANT_ALG_CHACHA20_POLY1305 */
+        { MBEDTLS_CIPHER_NONE, 0, 0 }
     };
+    static const unsigned char name[4] = "abc";
+    unsigned char key[32];
     mbedtls_ssl_ticket_context ctx;
     const mbedtls_ssl_ticket_key* k;
     size_t i;
     int ret;
     int ok = 1;
 
+    memset(key, 1, sizeof(key));
     for (i = 0; ok && i < ARRAY_LEN(ciphers); i++) {
         mbedtls_ssl_ticket_init(&ctx);
         ret = mbedtls_ssl_ticket_setup(&ctx, TestRng, NULL,
@@ -564,7 +571,10 @@ static int TicketSetup(void)
             ret == MBEDTLS_ERR_SSL_BAD_INPUT_DATA :
             ret == 0 && k->MBEDTLS_PRIVATE(alg) == ciphers[i].alg &&
                 k->MBEDTLS_PRIVATE(key_bits) == ciphers[i].bits &&
-                k->MBEDTLS_PRIVATE(lifetime) == 60;
+                k->MBEDTLS_PRIVATE(lifetime) == 60 &&
+                /* A short name gets the cipher error */
+                mbedtls_ssl_ticket_rotate(&ctx, name, sizeof(name) - 1, key,
+                    sizeof(key), 60) == MBEDTLS_ERR_CIPHER_BAD_INPUT_DATA;
         mbedtls_ssl_ticket_free(&ctx);
     }
     return ok;

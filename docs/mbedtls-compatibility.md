@@ -192,12 +192,13 @@ TLS:
   `mbedtls_ssl_session_get_ticket_creation_time`, and with
   `MBEDTLS_SSL_TICKET_C` the stock callbacks of `mbedtls/ssl_ticket.h`
   (`mbedtls_ssl_ticket_*`: init, setup, rotate, write, parse, free), with a
-  PSA key for AES-GCM, AES-CCM or ChaCha20-Poly1305. As in Mbed TLS, a
-  server sends tickets only with both callbacks, which get the server's
-  session to save and load, so an application's own callbacks, such as
-  ones around the stock ones, work too. The callbacks decide how long a
-  ticket lasts, a resumed session has the verify result of the handshake it
-  came from, and a TLS 1.3 server sends
+  PSA key for AES-GCM, AES-CCM or ChaCha20-Poly1305. As in Mbed TLS, a TLS
+  1.3 server sends tickets with `f_ticket_write`, and a TLS 1.2 one only
+  with `f_ticket_parse` too. The callbacks get the server's session to save
+  and load, so an application's own callbacks, such as ones around the
+  stock ones, work too. The callbacks decide how long a ticket lasts, a
+  resumed session has the verify result of the handshake it came from, and
+  a TLS 1.3 server sends
   `MBEDTLS_SSL_TLS1_3_DEFAULT_NEW_SESSION_TICKETS` (1) tickets after a full
   handshake and one after a resumed one.
 - The server's session cache, with `MBEDTLS_SSL_CACHE_C`:
@@ -274,9 +275,11 @@ Mbed TLS 3.6, with `WOLFPSA_MBEDTLS_3`:
 - `mbedtls_ssl_ticket_setup` with `f_rng`, `p_rng` and a cipher:
   `MBEDTLS_CIPHER_AES_128_GCM`, `_192_GCM`, `_256_GCM`, `_128_CCM`,
   `_192_CCM`, `_256_CCM` or `MBEDTLS_CIPHER_CHACHA20_POLY1305`, which
-  `mbedtls/ssl_ticket.h` defines. Others return
+  `mbedtls/cipher.h` defines. Others return
   `MBEDTLS_ERR_SSL_BAD_INPUT_DATA`. The keys and IVs come from the PSA RNG,
-  not `f_rng`.
+  not `f_rng`. `mbedtls_ssl_ticket_rotate` returns
+  `MBEDTLS_ERR_CIPHER_BAD_INPUT_DATA`, also in `mbedtls/cipher.h`, for a
+  short name or key.
 - `mbedtls_ctr_drbg_*`: init, free, seed, random, reseed,
   set_prediction_resistance, on wolfCrypt's RNG
 - `mbedtls_entropy_*`: init, free, add_source, func
@@ -473,6 +476,9 @@ TLS:
 - A TLS 1.2 server with tickets does not resume a cached session for a
   client that asks for a ticket: the server makes a full handshake and
   sends a ticket. Mbed TLS resumes the session from the cache.
+- Of the tickets a TLS 1.3 client offers, the server takes only those with
+  the verify result of the first that parses, since wolfSSL may resume any
+  that parsed. Mbed TLS resumes the first that it can.
 - A TLS 1.3 client keeps each ticket, even when `mbedtls_ssl_read` does not
   return it (the Mbed TLS 3.6 default), so a session from
   `mbedtls_ssl_get_session` after a ticket arrived resumes with it. Mbed TLS

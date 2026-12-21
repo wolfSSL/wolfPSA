@@ -35,6 +35,9 @@
 #if defined(MBEDTLS_THREADING_C)
     #include "mbedtls/threading.h"
 #endif /* MBEDTLS_THREADING_C */
+#ifdef WOLFPSA_MBEDTLS_3
+    #include "mbedtls/cipher.h"
+#endif /* WOLFPSA_MBEDTLS_3 */
 
 #ifdef __cplusplus
     extern "C" {
@@ -77,18 +80,6 @@ mbedtls_ssl_ticket_parse_t mbedtls_ssl_ticket_parse;
 void mbedtls_ssl_ticket_free(mbedtls_ssl_ticket_context* ctx);
 
 #ifdef WOLFPSA_MBEDTLS_3
-/* The AEAD ciphers of 3.6's mbedtls_cipher_type_t that tickets take */
-typedef enum {
-    MBEDTLS_CIPHER_NONE = 0,
-    MBEDTLS_CIPHER_AES_128_GCM = 14,
-    MBEDTLS_CIPHER_AES_192_GCM = 15,
-    MBEDTLS_CIPHER_AES_256_GCM = 16,
-    MBEDTLS_CIPHER_AES_128_CCM = 38,
-    MBEDTLS_CIPHER_AES_192_CCM = 39,
-    MBEDTLS_CIPHER_AES_256_CCM = 40,
-    MBEDTLS_CIPHER_CHACHA20_POLY1305 = 77
-} mbedtls_cipher_type_t;
-
 /* 3.6 takes an RNG and a cipher. Keys and IVs come from the PSA RNG. */
 static inline int wolfPSA_MbedSslTicketSetup(mbedtls_ssl_ticket_context* ctx,
     mbedtls_f_rng_t* f_rng, void* p_rng, mbedtls_cipher_type_t cipher,
