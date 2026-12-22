@@ -34,7 +34,7 @@ LAYER_SHIM_LIBS := $(addprefix $(LAYER_SHIM)/lib, \
 # Mbed TLS 4.x: MBEDTLS_PATH, or by default a shallow clone of MBEDTLS_REF,
 # the release in MBEDTLS_VERSION_STRING
 MBEDTLS_URL := https://github.com/Mbed-TLS/mbedtls.git
-MBEDTLS_REF := mbedtls-4.2.0
+MBEDTLS_REF := mbedtls-4.3.0
 MBEDTLS_CLONE := $(BUILD_DIR)/mbedtls
 MBEDTLS_PATH ?= $(MBEDTLS_CLONE)
 # Named with the ref, so a new MBEDTLS_REF clones again

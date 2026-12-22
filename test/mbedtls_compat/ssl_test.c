@@ -576,6 +576,8 @@ static int HostRefused(void)
             NULL) == 0 &&
         mbedtls_ssl_set_hostname(&cli.ssl, "my_host") ==
             MBEDTLS_ERR_SSL_BAD_INPUT_DATA &&
+        mbedtls_ssl_set_hostname(&cli.ssl, "sip:voip.example.com") ==
+            MBEDTLS_ERR_SSL_BAD_INPUT_DATA &&
         Handshake(&s) ==
             MBEDTLS_ERR_SSL_CERTIFICATE_VERIFICATION_WITHOUT_HOSTNAME;
 
