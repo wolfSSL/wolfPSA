@@ -417,6 +417,9 @@ TLS:
   session's cipher suite and the client offers it. Mbed TLS resumes only when
   it is the suite it would pick for a full handshake. A server looks up only
   session IDs of 32 bytes, the length Mbed TLS and wolfSSL servers send.
+- A client whose config no longer has the session's cipher suite may send
+  no session ID, so the server's cache is not checked. Mbed TLS sends the
+  ID and the server falls back to a full handshake.
 - The stock cache keeps each session as `mbedtls_ssl_session_save` writes
   it. When full, it replaces the entry set longest ago; Mbed TLS replaces
   the one with the oldest time, in seconds, which can differ for entries
@@ -511,9 +514,8 @@ TLS:
   `mbedtls_ssl_renegotiate` works without it.
 - A TLS 1.2 connection with renegotiation on keeps wolfSSL's handshake
   resources once the handshake is over, for the next one: the handshake
-  hashes, the input buffer at its largest, and a server's copy of its own
-  certificate and private key. With renegotiation off, the default, they
-  are freed. Mbed TLS frees its handshake data in both cases.
+  hashes and the input buffer at its largest. With renegotiation off, the
+  default, they are freed. Mbed TLS frees its handshake data in both cases.
 - wolfSSL renegotiates only with a peer that has RFC 5746 secure
   renegotiation. With a peer without it, `mbedtls_ssl_renegotiate` returns
   `MBEDTLS_ERR_SSL_FEATURE_UNAVAILABLE`, as in TLS 1.3. A client refuses
