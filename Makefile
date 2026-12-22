@@ -105,11 +105,12 @@ CPPFLAGS += -DMBEDTLS_THREADING_C
 LDFLAGS += -pthread
 endif
 
-# Changing MBEDTLS_COMPAT, MBEDTLS_THREADING_C or ASAN rebuilds every object
+# Changing one of these options rebuilds every object
 OPTIONS_STAMP := $(BUILD_DIR)/options_$(if \
 	$(filter 1,$(MBEDTLS_COMPAT)),compat,nocompat)_$(if \
 	$(filter 1,$(MBEDTLS_THREADING_C)),threads,nothreads)_$(if \
-	$(filter 1,$(ASAN)),asan,noasan)
+	$(filter 1,$(ASAN)),asan,noasan)_$(if \
+	$(filter 1,$(DES3)),des3,nodes3)
 
 WOLFSSL_CPPFLAGS ?= -DWOLFSSL_USER_SETTINGS
 
@@ -139,6 +140,10 @@ endif
 # T-table core instead. See src/psa_config.h.
 ifeq ($(AES_FAST),1)
 CPPFLAGS += -DWOLFPSA_AES_FAST
+endif
+## DES3=1: accept 3DES keys, not constant time in software
+ifeq ($(DES3),1)
+CPPFLAGS += -DWOLFPSA_DES3
 endif
 ## ENROLLMENT_ALG=1: Mbed TLS enrollment algorithm on volatile keys
 ifeq ($(ENROLLMENT_ALG),1)

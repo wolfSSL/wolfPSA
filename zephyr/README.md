@@ -58,7 +58,8 @@ Hash-DRBG itself: `zephyr/zephyr_init.c` has a build-time `#error` if
 
 wolfPSA owns **no** wolfCrypt configuration of its own. It follows whatever the
 wolfSSL module was built with and exposes exactly the enabled (and
-wolfPSA-implemented) algorithms as the PSA API. You configure wolfCrypt the
+wolfPSA-implemented) algorithms as the PSA API. The exception is 3DES, whose
+keys also need `CONFIG_WOLFPSA_DES3=y`. You configure wolfCrypt the
 normal wolfSSL way -- either the module's Kconfig options, or your own settings
 file:
 

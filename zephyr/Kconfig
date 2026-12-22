@@ -69,6 +69,13 @@ config WOLFPSA_AES_FAST
 	  channel is out of scope - a part with no data cache, or an attacker with
 	  no way to measure it.
 
+config WOLFPSA_DES3
+	bool "3DES keys (not constant time in software)"
+	help
+	  Define WOLFPSA_DES3: 3DES keys can be imported and used. wolfCrypt's
+	  software 3DES looks up tables at secret-dependent indexes. The wolfCrypt
+	  settings must not define NO_DES3.
+
 config WOLFPSA_ENROLLMENT_ALG
 	bool "Mbed TLS enrollment algorithm on volatile keys"
 	help

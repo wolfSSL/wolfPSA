@@ -185,6 +185,20 @@ out:
     return ok ? 0 : 1;
 }
 
+static int test_inplace_decrypt(psa_key_id_t key_id)
+{
+    uint8_t buf[48];
+    size_t len = 0;
+
+    memset(buf, 0x5a, sizeof(buf));
+    if (psa_cipher_decrypt(key_id, PSA_ALG_CBC_PKCS7, buf, sizeof(buf), buf,
+                           sizeof(buf), &len) != PSA_ERROR_NOT_SUPPORTED) {
+        printf("FAIL in-place decrypt: expected NOT_SUPPORTED\n");
+        return 1;
+    }
+    return 0;
+}
+
 int main(void)
 {
     psa_key_id_t key_id = PSA_KEY_ID_NULL;
@@ -211,6 +225,7 @@ int main(void)
     rc |= test_oneshot_roundtrip(key_id, msg_b, sizeof(msg_b),
                                  "oneshot-16B");
     rc |= test_multipart_roundtrip(key_id);
+    rc |= test_inplace_decrypt(key_id);
 
     (void)psa_destroy_key(key_id);
 

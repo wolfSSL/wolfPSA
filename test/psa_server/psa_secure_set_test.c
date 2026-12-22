@@ -158,7 +158,7 @@ static void test_import_families_off(void)
     check(import_type(PSA_KEY_TYPE_CHACHA20, 256) == PSA_ERROR_NOT_SUPPORTED,
           "ChaCha20 import refused without HAVE_CHACHA");
     check(import_type(PSA_KEY_TYPE_DES, 192) == PSA_ERROR_NOT_SUPPORTED,
-          "DES import refused under NO_DES3");
+          "DES import refused without WOLFPSA_DES3");
     check(import_type(PSA_KEY_TYPE_ML_DSA_PUBLIC_KEY, 0) ==
           PSA_ERROR_NOT_SUPPORTED, "ML-DSA import refused");
     check(import_type(PSA_KEY_TYPE_ML_KEM_PUBLIC_KEY, 0) ==

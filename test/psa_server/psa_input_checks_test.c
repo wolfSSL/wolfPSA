@@ -1017,6 +1017,62 @@ static void test_ccm_tag_length(void)
     }
 }
 
+#ifndef WOLFPSA_DES3
+/* A default build refuses a 24-byte 3DES key with NOT_SUPPORTED */
+static void test_des3_import(void)
+{
+    psa_key_attributes_t attrs = PSA_KEY_ATTRIBUTES_INIT;
+    psa_key_id_t key = PSA_KEY_ID_NULL;
+    uint8_t data[24];
+    size_t i;
+
+    for (i = 0; i < sizeof(data); i++) {
+        data[i] = (uint8_t)(i * 5 + 3);
+    }
+    psa_set_key_type(&attrs, PSA_KEY_TYPE_DES);
+    psa_set_key_bits(&attrs, 192);
+    psa_set_key_usage_flags(&attrs, PSA_KEY_USAGE_ENCRYPT);
+    psa_set_key_algorithm(&attrs, PSA_ALG_CBC_NO_PADDING);
+    check("3DES import",
+          psa_import_key(&attrs, data, sizeof(data), &key) ==
+              PSA_ERROR_NOT_SUPPORTED);
+    (void)psa_destroy_key(key);
+}
+
+/* A 3DES key already in the store: cipher setup returns NOT_SUPPORTED, export
+ * and destroy succeed. */
+static void test_des3_stored(const char *store)
+{
+    static const uint8_t data[24] = { 1, 2, 3 };
+    psa_key_attributes_t attrs = PSA_KEY_ATTRIBUTES_INIT;
+    psa_cipher_operation_t op = PSA_CIPHER_OPERATION_INIT;
+    psa_key_type_t type = PSA_KEY_TYPE_DES;
+    psa_key_id_t key = PSA_KEY_ID_NULL;
+    uint8_t out[24];
+    size_t len = 0;
+
+    psa_set_key_type(&attrs, PSA_KEY_TYPE_AES);
+    psa_set_key_usage_flags(&attrs, PSA_KEY_USAGE_ENCRYPT |
+                                    PSA_KEY_USAGE_EXPORT);
+    psa_set_key_algorithm(&attrs, PSA_ALG_CBC_NO_PADDING);
+    psa_set_key_id(&attrs, 0x1238);
+    psa_set_key_lifetime(&attrs, PSA_KEY_LIFETIME_PERSISTENT);
+    if (psa_import_key(&attrs, data, sizeof(data), &key) ==
+            PSA_ERROR_NOT_SUPPORTED) {
+        return;
+    }
+    check("make it a 3DES key",
+          patch_record(store, key, 0, &type, sizeof(type)));
+    expect("encrypt with a stored 3DES key",
+           psa_cipher_encrypt_setup(&op, key, PSA_ALG_CBC_NO_PADDING),
+           PSA_ERROR_NOT_SUPPORTED);
+    (void)psa_cipher_abort(&op);
+    expect("export a stored 3DES key",
+           psa_export_key(key, out, sizeof(out), &len), PSA_SUCCESS);
+    expect("destroy a stored 3DES key", psa_destroy_key(key), PSA_SUCCESS);
+}
+#endif
+
 int main(void)
 {
     char store[] = "/tmp/wolfpsa_input_checks_XXXXXX";
@@ -1093,6 +1149,10 @@ int main(void)
     test_verify_key_alg();
     test_aead_null_length();
     test_ccm_tag_length();
+#ifndef WOLFPSA_DES3
+    test_des3_import();
+    test_des3_stored(store);
+#endif
 
     (void)snprintf(cmd, sizeof(cmd), "rm -rf %s", store);
     check("remove the store", system(cmd) == 0);
