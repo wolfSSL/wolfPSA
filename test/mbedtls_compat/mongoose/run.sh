@@ -2,12 +2,15 @@
 # Runs mongoose's unit tests, <dir>/*/unit_test, in <dir>/src/test: HTTPS on
 # localhost, MQTT over TLS to mosquitto on localhost, and HTTPS to
 # cesanta.com. When only the tests that use cesanta.com fail, they run up to 3
-# times, then fail only if curl, on the system's TLS library, can connect.
+# times, then fail unless curl, on the system's TLS library, cannot reach the
+# URLs they fetch either.
 set -u
 
 dir=${1:?usage: run.sh <dir>}
 src=$dir/src/test
 site=cesanta.com
+# mongoose only logs a failed ticket setup, then runs without tickets
+ticket_error=mbedtls_ssl_ticket_setup
 tries=3
 FAILS=0
 broker=
@@ -36,8 +39,20 @@ failed() {
 # Fails unless the tests in <log> ran to the end and only the section that
 # uses $site failed
 only_site_failed() {
-    ! grep -q Sanitizer "$1" && grep -q '"poll": ' "$1" &&
+    ! grep -q -E "Sanitizer|$ticket_error" "$1" && grep -q '"poll": ' "$1" &&
         [ "$(failed "$1")" = http_client ]
+}
+
+# Fails unless curl cannot resolve, connect to or get an answer in time from a
+# URL that the $site tests fetch
+site_down() {
+    for url in "http://$site/robots.txt" "https://$site/robots.txt"; do
+        curl -fsS -o /dev/null --max-time 20 "$url"
+        case $? in
+            6|7|28) return 0 ;;
+        esac
+    done
+    return 1
 }
 
 # run <unit_test> <log>
@@ -46,7 +61,7 @@ run() {
     until (cd "$src" && timeout 300 "$1") > "$2" 2>&1; do
         only_site_failed "$2" || return 1
         if [ $try -eq $tries ]; then
-            curl -sS -o /dev/null --max-time 20 "https://$site" && return 1
+            site_down || return 1
             warn "$site is down, its tests do not count"
             return 0
         fi
@@ -54,7 +69,7 @@ run() {
         warn "The $site tests failed, try $try of $tries"
         sleep 2
     done
-    grep -q '^SUCCESS' "$2"
+    grep -q '^SUCCESS' "$2" && ! grep -q "$ticket_error" "$2"
 }
 
 # mongoose's configuration, with its certificates where they are
@@ -62,6 +77,8 @@ run() {
     printf 'user %s\n' "$(id -un)"
     sed "s,/etc/mosquitto/certs,$src/certs," "$src/mosquitto.conf"
 } > "$dir/mosquitto.conf"
+# Emptied here, as the child's redirect can come after the grep below
+: > "$dir/mosquitto.log"
 mosquitto -c "$dir/mosquitto.conf" > "$dir/mosquitto.log" 2>&1 &
 broker=$!
 i=0
@@ -82,7 +99,7 @@ for t in "$dir"/*/unit_test; do
         echo "PASS: mongoose, $name API"
     else
         tail -n 50 "$log"
-        grep -E '^FAILURE|Sanitizer' "$log"
+        grep -E "^FAILURE|Sanitizer|$ticket_error" "$log"
         echo "FAIL: mongoose, $name API, log: $log"
         FAILS=$((FAILS + 1))
     fi

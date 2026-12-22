@@ -937,12 +937,14 @@ mongoose's unit tests with its Mbed TLS backend on `libwolfpsa.a` twice: for
 the 4.x API, and with `WOLFPSA_MBEDTLS_3` for the 3.6 API. The TLS tests are
 an HTTPS client and server on localhost, with session tickets and with client
 certificates, MQTT over TLS to mosquitto on localhost, and HTTPS to
-cesanta.com, with a wrong host name and without a CA too. When cesanta.com is
-down, its tests do not count. IPv6 is off, as in mongoose's CI, and the SNTP
-result is ignored. It needs mosquitto and curl, ports 1883 and 8883,
-AppArmor's mosquitto profile unloaded as for `mbedtls-compat-freertos`, and
-network access to fetch mongoose at `MONGOOSE_REF` in
-`test/mbedtls_compat/Makefile`.
+cesanta.com, with a wrong host name and without a CA too. mongoose's client
+never resumes a session, so its tickets are only issued, and with the 3.6 API
+mongoose skips the wrong host name check without a CA, for Mbed TLS issue
+7075. When cesanta.com is down, its tests do not count. IPv6 is off, as in
+mongoose's CI, and the SNTP result is ignored. It needs mosquitto and curl,
+ports 1883 and 8883, AppArmor's mosquitto profile unloaded as for
+`mbedtls-compat-freertos`, and network access to fetch mongoose at
+`MONGOOSE_REF` in `test/mbedtls_compat/Makefile`.
 
 Notes:
 
