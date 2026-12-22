@@ -514,9 +514,8 @@ TLS:
   `mbedtls_ssl_renegotiate` works without it.
 - A TLS 1.2 connection with renegotiation on keeps wolfSSL's handshake
   resources once the handshake is over, for the next one: the handshake
-  hashes, the input buffer at its largest, and a server's copy of its own
-  certificate and private key. With renegotiation off, the default, they
-  are freed. Mbed TLS frees its handshake data in both cases.
+  hashes and the input buffer at its largest. With renegotiation off, the
+  default, they are freed. Mbed TLS frees its handshake data in both cases.
 - wolfSSL renegotiates only with a peer that has RFC 5746 secure
   renegotiation. With a peer without it, `mbedtls_ssl_renegotiate` returns
   `MBEDTLS_ERR_SSL_FEATURE_UNAVAILABLE`, as in TLS 1.3. A client refuses

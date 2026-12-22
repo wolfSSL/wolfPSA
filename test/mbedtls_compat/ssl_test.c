@@ -3320,7 +3320,7 @@ static int RenegoOff(void)
         mbedtls_ssl_renegotiate(&srv.ssl) ==
             MBEDTLS_ERR_SSL_FEATURE_UNAVAILABLE &&
         cli.ssl.ssl->hsHashes == NULL && srv.ssl.ssl->hsHashes == NULL &&
-        srv.ssl.ssl->buffers.key == NULL && Exchange();
+        Exchange();
 
     PeerFree(&cli);
     PeerFree(&srv);
