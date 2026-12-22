@@ -125,6 +125,8 @@ if(CONFIG_WOLFPSA)
   # Image-wide: a settings file picking wolfCrypt's AES core may read it too.
   zephyr_compile_definitions_ifdef(CONFIG_WOLFPSA_AES_FAST WOLFPSA_AES_FAST)
 
+  zephyr_compile_definitions_ifdef(CONFIG_WOLFPSA_DES3 WOLFPSA_DES3)
+
   zephyr_compile_definitions_ifdef(CONFIG_WOLFPSA_ENROLLMENT_ALG
     WOLFPSA_ENROLLMENT_ALG)
 

@@ -174,6 +174,7 @@ done
 check "RSA needs wolfCrypt's certificate code" -DNO_CERTS
 check pass -DNO_CERTS -DNO_RSA
 check "NO_HMAC is not supported" -DNO_HMAC
+check "WOLFPSA_DES3 needs" -DWOLFPSA_DES3 -DNO_DES3
 
 check pass -DWC_AES_BS_WORD_SIZE=64
 if [ -n "${CC32:-}" ]; then

@@ -36,7 +36,7 @@
 #include <wolfpsa/psa_engine.h>
 #include <wolfpsa/psa_key_storage.h>
 #include <wolfssl/wolfcrypt/aes.h>
-#ifndef NO_DES3
+#ifdef WOLFPSA_DES3
 #include <wolfssl/wolfcrypt/des3.h>
 #endif
 #include <wolfssl/wolfcrypt/chacha.h>
@@ -54,7 +54,7 @@
     #define WOLFPSA_IS_CCM_STAR(alg) 0
 #endif
 
-#if !defined(NO_AES_CBC) || !defined(NO_DES3)
+#if !defined(NO_AES_CBC) || defined(WOLFPSA_DES3)
     #define WOLFPSA_CBC
 #endif
 
@@ -72,7 +72,7 @@ typedef struct wolfpsa_cipher_ctx {
     uint8_t partial[AES_BLOCK_SIZE];
     size_t partial_len;
     Aes aes;
-#ifndef NO_DES3
+#ifdef WOLFPSA_DES3
     Des3 des3;
 #endif
 #ifdef HAVE_CHACHA
@@ -106,7 +106,7 @@ static int wolfpsa_cipher_cbc(wolfpsa_cipher_ctx_t *ctx, uint8_t *out,
     int ret = NOT_COMPILED_IN;
 
     if (ctx->is_des3) {
-#ifndef NO_DES3
+#ifdef WOLFPSA_DES3
         if (ctx->direction == AES_ENCRYPTION) {
             ret = wc_Des3_CbcEncrypt(&ctx->des3, out, in, (word32)len);
         }
@@ -172,7 +172,7 @@ static psa_status_t wolfpsa_cipher_check_alg(psa_algorithm_t alg)
 
 static size_t wolfpsa_cipher_block_size(psa_key_type_t key_type)
 {
-#ifndef NO_DES3
+#ifdef WOLFPSA_DES3
     return (key_type == PSA_KEY_TYPE_DES) ? DES_BLOCK_SIZE : AES_BLOCK_SIZE;
 #else
     (void)key_type;
@@ -242,7 +242,7 @@ static psa_status_t wolfpsa_cipher_check_key(
             return PSA_ERROR_NOT_SUPPORTED;
         }
         if (alg == PSA_ALG_ECB_NO_PADDING) {
-#if defined(NO_DES3) || !defined(WOLFSSL_DES_ECB)
+#if !defined(WOLFPSA_DES3) || !defined(WOLFSSL_DES_ECB)
             wolfpsa_forcezero_free_key_data(*key_data, *key_data_length);
             *key_data = NULL;
             *key_data_length = 0;
@@ -405,7 +405,7 @@ static psa_status_t wolfpsa_cipher_setup(psa_cipher_operation_t *operation,
     ctx->iv_set = 0;
     ctx->iv_attempted = 0;
     ctx->is_chacha = (alg == PSA_ALG_STREAM_CIPHER);
-#ifndef NO_DES3
+#ifdef WOLFPSA_DES3
     ctx->is_des3 = (attributes.type == PSA_KEY_TYPE_DES);
 #else
     ctx->is_des3 = 0;
@@ -432,7 +432,7 @@ static psa_status_t wolfpsa_cipher_setup(psa_cipher_operation_t *operation,
     else
 #endif
     if (ctx->is_des3) {
-#ifndef NO_DES3
+#ifdef WOLFPSA_DES3
         byte des_key[DES3_KEY_SIZE];
 
         XMEMCPY(des_key, key_data, DES3_KEY_SIZE);
@@ -481,7 +481,7 @@ static psa_status_t wolfpsa_cipher_setup(psa_cipher_operation_t *operation,
     }
     wolfpsa_forcezero_free_key_data(key_data, key_data_length);
     if (ret != 0) {
-#ifndef NO_DES3
+#ifdef WOLFPSA_DES3
         if (ctx->is_des3) {
             wc_Des3Free(&ctx->des3);
         }
@@ -576,7 +576,7 @@ static psa_status_t wolfpsa_cipher_set_iv(psa_cipher_operation_t *operation,
 
         XMEMCPY(ctx->iv, iv, expected_len);
         if (ctx->is_des3) {
-#ifndef NO_DES3
+#ifdef WOLFPSA_DES3
             ret = wc_Des3_SetIV(&ctx->des3, ctx->iv);
             if (ret != 0) {
                 return wc_error_to_psa_status(ret);
@@ -962,7 +962,7 @@ pkcs7_dec_partial_done:
                 XMEMCPY(block + ctx->partial_len, input, needed);
 
                 if (ctx->is_des3) {
-#if !defined(NO_DES3) && defined(WOLFSSL_DES_ECB)
+#if defined(WOLFPSA_DES3) && defined(WOLFSSL_DES_ECB)
                     if (ctx->direction == AES_ENCRYPTION) {
                         ret = wc_Des3_EcbEncrypt(&ctx->des3, output, block,
                                                 (word32)block_size);
@@ -1012,7 +1012,7 @@ ecb_partial_done:
 
                 if (full_blocks > 0) {
                     if (ctx->is_des3) {
-#if !defined(NO_DES3) && defined(WOLFSSL_DES_ECB)
+#if defined(WOLFPSA_DES3) && defined(WOLFSSL_DES_ECB)
                         if (ctx->direction == AES_ENCRYPTION) {
                             ret = wc_Des3_EcbEncrypt(&ctx->des3,
                                                     output + output_offset,
@@ -1339,7 +1339,7 @@ psa_status_t psa_cipher_abort(psa_cipher_operation_t *operation)
 
     if (ctx != NULL) {
         if (ctx->is_des3) {
-#ifndef NO_DES3
+#ifdef WOLFPSA_DES3
             wc_Des3Free(&ctx->des3);
 #endif
         }

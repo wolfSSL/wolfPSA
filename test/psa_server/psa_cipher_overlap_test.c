@@ -69,34 +69,6 @@ static int make_key(psa_key_id_t *key_id, psa_key_type_t key_type,
     return 0;
 }
 
-/* Three-key DES is imported as PSA_KEY_TYPE_DES with 192 bits.
- * (psa_generate_key does not cover it.) */
-static int make_des3_key(psa_key_id_t *key_id, psa_algorithm_t alg)
-{
-    psa_key_attributes_t attrs = psa_key_attributes_init();
-    uint8_t key[24];
-    psa_status_t st;
-    int i;
-
-    for (i = 0; i < (int)sizeof(key); i++) {
-        key[i] = (uint8_t)(i * 5 + 3);
-    }
-
-    psa_set_key_type(&attrs, PSA_KEY_TYPE_DES);
-    psa_set_key_bits(&attrs, 192);
-    psa_set_key_usage_flags(&attrs, PSA_KEY_USAGE_ENCRYPT |
-                            PSA_KEY_USAGE_DECRYPT);
-    psa_set_key_algorithm(&attrs, alg);
-    psa_set_key_lifetime(&attrs, PSA_KEY_LIFETIME_VOLATILE);
-
-    st = psa_import_key(&attrs, key, sizeof(key), key_id);
-    if (st != PSA_SUCCESS) {
-        printf("FAIL import_key(des3-pkcs7) status=%d\n", (int)st);
-        return 1;
-    }
-    return 0;
-}
-
 /* Multipart update with the output at, after or before the input. The block
  * modes must return PSA_ERROR_NOT_SUPPORTED and leave buf alone. */
 static int block_update_rejects_overlap(psa_algorithm_t alg, const char *name)
@@ -388,7 +360,6 @@ int main(void)
     psa_key_id_t nopad_id = PSA_KEY_ID_NULL;
     psa_key_id_t pkcs7_id = PSA_KEY_ID_NULL;
     psa_key_id_t ctr_id = PSA_KEY_ID_NULL;
-    psa_key_id_t des3_id = PSA_KEY_ID_NULL;
     uint8_t buf[64];
     uint8_t fbuf[96];
     uint8_t sbuf[48];
@@ -412,9 +383,6 @@ int main(void)
         return 1;
     }
     if (make_key(&ctr_id, PSA_KEY_TYPE_AES, 128, PSA_ALG_CTR, "ctr") != 0) {
-        return 1;
-    }
-    if (make_des3_key(&des3_id, PSA_ALG_CBC_PKCS7) != 0) {
         return 1;
     }
 
@@ -522,14 +490,6 @@ int main(void)
         rc = 1;
     }
 
-    /* DES3 + PKCS7 decrypt overlap was uncovered too. */
-    ct_len = 0;
-    if (psa_cipher_decrypt(des3_id, PSA_ALG_CBC_PKCS7, buf, 48, buf,
-                           sizeof(buf), &ct_len) != PSA_ERROR_NOT_SUPPORTED) {
-        printf("FAIL in-place decrypt des3-pkcs7: expected NOT_SUPPORTED\n");
-        rc = 1;
-    }
-
     /* Forward overlap on the stream decrypt path: the IV sits at
      * fbuf[0..15], the CTR ciphertext at fbuf[16..79], and the output
      * starts inside the ciphertext range. Pre-fix this returned
@@ -595,7 +555,6 @@ int main(void)
     (void)psa_destroy_key(nopad_id);
     (void)psa_destroy_key(pkcs7_id);
     (void)psa_destroy_key(ctr_id);
-    (void)psa_destroy_key(des3_id);
 
     if (rc != 0) {
         printf("PSA cipher overlap test: FAIL\n");

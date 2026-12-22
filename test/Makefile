@@ -63,6 +63,10 @@ USER_SETTINGS_PATH ?= $(WOLFPSA_PATH)
 WOLFSSL_CPPFLAGS ?= -DWOLFSSL_USER_SETTINGS
 
 CPPFLAGS += -DHAVE_CONFIG_H -DWOLFSSL_HAVE_PSA -DHAVE_PK_CALLBACKS
+# Mirrors the library's DES3=1, which psa_input_checks_test checks
+ifeq ($(DES3),1)
+CPPFLAGS += -DWOLFPSA_DES3
+endif
 # Mirrors the library's ENROLLMENT_ALG=1, which psa_api_test checks
 ifeq ($(ENROLLMENT_ALG),1)
 CPPFLAGS += -DWOLFPSA_ENROLLMENT_ALG
@@ -96,7 +100,7 @@ WOLFSSL_LOCAL_SYMBOLS := $(if $(WOLFSSL_LOCAL_LIB),$(shell \
 	$(NM) $(WOLFSSL_LOCAL_LIB) 2>/dev/null))
 WOLFSSL_HAS_PSA_TLS := $(findstring wolfSSL_CTX_psa_enable,$(WOLFSSL_LOCAL_SYMBOLS))
 
-BINARIES = psa_api_test psa_crypto_init_test psa_des3_stack_scrub_test psa_ecc_bit_inference_test psa_ecc_curve_id_test psa_random_size_test psa_rsa_pss_interop_test psa_mldsa_test psa_slhdsa_test psa_mlkem_test psa_xof_test psa_key_wrap_test psa_sign_context_test psa_lms_xmss_verify_test psa_ascon_xchacha_test psa_sp800_108_test psa_14_misc_test psa_tls_client wolfcrypt-psa-benchmark
+BINARIES = psa_api_test psa_crypto_init_test psa_ecc_bit_inference_test psa_ecc_curve_id_test psa_random_size_test psa_rsa_pss_interop_test psa_mldsa_test psa_slhdsa_test psa_mlkem_test psa_xof_test psa_key_wrap_test psa_sign_context_test psa_lms_xmss_verify_test psa_ascon_xchacha_test psa_sp800_108_test psa_14_misc_test psa_tls_client wolfcrypt-psa-benchmark
 
 # PSA 1.4 coverage tests: one self-contained binary per feature area, all
 # built from psa_server/<name>.c with the default link recipe.
@@ -131,7 +135,6 @@ PSA_REGRESSION_TESTS = psa_aead_multipart_test \
 	psa_cipher_inplace_test \
 	psa_cipher_overlap_test \
 	psa_buffer_overlap_test \
-	psa_des3_pkcs7_test \
 	psa_aead_call_order_test \
 	psa_eddsa_mont_export_test \
 	psa_eddsa_mont_gen_test \
@@ -168,7 +171,6 @@ endif
 
 PSA_API_TEST_OBJS = psa_server/psa_api_test.o
 PSA_CRYPTO_INIT_TEST_OBJS = psa_server/psa_crypto_init_test.o
-PSA_DES3_STACK_SCRUB_TEST_OBJS = psa_server/psa_des3_stack_scrub_test.o
 PSA_ECC_BIT_INFERENCE_TEST_OBJS = psa_server/psa_ecc_bit_inference_test.o
 PSA_ECC_CURVE_ID_TEST_OBJS = psa_server/psa_ecc_curve_id_test.o
 PSA_RANDOM_SIZE_TEST_OBJS = psa_server/psa_random_size_test.o
@@ -192,9 +194,6 @@ psa_api_test: require-wolfssl-lib $(PSA_API_TEST_OBJS)
 
 psa_crypto_init_test: require-wolfssl-lib $(PSA_CRYPTO_INIT_TEST_OBJS)
 	$(CC) $(CFLAGS) -o $@ $(PSA_CRYPTO_INIT_TEST_OBJS) $(WOLFPSA_PATH)/libwolfpsa.a $(LDFLAGS) -lwolfssl -lpthread -lm $(RPATH_WOLFSSL) -Wl,--wrap=wolfCrypt_Init
-
-psa_des3_stack_scrub_test: require-wolfssl-lib $(PSA_DES3_STACK_SCRUB_TEST_OBJS)
-	$(CC) $(CFLAGS) -o $@ $(PSA_DES3_STACK_SCRUB_TEST_OBJS) $(LDFLAGS) $(LDLIBS) $(RPATH_WOLFPSA) $(RPATH_WOLFSSL)
 
 psa_ecc_bit_inference_test: require-wolfssl-lib $(PSA_ECC_BIT_INFERENCE_TEST_OBJS)
 	$(CC) $(CFLAGS) -o $@ $(PSA_ECC_BIT_INFERENCE_TEST_OBJS) $(LDFLAGS) $(LDLIBS) $(RPATH_WOLFPSA) $(RPATH_WOLFSSL)
@@ -229,6 +228,9 @@ psa_tf_psa_pk_test: \
 $(PSA_REGRESSION_TESTS) $(PSA_TF_PSA_TESTS): %: require-wolfssl-lib \
 		psa_server/%.o
 	$(CC) $(CFLAGS) -o $@ psa_server/$@.o $(LDFLAGS) $(LDLIBS) $(RPATH_WOLFPSA) $(RPATH_WOLFSSL)
+
+# Rebuilt every time, since DES3=1 changes what it expects
+psa_server/psa_input_checks_test.o: FORCE
 
 # Their expectations come from the library's generated config
 psa_server/psa_want_surface_test.o psa_server/psa_import_key_data_test.o \
@@ -292,6 +294,7 @@ $(SECURESET_LIB): FORCE
 		LIBNAME=$@ \
 		BUILD_DIR=$(SECURESET_BUILD_DIR) \
 		USER_SETTINGS_PATH=$(abspath secure-set) \
+		DES3= \
 		WOLFSSL_PATH=$(abspath $(WOLFSSL_PATH)) \
 		CFLAGS="$(CFLAGS)" \
 		LDFLAGS="$(SANITIZE_FLAGS)"
@@ -310,6 +313,7 @@ $(WANTGATED_LIB): FORCE
 		LIBNAME=$@ \
 		BUILD_DIR=$(WANTGATED_BUILD_DIR) \
 		USER_SETTINGS_PATH=$(abspath secure-set) \
+		DES3= \
 		WOLFSSL_PATH=$(abspath $(WOLFSSL_PATH)) \
 		PSA_WANT_WITHOUT="PSA_WANT_ALG_GCM PSA_WANT_ALG_SP800_108_COUNTER_HMAC PSA_WANT_ALG_CCM_STAR_NO_TAG" \
 		CFLAGS="$(CFLAGS)" \
@@ -329,6 +333,7 @@ $(CCMGATED_LIB): FORCE
 		LIBNAME=$@ \
 		BUILD_DIR=$(CCMGATED_BUILD_DIR) \
 		USER_SETTINGS_PATH=$(abspath secure-set) \
+		DES3= \
 		WOLFSSL_PATH=$(abspath $(WOLFSSL_PATH)) \
 		PSA_WANT_WITHOUT="PSA_WANT_ALG_CCM" \
 		CFLAGS="$(CFLAGS)" \
@@ -348,6 +353,7 @@ $(ECCDIRECT_LIB): FORCE
 		LIBNAME=$@ \
 		BUILD_DIR=$(ECCDIRECT_BUILD_DIR) \
 		USER_SETTINGS_PATH=$(abspath ecc-direct) \
+		DES3= \
 		WOLFSSL_PATH=$(abspath $(WOLFSSL_PATH)) \
 		CFLAGS="$(CFLAGS)" \
 		LDFLAGS="$(SANITIZE_FLAGS)"
@@ -384,6 +390,20 @@ $(ENROLL_LIB): FORCE
 psa_enrollment_alg_test: psa_server/psa_enrollment_alg_test.c $(ENROLL_LIB) \
 		FORCE
 	$(CC) $(ENROLL_CPPFLAGS) $(CFLAGS) -o $@ $< $(ENROLL_LIB) \
+		$(SANITIZE_FLAGS) -lpthread -lm
+
+# 3DES is opt-in, so its tests have a library built with it
+DES3_BUILD_DIR := $(abspath .)/build-des3$(if $(SANITIZE_FLAGS),-asan)
+DES3_LIB := $(DES3_BUILD_DIR)/libwolfpsa-des3.a
+DES3_CPPFLAGS := -DWOLFSSL_USER_SETTINGS -DWOLFPSA_DES3 $(VARIANT_INC) \
+	-I$(DES3_BUILD_DIR)/include
+
+$(DES3_LIB): FORCE
+	$(call variant_lib,$(DES3_BUILD_DIR),-DWOLFPSA_DES3)
+
+psa_des3_stack_scrub_test psa_des3_pkcs7_test: %: psa_server/%.c \
+		$(DES3_LIB) FORCE
+	$(CC) $(DES3_CPPFLAGS) $(CFLAGS) -o $@ $< $(DES3_LIB) \
 		$(SANITIZE_FLAGS) -lpthread -lm
 
 # psa_import_key_probe_test ships its own wolfPSA_Store_* backend: the POSIX
@@ -507,11 +527,13 @@ clean:
 	rm -rf $(abspath .)/build-cryptocb $(abspath .)/build-cryptocb-asan
 	rm -rf $(abspath .)/build-probe $(abspath .)/build-probe-asan
 	rm -rf $(abspath .)/build-enroll $(abspath .)/build-enroll-asan
+	rm -rf $(abspath .)/build-des3 $(abspath .)/build-des3-asan
 	rm -rf $(abspath .)/build-threads $(abspath .)/build-threads-asan
 	rm -rf $(abspath .)/build-track $(abspath .)/build-track-asan
 	rm -f $(BINARIES) psa_devid_cryptocb_test psa_kdf_zeroize_output_test *.o *.log
 	rm -f psa_enrollment_alg_test psa_tf_psa_threading_test
 	rm -f psa_track_memory_test
+	rm -f psa_des3_stack_scrub_test psa_des3_pkcs7_test
 	rm -f psa_server/*.gcda psa_server/*.gcno
 	rm -rf $(abspath .)/build-secure-set $(abspath .)/build-secure-set-asan \
 		$(abspath .)/build-want-gated $(abspath .)/build-want-gated-asan \

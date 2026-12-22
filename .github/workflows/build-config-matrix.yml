@@ -32,7 +32,7 @@ jobs:
           - name: sha3-ed448
             modifiers: "-WOLFSSL_SHA3 -WOLFSSL_SHAKE128 -WOLFSSL_SHAKE256 -WOLFSSL_HAVE_SLHDSA -WOLFSSL_SLHDSA_SHA2 -WOLFSSL_HAVE_MLDSA -WOLFSSL_HAVE_MLKEM -HAVE_ED448 -WOLFSSL_ED448_STREAMING_VERIFY"
           - name: des3
-            modifiers: "-WOLFSSL_DES3 -WOLFSSL_DES_ECB +NO_DES3"
+            modifiers: "-WOLFPSA_DES3 -WOLFSSL_DES3 -WOLFSSL_DES_ECB +NO_DES3"
           - name: aes-gcm
             modifiers: "-HAVE_AESGCM -WOLFSSL_AESGCM_STREAM"
           - name: aes-ccm
@@ -42,7 +42,7 @@ jobs:
           - name: aes-cbc
             modifiers: "+NO_AES_CBC"
           - name: no-cbc
-            modifiers: "+NO_AES_CBC -WOLFSSL_DES3 -WOLFSSL_DES_ECB +NO_DES3"
+            modifiers: "+NO_AES_CBC -WOLFPSA_DES3 -WOLFSSL_DES3 -WOLFSSL_DES_ECB +NO_DES3"
           - name: aes-ecb
             modifiers: "-HAVE_AES_ECB +WOLFPSA_NO_AES_BITSLICED +WOLFSSL_AES_TOUCH_LINES"
           - name: aes-fast

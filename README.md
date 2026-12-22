@@ -94,6 +94,13 @@ make
 Options, which can be combined (`make help` lists them all):
 
 - `ASAN=1`: AddressSanitizer build.
+- `DES3=1` (`WOLFPSA_DES3`): accept 3DES keys. wolfCrypt's software 3DES is
+  not constant time, so by default `psa_import_key()` returns
+  `PSA_ERROR_NOT_SUPPORTED` for them, and a 3DES key already in the store can
+  only be exported or destroyed. Zephyr has `CONFIG_WOLFPSA_DES3`. This covers
+  PSA keys only: wolfCrypt's 3DES stays in the build, and the Mbed TLS layer
+  uses it to decrypt PKCS#8 keys. To remove it, replace `#undef NO_DES3` in
+  `user_settings.h` with `#define NO_DES3`.
 - `MBEDTLS_THREADING_C=1`: thread-safe build, as Mbed TLS with
   `MBEDTLS_THREADING_C`: wolfCrypt without `SINGLE_THREADED`, a mutex around
   the key store (`WOLFPSA_THREAD_SAFE`, see `src/psa_lock.h`) and the
@@ -115,7 +122,7 @@ AES-GCM but should not offer GCM through PSA:
 `PSA_WANT_ALG_CHACHA20_POLY1305`, `PSA_WANT_ALG_SP800_108_COUNTER_HMAC` and
 `PSA_WANT_ALG_SP800_108_COUNTER_CMAC`,
 and that algorithm then returns `PSA_ERROR_NOT_SUPPORTED`. Every other algorithm follows the wolfCrypt
-build, so turn it off there.
+build, so turn it off there. 3DES also needs `DES3=1`.
 
 `WOLFPSA_ECC_SP_DIRECT` runs P-256 ECDSA (randomized only), ECDH, key
 generation and key import straight on wolfCrypt's SP code, so `ecc.c` and the

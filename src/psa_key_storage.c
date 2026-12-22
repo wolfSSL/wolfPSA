@@ -1241,7 +1241,7 @@ static int wolfpsa_import_family_off(psa_key_type_t type)
 #ifndef HAVE_CHACHA
     off |= (type == PSA_KEY_TYPE_CHACHA20 || type == PSA_KEY_TYPE_XCHACHA20);
 #endif
-#ifdef NO_DES3
+#ifndef WOLFPSA_DES3
     off |= (type == PSA_KEY_TYPE_DES);
 #endif
 #ifdef NO_RSA
@@ -1415,7 +1415,7 @@ psa_status_t psa_import_key(
             return PSA_ERROR_INVALID_ARGUMENT;
         }
     }
-#ifndef NO_DES3
+#ifdef WOLFPSA_DES3
     else if (attr.type == PSA_KEY_TYPE_DES) {
         if (data_length == 16) {
             wolfpsa_debug_import_reason("2-key 3DES is not supported", &attr,

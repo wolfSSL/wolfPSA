@@ -167,6 +167,12 @@
 
 #endif /* WOLFSSL_PSA_ENGINE && !NO_AES */
 
+/* wolfCrypt's software DES looks up its S-boxes at secret indexes, so 3DES
+ * keys are refused unless WOLFPSA_DES3 is defined. */
+#if defined(WOLFSSL_PSA_ENGINE) && defined(WOLFPSA_DES3) && defined(NO_DES3)
+#error "wolfPSA: WOLFPSA_DES3 needs wolfCrypt's 3DES, which NO_DES3 removes"
+#endif
+
 /* PSA treats the hash as opaque bytes, but wolfcrypt/src/ecc.c rejects an
  * all-zero digest unless this is set, in a split build in libwolfssl too. */
 #if defined(WOLFSSL_PSA_ENGINE) && defined(HAVE_ECC) \

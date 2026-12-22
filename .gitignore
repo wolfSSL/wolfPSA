@@ -82,6 +82,8 @@ test/build-cryptocb
 test/build-cryptocb-asan
 test/build-enroll
 test/build-enroll-asan
+test/build-des3
+test/build-des3-asan
 test/psa_store_commit_test
 test/psa_store_dir_validation_test
 test/psa_store_read_open_test
