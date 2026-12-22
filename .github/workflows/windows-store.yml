@@ -1,0 +1,59 @@
+name: Windows key store
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: build / wolfSSL ${{ matrix.wolfssl-ref }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        wolfssl-ref: [ master, v5.9.6-stable ]
+    steps:
+      - name: Check out wolfPSA
+        uses: actions/checkout@v4
+
+      - name: Clone sibling wolfSSL
+        run: git clone --depth 1 --branch ${{ matrix.wolfssl-ref }} https://github.com/wolfSSL/wolfssl ../wolfssl
+
+      - name: Install MinGW-w64
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            gcc-mingw-w64-x86-64-posix
+
+      - name: Build the library and the test
+        run: |
+          make -j"$(nproc)" libwolfpsa.a CC=x86_64-w64-mingw32-gcc \
+            AR=x86_64-w64-mingw32-ar RANLIB=x86_64-w64-mingw32-ranlib
+          make -C test psa_store_win_acl_test.exe CC=x86_64-w64-mingw32-gcc
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-store-test-${{ matrix.wolfssl-ref }}
+          path: test/psa_store_win_acl_test.exe
+          retention-days: 1
+
+  run:
+    name: run / wolfSSL ${{ matrix.wolfssl-ref }}
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        wolfssl-ref: [ master, v5.9.6-stable ]
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-store-test-${{ matrix.wolfssl-ref }}
+
+      - name: Run the ACL test
+        run: .\psa_store_win_acl_test.exe

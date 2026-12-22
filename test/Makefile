@@ -407,6 +407,12 @@ psa_des3_stack_scrub_test psa_des3_pkcs7_test: %: psa_server/%.c \
 	$(CC) $(DES3_CPPFLAGS) $(CFLAGS) -o $@ $< $(DES3_LIB) \
 		$(SANITIZE_FLAGS) -lpthread -lm
 
+# For Windows: build it and the library with the same MinGW-w64 CC and AR
+psa_store_win_acl_test.exe: psa_server/psa_store_win_acl_test.c \
+		$(WOLFPSA_PATH)/libwolfpsa.a
+	$(CC) $(CFLAGS) -I$(WOLFPSA_PATH)/wolfpsa -I$(WOLFPSA_BUILD_DIR)/include \
+		-static -o $@ $< $(WOLFPSA_PATH)/libwolfpsa.a -ladvapi32
+
 # psa_import_key_probe_test ships its own wolfPSA_Store_* backend: the POSIX
 # store cannot fail a read probe with an I/O error, only succeed or report
 # "not available", so the probe-failure path needs a mock. It therefore links
@@ -533,7 +539,7 @@ clean:
 	rm -rf $(abspath .)/build-track $(abspath .)/build-track-asan
 	rm -f $(BINARIES) psa_devid_cryptocb_test psa_kdf_zeroize_output_test *.o *.log
 	rm -f psa_enrollment_alg_test psa_tf_psa_threading_test
-	rm -f psa_track_memory_test
+	rm -f psa_track_memory_test psa_store_win_acl_test.exe
 	rm -f psa_des3_stack_scrub_test psa_des3_pkcs7_test
 	rm -f psa_server/*.gcda psa_server/*.gcno
 	rm -rf $(abspath .)/build-secure-set $(abspath .)/build-secure-set-asan \

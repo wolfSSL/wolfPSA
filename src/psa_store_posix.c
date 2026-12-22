@@ -41,7 +41,13 @@
 #include <errno.h>
 #include <string.h>
 
-#if !defined(_WIN32) && !defined(_MSC_VER)
+#if defined(_WIN32) || defined(_MSC_VER)
+    #include <windows.h>
+    #include <aclapi.h>
+    #include <fcntl.h>
+    #include <io.h>
+    #include <wchar.h>
+#else
     #include <sys/stat.h>
     #include <unistd.h>
     #include <fcntl.h>
@@ -52,8 +58,8 @@
 #define WOLFPSA_STORE_MAX_PATH        256
 
 #if defined(_WIN32) || defined(_MSC_VER)
-    #define WOLFPSA_MKDIR(path) _mkdir(path)
-    #define WOLFPSA_RMDIR(path) _rmdir(path)
+    #define WOLFPSA_MKDIR(path) wolfPSA_StoreMakeDir(path)
+    #define WOLFPSA_RMDIR(path) (RemoveDirectoryA(path) ? 0 : -1)
 #else
     #define WOLFPSA_MKDIR(path) mkdir((path), 0700)
     #define WOLFPSA_RMDIR(path) rmdir(path)
@@ -132,11 +138,347 @@ enum {
     WOLFPSA_STORE_PATH_UNKNOWN
 };
 
+#if defined(_WIN32) || defined(_MSC_VER)
+/* The longest full path the parent walk handles */
+#define WOLFPSA_STORE_MAX_FULL_PATH 1024
+
+/* Rights that only a trusted account may have on a volume root, on another
+ * parent of the store, and on the store directory. */
+#define WOLFPSA_STORE_ROOT_RIGHTS   (WRITE_DAC | WRITE_OWNER | GENERIC_ALL | \
+                                     FILE_DELETE_CHILD)
+#define WOLFPSA_STORE_PARENT_RIGHTS (WOLFPSA_STORE_ROOT_RIGHTS | DELETE)
+#define WOLFPSA_STORE_DIR_RIGHTS    (WOLFPSA_STORE_PARENT_RIGHTS | \
+                                     GENERIC_WRITE | FILE_ADD_FILE | \
+                                     FILE_ADD_SUBDIRECTORY | \
+                                     FILE_WRITE_ATTRIBUTES)
+
+typedef union WOLFPSA_StoreUser {
+    TOKEN_USER user;
+    BYTE buf[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE];
+} WOLFPSA_StoreUser;
+
+/* Security attributes that give the current user, and nobody else, access */
+typedef struct WOLFPSA_StoreOwnerOnly {
+    SECURITY_ATTRIBUTES attrs;
+    SECURITY_DESCRIPTOR desc;
+    WOLFPSA_StoreUser owner;
+    union {
+        ACL acl;
+        BYTE buf[sizeof(ACL) + sizeof(ACCESS_ALLOWED_ACE) +
+                 SECURITY_MAX_SID_SIZE];
+    } dacl;
+} WOLFPSA_StoreOwnerOnly;
+
+static int wolfPSA_StoreGetUser(WOLFPSA_StoreUser* owner)
+{
+    HANDLE token = NULL;
+    DWORD len = 0;
+    int ret = WOLFPSA_STORE_IO_ERROR;
+
+    if (!OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, TRUE, &token)) {
+        if (GetLastError() != ERROR_NO_TOKEN ||
+            !OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) {
+            return WOLFPSA_STORE_IO_ERROR;
+        }
+    }
+    if (GetTokenInformation(token, TokenUser, owner, sizeof(*owner), &len)) {
+        ret = 0;
+    }
+    CloseHandle(token);
+    return ret;
+}
+
+static int wolfPSA_StoreInitOwnerOnly(WOLFPSA_StoreOwnerOnly* sec)
+{
+    PSID sid;
+
+    XMEMSET(sec, 0, sizeof(*sec));
+    if (wolfPSA_StoreGetUser(&sec->owner) != 0) {
+        return WOLFPSA_STORE_IO_ERROR;
+    }
+    sid = sec->owner.user.User.Sid;
+
+    /* The owner is set because an elevated process may otherwise create
+     * objects that belong to the Administrators group. */
+    if (!InitializeAcl(&sec->dacl.acl, sizeof(sec->dacl), ACL_REVISION) ||
+        !AddAccessAllowedAceEx(&sec->dacl.acl, ACL_REVISION,
+                               OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE,
+                               FILE_ALL_ACCESS, sid) ||
+        !InitializeSecurityDescriptor(&sec->desc,
+                                      SECURITY_DESCRIPTOR_REVISION) ||
+        !SetSecurityDescriptorOwner(&sec->desc, sid, FALSE) ||
+        !SetSecurityDescriptorDacl(&sec->desc, TRUE, &sec->dacl.acl, FALSE) ||
+        !SetSecurityDescriptorControl(&sec->desc, SE_DACL_PROTECTED,
+                                      SE_DACL_PROTECTED)) {
+        return WOLFPSA_STORE_IO_ERROR;
+    }
+
+    sec->attrs.nLength = sizeof(sec->attrs);
+    sec->attrs.lpSecurityDescriptor = &sec->desc;
+    sec->attrs.bInheritHandle = FALSE;
+    return 0;
+}
+
+/* mkdir() with an owner-only ACL */
+static int wolfPSA_StoreMakeDir(const char* dirPath)
+{
+    WOLFPSA_StoreOwnerOnly sec;
+
+    if (wolfPSA_StoreInitOwnerOnly(&sec) != 0) {
+        errno = EACCES;
+        return -1;
+    }
+    if (!CreateDirectoryA(dirPath, &sec.attrs)) {
+        errno = (GetLastError() == ERROR_ALREADY_EXISTS) ? EEXIST : EACCES;
+        return -1;
+    }
+    return 0;
+}
+
+/* TrustedInstaller, which owns the system drive's root */
+static int wolfPSA_StoreIsInstaller(PSID sid)
+{
+    static const DWORD sub[] = {
+        80, 956008885, 3418522649U, 1831038044, 1853292631, 2271478464U
+    };
+    static const SID_IDENTIFIER_AUTHORITY nt = SECURITY_NT_AUTHORITY;
+    DWORD i;
+
+    if (XMEMCMP(GetSidIdentifierAuthority(sid), &nt, sizeof(nt)) != 0 ||
+        *GetSidSubAuthorityCount(sid) != XELEM_CNT(sub)) {
+        return 0;
+    }
+    for (i = 0; i < XELEM_CNT(sub); i++) {
+        if (*GetSidSubAuthority(sid, i) != sub[i]) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* The current user, or an account that controls the machine anyway, as root
+ * does on POSIX. Owner rights go to the owner, which is checked itself. */
+static int wolfPSA_StoreIsTrusted(PSID sid, PSID self)
+{
+    return IsValidSid(sid) &&
+           (EqualSid(sid, self) ||
+            IsWellKnownSid(sid, WinLocalSystemSid) ||
+            IsWellKnownSid(sid, WinBuiltinAdministratorsSid) ||
+            IsWellKnownSid(sid, WinCreatorOwnerRightsSid) ||
+            wolfPSA_StoreIsInstaller(sid));
+}
+
+/* Refuses a DACL that gives an untrusted account one of the rights */
+static int wolfPSA_StoreCheckDacl(PACL dacl, PSID self, DWORD rights)
+{
+    ACCESS_ALLOWED_ACE* ace;
+    void* entry;
+    DWORD i;
+
+    /* Without a DACL, everyone has full access */
+    if (dacl == NULL) {
+        return WOLFPSA_STORE_PATH_REJECTED;
+    }
+    for (i = 0; i < dacl->AceCount; i++) {
+        entry = NULL;
+        if (!GetAce(dacl, i, &entry)) {
+            return WOLFPSA_STORE_PATH_UNKNOWN;
+        }
+        ace = (ACCESS_ALLOWED_ACE*)entry;
+        if ((ace->Header.AceFlags & INHERIT_ONLY_ACE) != 0 ||
+            ace->Header.AceType == ACCESS_DENIED_ACE_TYPE) {
+            continue;
+        }
+        if (ace->Header.AceType != ACCESS_ALLOWED_ACE_TYPE) {
+            return WOLFPSA_STORE_PATH_REJECTED;
+        }
+        if ((ace->Mask & rights) != 0 &&
+            !wolfPSA_StoreIsTrusted((PSID)&ace->SidStart, self)) {
+            return WOLFPSA_STORE_PATH_REJECTED;
+        }
+    }
+    return WOLFPSA_STORE_PATH_OK;
+}
+
+static int wolfPSA_StoreCheckAcl(const WCHAR* path, PSID self, DWORD rights)
+{
+    BY_HANDLE_FILE_INFORMATION info;
+    PSECURITY_DESCRIPTOR desc = NULL;
+    PSID owner = NULL;
+    PACL dacl = NULL;
+    HANDLE dir;
+    int ret = WOLFPSA_STORE_PATH_UNKNOWN;
+
+    dir = CreateFileW(path, READ_CONTROL | FILE_READ_ATTRIBUTES,
+                      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                      NULL, OPEN_EXISTING,
+                      FILE_FLAG_BACKUP_SEMANTICS |
+                      FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+    if (dir == INVALID_HANDLE_VALUE) {
+        return WOLFPSA_STORE_PATH_UNKNOWN;
+    }
+    if (!GetFileInformationByHandle(dir, &info)) {
+        CloseHandle(dir);
+        return WOLFPSA_STORE_PATH_UNKNOWN;
+    }
+    /* Write access is enough to point a junction somewhere else */
+    if ((info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
+        rights |= WOLFPSA_STORE_DIR_RIGHTS;
+    }
+    if (GetSecurityInfo(dir, SE_FILE_OBJECT,
+                        OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+                        &owner, NULL, &dacl, NULL, &desc) == ERROR_SUCCESS) {
+        if (owner == NULL || !wolfPSA_StoreIsTrusted(owner, self)) {
+            ret = WOLFPSA_STORE_PATH_REJECTED;
+        }
+        else {
+            ret = wolfPSA_StoreCheckDacl(dacl, self, rights);
+        }
+        LocalFree(desc);
+    }
+    CloseHandle(dir);
+    return ret;
+}
+
+/* Length of the drive or share a full path starts with, or 0 when there is
+ * none. The separator counts, but a share may end without one. */
+static size_t wolfPSA_StoreRootLen(const WCHAR* path)
+{
+    size_t len = 0;
+    int is_share = 1;
+    int parts = 2;
+
+    if (wcsncmp(path, L"\\\\?\\UNC\\", 8) == 0) {
+        len = 8;
+    }
+    else if (wcsncmp(path, L"\\\\?\\", 4) == 0) {
+        len = 4;
+        is_share = 0;
+    }
+    else if (wcsncmp(path, L"\\\\", 2) == 0) {
+        len = 2;
+    }
+    else {
+        is_share = 0;
+    }
+    if (!is_share) {
+        parts = 1;
+    }
+
+    for (; parts > 0; parts--) {
+        while (path[len] != L'\\') {
+            if (path[len] == L'\0') {
+                return (is_share && parts == 1) ? len : 0;
+            }
+            len++;
+        }
+        len++;
+    }
+    return len;
+}
+
+/* Checks every directory above path, which it shortens on the way */
+static int wolfPSA_StoreCheckParents(WCHAR* path, PSID self)
+{
+    size_t root = wolfPSA_StoreRootLen(path);
+    size_t len = wcslen(path);
+    int ret;
+
+    if (root == 0) {
+        return WOLFPSA_STORE_PATH_UNKNOWN;
+    }
+    while (len > root && path[len - 1] == L'\\') {
+        len--;
+    }
+    while (len > root) {
+        while (len > root && path[len - 1] != L'\\') {
+            len--;
+        }
+        while (len > root && path[len - 1] == L'\\') {
+            len--;
+        }
+        path[len] = L'\0';
+        if (len > root) {
+            ret = wolfPSA_StoreCheckAcl(path, self,
+                                        WOLFPSA_STORE_PARENT_RIGHTS);
+            if (ret != WOLFPSA_STORE_PATH_OK) {
+                return ret;
+            }
+        }
+    }
+    return wolfPSA_StoreCheckAcl(path, self, WOLFPSA_STORE_ROOT_RIGHTS);
+}
+
+/* Checks the parents in the path as written, then the real ones, which
+ * differ when a parent is a junction or a symbolic link. */
+static int wolfPSA_StoreCheckTree(const char* dirPath)
+{
+    WOLFPSA_StoreUser owner;
+    WCHAR name[WOLFPSA_STORE_MAX_PATH];
+    WCHAR path[WOLFPSA_STORE_MAX_FULL_PATH];
+    HANDLE dir;
+    DWORD len;
+    int ret;
+
+    if (wolfPSA_StoreGetUser(&owner) != 0) {
+        return WOLFPSA_STORE_PATH_UNKNOWN;
+    }
+    /* The full path may hold characters outside the ANSI code page */
+    if (MultiByteToWideChar(AreFileApisANSI() ? CP_ACP : CP_OEMCP, 0, dirPath,
+                            -1, name, WOLFPSA_STORE_MAX_PATH) == 0) {
+        return WOLFPSA_STORE_PATH_UNKNOWN;
+    }
+    ret = wolfPSA_StoreCheckAcl(name, owner.user.User.Sid,
+                                WOLFPSA_STORE_DIR_RIGHTS);
+    if (ret != WOLFPSA_STORE_PATH_OK) {
+        return ret;
+    }
+
+    len = GetFullPathNameW(name, WOLFPSA_STORE_MAX_FULL_PATH, path, NULL);
+    if (len == 0 || len >= WOLFPSA_STORE_MAX_FULL_PATH) {
+        return WOLFPSA_STORE_PATH_UNKNOWN;
+    }
+    ret = wolfPSA_StoreCheckParents(path, owner.user.User.Sid);
+    if (ret != WOLFPSA_STORE_PATH_OK) {
+        return ret;
+    }
+
+    dir = CreateFileW(name, 0,
+                      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                      NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    if (dir == INVALID_HANDLE_VALUE) {
+        return WOLFPSA_STORE_PATH_UNKNOWN;
+    }
+    len = GetFinalPathNameByHandleW(dir, path, WOLFPSA_STORE_MAX_FULL_PATH,
+                                    FILE_NAME_OPENED | VOLUME_NAME_DOS);
+    CloseHandle(dir);
+    if (len == 0 || len >= WOLFPSA_STORE_MAX_FULL_PATH) {
+        return WOLFPSA_STORE_PATH_UNKNOWN;
+    }
+    return wolfPSA_StoreCheckParents(path, owner.user.User.Sid);
+}
+#endif
+
 static int wolfPSA_StoreCheckLeaf(const char* dirPath)
 {
 #if defined(_WIN32) || defined(_MSC_VER)
     DWORD attrs;
+    size_t len = XSTRLEN(dirPath);
+    size_t name = len;
 
+    /* Windows reads "D:", "keys " and "keys.." as another directory than the
+     * one in "D:/file", "keys /file" and "keys../file". */
+    if (len == 0 || dirPath[len - 1] == ':' || dirPath[len - 1] == ' ') {
+        return WOLFPSA_STORE_PATH_REJECTED;
+    }
+    while (name > 0 && dirPath[name - 1] != '/' && dirPath[name - 1] != '\\' &&
+           dirPath[name - 1] != ':') {
+        name--;
+    }
+    if (dirPath[len - 1] == '.' && XSTRCMP(dirPath + name, ".") != 0 &&
+        XSTRCMP(dirPath + name, "..") != 0) {
+        return WOLFPSA_STORE_PATH_REJECTED;
+    }
     attrs = GetFileAttributesA(dirPath);
     if (attrs == INVALID_FILE_ATTRIBUTES) {
         return WOLFPSA_STORE_PATH_UNKNOWN;
@@ -311,7 +653,11 @@ static int wolfPSA_StoreCheckAncestors(int fd)
 static int wolfPSA_StoreCheckPath(const char* dirPath)
 {
     int ret = wolfPSA_StoreCheckLeaf(dirPath);
-#if !defined(_WIN32) && !defined(_MSC_VER)
+#if defined(_WIN32) || defined(_MSC_VER)
+    if (ret == WOLFPSA_STORE_PATH_OK) {
+        ret = wolfPSA_StoreCheckTree(dirPath);
+    }
+#else
     int leafFd = -1;
 
     if (ret != WOLFPSA_STORE_PATH_OK) {
@@ -370,13 +716,16 @@ static int wolfPSA_StoreCreateTempFile(WOLFPSA_FileStoreCtx* ctx,
     }
 
 #if defined(_WIN32) || defined(_MSC_VER)
+    WOLFPSA_StoreOwnerOnly sec;
     char templateBuf[WOLFPSA_STORE_MAX_PATH];
+    HANDLE file;
     int ret;
     int fd;
 
     ret = XSNPRINTF(templateBuf, sizeof(templateBuf),
                     "%s/psa_tmp_%08lx_%08lx_XXXXXX", dirPath,
-                    (unsigned long)_getpid(), (unsigned long)GetTickCount());
+                    (unsigned long)GetCurrentProcessId(),
+                    (unsigned long)GetTickCount());
     if (ret <= 0 || ret >= (int)sizeof(templateBuf)) {
         return WOLFPSA_STORE_IO_ERROR;
     }
@@ -385,16 +734,26 @@ static int wolfPSA_StoreCreateTempFile(WOLFPSA_FileStoreCtx* ctx,
         return WOLFPSA_STORE_IO_ERROR;
     }
 
-    fd = _open(templateBuf, _O_CREAT | _O_EXCL | _O_BINARY | _O_WRONLY,
-               _S_IREAD | _S_IWRITE);
+    if (wolfPSA_StoreInitOwnerOnly(&sec) != 0) {
+        return WOLFPSA_STORE_IO_ERROR;
+    }
+    file = CreateFileA(templateBuf, GENERIC_WRITE, 0, &sec.attrs, CREATE_NEW,
+                       FILE_ATTRIBUTE_NORMAL, NULL);
+    if (file == INVALID_HANDLE_VALUE) {
+        return WOLFPSA_STORE_IO_ERROR;
+    }
+
+    fd = _open_osfhandle((intptr_t)file, _O_BINARY | _O_WRONLY);
     if (fd == -1) {
+        CloseHandle(file);
+        DeleteFileA(templateBuf);
         return WOLFPSA_STORE_IO_ERROR;
     }
 
     ctx->file = _fdopen(fd, "wb");
     if (ctx->file == NULL) {
         _close(fd);
-        _unlink(templateBuf);
+        DeleteFileA(templateBuf);
         return WOLFPSA_STORE_IO_ERROR;
     }
 

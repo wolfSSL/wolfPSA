@@ -144,6 +144,59 @@ Signing may read its inputs and the signature buffer more than once. If another
 thread or a client changes them during the call, the private key can leak. A
 Secure service must sign from and into memory that its clients cannot write.
 
+## Key store
+
+By default, persistent keys are files in `./.store`. The environment variable
+`WOLFPSA_TOKEN_PATH` names another directory, and the C define
+`-DWOLFPSA_DEFAULT_TOKEN_PATH=/var/lib/app/keys` (without quotes) changes the
+default. wolfPSA creates the directory for the current user only, but not the
+directories above it. Zephyr builds keep keys in secure storage instead (see
+`zephyr/README.md`), and `WOLFPSA_CUSTOM_STORE` replaces the file store with
+your own.
+
+The file store refuses a directory that another account can change, and returns
+`PSA_ERROR_STORAGE_FAILURE`:
+
+- The store directory itself must not be a symbolic link or a junction.
+- On POSIX systems, the directory and every directory above it have to belong to
+  the current user or root and must not be writable by group or others. Above
+  the store, a sticky directory such as `/tmp` is fine.
+- On Windows, only the current user, the system and administrators may change
+  the directory. Other accounts may add files to the directories above it, but
+  not rename, delete or take over any of them, or write to a junction in the
+  path. Folders created directly under `C:\` usually let every logged-in user
+  rename them, so put the store below the user profile instead.
+
+On Windows, the store path must not be only a drive, such as `D:`, or end in a
+space or in a name with a trailing dot, such as `keys.`. wolfPSA checks the path
+as written and the directory it finally resolves to. If the target of a junction
+contains another junction, the directories in between are not checked, so avoid
+such paths.
+
+wolfPSA does not create or destroy keys with the read-only lifetime
+(`PSA_KEY_PERSISTENCE_READ_ONLY`). To remove one that an older version created,
+delete its record from the store: `psa_key_<id>_0000000000000000`, with the key
+id as 16 hexadecimal digits, in the file store.
+
+An RSA key that an older version imported in a SubjectPublicKeyInfo or PKCS#8
+wrapper still works, but `psa_export_key()` returns it with the wrapper. Import
+the key again to store it as PKCS#1.
+
+A store that an older version created on Windows keeps the permissions it
+inherited. If wolfPSA refuses the directory because of them, or other accounts
+can read it, copy the keys to a new directory. Stop the application, then run
+these commands in `cmd.exe` as administrator. `NEW` and `OLD` stand for the full
+paths of the two directories, and `ACCOUNT` for the account that runs wolfPSA:
+
+```
+mkdir "NEW"
+icacls "NEW" /inheritance:r /grant:r "ACCOUNT:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F"
+copy "OLD\psa_key_*" "NEW"
+```
+
+Only that account and administrators (`*S-1-5-32-544`) can access the copies. Set
+`WOLFPSA_TOKEN_PATH` to the new directory and delete the old one.
+
 ## Repository layout
 
 - `src/` : wolfPSA implementation sources.
