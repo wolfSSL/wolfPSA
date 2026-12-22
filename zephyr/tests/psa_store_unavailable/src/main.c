@@ -32,7 +32,7 @@
 #include <psa/crypto.h>
 #include <string.h>
 
-/* Volatile keys never touch the store, so they must work regardless. */
+/* Volatile keys are never stored, so they must work regardless. */
 ZTEST(wolfpsa_store_unavailable, test_volatile_key_still_works)
 {
 	psa_key_attributes_t a = PSA_KEY_ATTRIBUTES_INIT;

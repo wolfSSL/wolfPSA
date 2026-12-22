@@ -48,7 +48,7 @@
  * Zephyr's default ITS UID width).
  *
  * When CONFIG_SECURE_STORAGE is not enabled the entry points fall back to a
- * "not available" stub: only volatile keys work (they never touch the store),
+ * "not available" stub: only volatile keys work (they are never stored),
  * and persistent-key APIs degrade cleanly to a storage error.
  */
 

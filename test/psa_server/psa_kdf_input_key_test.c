@@ -288,6 +288,180 @@ static void test_output_key_permission(void)
     }
 }
 
+/* Bytes may only leave the operation when every input key permits DERIVE.
+ * Verifying them works with a verify-only key as well. */
+static void test_output_bytes_permission(void)
+{
+    static const struct {
+        const char *name;
+        psa_key_usage_t secret_usage;
+        psa_key_usage_t info_usage;
+        psa_status_t expected;
+    } cases[] = {
+        { "output, DERIVE keys", PSA_KEY_USAGE_DERIVE, PSA_KEY_USAGE_DERIVE,
+          PSA_SUCCESS },
+        { "output, DERIVE and verify secret", PSA_KEY_USAGE_DERIVE |
+          PSA_KEY_USAGE_VERIFY_DERIVATION, PSA_KEY_USAGE_DERIVE, PSA_SUCCESS },
+        { "output, verify-only secret", PSA_KEY_USAGE_VERIFY_DERIVATION,
+          PSA_KEY_USAGE_DERIVE, PSA_ERROR_NOT_PERMITTED },
+        { "output, verify-only info", PSA_KEY_USAGE_DERIVE,
+          PSA_KEY_USAGE_VERIFY_DERIVATION, PSA_ERROR_NOT_PERMITTED },
+    };
+    psa_algorithm_t alg = PSA_ALG_HKDF(PSA_ALG_SHA_256);
+    psa_key_attributes_t out_attrs = psa_key_attributes_init();
+    psa_key_derivation_operation_t op;
+    psa_key_id_t secret;
+    psa_key_id_t info;
+    psa_key_id_t out_id;
+    psa_status_t status;
+    uint8_t want[16];
+    uint8_t out[16];
+    size_t i;
+    int mode;
+
+    psa_set_key_bits(&out_attrs, 128);
+
+    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        secret = PSA_KEY_ID_NULL;
+        info = PSA_KEY_ID_NULL;
+        out_id = PSA_KEY_ID_NULL;
+        status = import_usage_key(kdf_input, sizeof(kdf_input), alg,
+                                  PSA_KEY_TYPE_DERIVE, cases[i].secret_usage,
+                                  &secret);
+        if (status == PSA_SUCCESS)
+            status = import_usage_key(kdf_input, sizeof(kdf_input), alg,
+                                      PSA_KEY_TYPE_RAW_DATA,
+                                      cases[i].info_usage, &info);
+        if (expect_status(cases[i].name, status, PSA_SUCCESS) != 0)
+            failures++;
+
+        /* 0: output_bytes, 1: verify_bytes, 2: output_key, 3: output_key of an
+         * SLH-DSA key, which has its own output path */
+        for (mode = 0; mode < 4; mode++) {
+            if (mode == 3 && cases[i].expected == PSA_SUCCESS)
+                break;
+            op = psa_key_derivation_operation_init();
+            status = psa_key_derivation_setup(&op, alg);
+            if (status == PSA_ERROR_NOT_SUPPORTED)
+                break;
+            if (status == PSA_SUCCESS)
+                status = psa_key_derivation_input_key(
+                    &op, PSA_KEY_DERIVATION_INPUT_SECRET, secret);
+            if (status == PSA_SUCCESS)
+                status = psa_key_derivation_input_key(
+                    &op, PSA_KEY_DERIVATION_INPUT_INFO, info);
+            if (expect_status(cases[i].name, status, PSA_SUCCESS) != 0)
+                failures++;
+
+            memset(out, 0, sizeof(out));
+            if (mode == 0) {
+                status = psa_key_derivation_output_bytes(&op, out,
+                                                         sizeof(out));
+                if (i == 0)
+                    memcpy(want, out, sizeof(want));
+                if (cases[i].expected == PSA_SUCCESS) {
+                    if (memcmp(out, want, sizeof(want)) != 0) {
+                        printf("FAIL %s: other bytes\n", cases[i].name);
+                        failures++;
+                    }
+                }
+                else if (expect_status("verify after a refused output",
+                                       psa_key_derivation_verify_bytes(&op,
+                                           want, sizeof(want)),
+                                       PSA_ERROR_BAD_STATE) != 0)
+                    failures++;
+            }
+            else if (mode == 1) {
+                status = psa_key_derivation_verify_bytes(&op, want, 0);
+                if (status == PSA_SUCCESS)
+                    status = psa_key_derivation_verify_bytes(&op, want,
+                                                             sizeof(want));
+            }
+            else {
+                psa_set_key_type(&out_attrs, (mode == 2) ?
+                    PSA_KEY_TYPE_RAW_DATA :
+                    PSA_KEY_TYPE_SLH_DSA_KEY_PAIR(PSA_SLH_DSA_FAMILY_SHA2_S));
+                status = psa_key_derivation_output_key(&out_attrs, &op,
+                                                       &out_id);
+            }
+            if (expect_status(cases[i].name, status, (mode == 1) ?
+                              PSA_SUCCESS : cases[i].expected) != 0)
+                failures++;
+            psa_key_derivation_abort(&op);
+        }
+        psa_destroy_key(out_id);
+        psa_destroy_key(info);
+        psa_destroy_key(secret);
+    }
+}
+
+/* Raw key agreement outputs its secret unchanged, so a key input as the secret
+ * is refused. */
+static void test_raw_agreement_secret_key(void)
+{
+    psa_key_derivation_operation_t op = psa_key_derivation_operation_init();
+    psa_key_id_t kid = PSA_KEY_ID_NULL;
+    psa_status_t status;
+
+    status = psa_key_derivation_setup(&op, PSA_ALG_ECDH);
+    if (status == PSA_ERROR_NOT_SUPPORTED ||
+        status == PSA_ERROR_INVALID_ARGUMENT)
+        return;
+    if (status == PSA_SUCCESS)
+        status = import_usage_key(kdf_input, sizeof(kdf_input), PSA_ALG_ECDH,
+                                  PSA_KEY_TYPE_DERIVE, PSA_KEY_USAGE_DERIVE,
+                                  &kid);
+    if (expect_status("raw agreement setup", status, PSA_SUCCESS) != 0)
+        failures++;
+    status = psa_key_derivation_input_key(&op, PSA_KEY_DERIVATION_INPUT_SECRET,
+                                          kid);
+    if (expect_status("raw agreement secret from key", status,
+                      PSA_ERROR_INVALID_ARGUMENT) != 0)
+        failures++;
+    psa_key_derivation_abort(&op);
+    psa_destroy_key(kid);
+}
+
+/* A key agreement with a KDF takes a key as the salt when the key's algorithm
+ * is the same combination, and refuses it when the KDF differs. */
+static void test_agreement_kdf_salt_key(void)
+{
+    static const struct {
+        const char *name;
+        psa_algorithm_t kdf;
+        psa_status_t expected;
+    } cases[] = {
+        { "agreement salt key", PSA_ALG_HKDF(PSA_ALG_SHA_256), PSA_SUCCESS },
+        { "agreement salt key, other KDF", PSA_ALG_HKDF(PSA_ALG_SHA_384),
+          PSA_ERROR_NOT_PERMITTED },
+    };
+    psa_key_derivation_operation_t op = psa_key_derivation_operation_init();
+    psa_key_id_t kid;
+    psa_status_t status;
+    size_t i;
+
+    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        status = psa_key_derivation_setup(&op,
+            PSA_ALG_KEY_AGREEMENT(PSA_ALG_ECDH, PSA_ALG_HKDF(PSA_ALG_SHA_256)));
+        if (status == PSA_ERROR_NOT_SUPPORTED)
+            return;
+        kid = PSA_KEY_ID_NULL;
+        if (status == PSA_SUCCESS)
+            status = import_usage_key(kdf_input, sizeof(kdf_input),
+                PSA_ALG_KEY_AGREEMENT(PSA_ALG_ECDH, cases[i].kdf),
+                PSA_KEY_TYPE_RAW_DATA, PSA_KEY_USAGE_DERIVE, &kid);
+        if (expect_status("agreement setup", status, PSA_SUCCESS) != 0)
+            failures++;
+        status = psa_key_derivation_input_key(&op,
+                                              PSA_KEY_DERIVATION_INPUT_SALT,
+                                              kid);
+        if (expect_status(cases[i].name, status, cases[i].expected) != 0)
+            failures++;
+        psa_key_derivation_abort(&op);
+        psa_destroy_key(kid);
+    }
+}
+
 int main(void)
 {
     static const uint8_t aes_key[16] = {
@@ -405,6 +579,9 @@ int main(void)
 
     test_input_key_types();
     test_output_key_permission();
+    test_output_bytes_permission();
+    test_raw_agreement_secret_key();
+    test_agreement_kdf_salt_key();
 
     if (failures == 0) {
         printf("input-key tests: all passed\n");

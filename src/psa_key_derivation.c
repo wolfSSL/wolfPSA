@@ -102,6 +102,7 @@ typedef struct wolfpsa_kdf_ctx {
     int is_raw_kdf;
     int output_started;
     int can_output_key;
+    int verify_only; /* an input key lacks PSA_KEY_USAGE_DERIVE */
     /* PSA: once a call on the operation fails, the operation is in an error
      * state and only psa_key_derivation_abort() may follow. */
     int error_state;
@@ -550,7 +551,8 @@ psa_status_t psa_key_derivation_setup(psa_key_derivation_operation_t *operation,
         return PSA_ERROR_INVALID_ARGUMENT;
     }
     if (operation->opaque != (uintptr_t)NULL) {
-        return PSA_ERROR_BAD_STATE;
+        return wolfpsa_kdf_done(wolfpsa_kdf_get_ctx(operation),
+                                PSA_ERROR_BAD_STATE);
     }
     if (!wolfPSA_CryptoReady()) {
         return PSA_ERROR_BAD_STATE;
@@ -960,6 +962,10 @@ static psa_status_t wolfpsa_kdf_input_key(psa_key_derivation_operation_t *
     if (ctx == NULL) {
         return PSA_ERROR_BAD_STATE;
     }
+    /* The secret is output as it is, which would export the key. */
+    if (ctx->is_raw_kdf) {
+        return PSA_ERROR_INVALID_ARGUMENT;
+    }
     status = wolfpsa_get_key_data(key, &attributes, &key_data,
                                   &key_data_length);
     if (status != PSA_SUCCESS) {
@@ -996,6 +1002,9 @@ static psa_status_t wolfpsa_kdf_input_key(psa_key_derivation_operation_t *
                                      key_data, key_data_length);
     wolfpsa_forcezero_free_key_data(key_data, key_data_length);
 
+    if ((psa_get_key_usage_flags(&attributes) & PSA_KEY_USAGE_DERIVE) == 0) {
+        ctx->verify_only = 1;
+    }
     /* Only a secret or password from a DERIVE key permits output_key */
     if (status == PSA_SUCCESS &&
         (psa_get_key_usage_flags(&attributes) & PSA_KEY_USAGE_DERIVE) &&
@@ -2189,6 +2198,9 @@ psa_status_t psa_key_derivation_output_bytes(psa_key_derivation_operation_t *
     if (status != PSA_SUCCESS) {
         return status;
     }
+    if (ctx->verify_only) {
+        return wolfpsa_kdf_done(ctx, PSA_ERROR_NOT_PERMITTED);
+    }
     return wolfpsa_kdf_done(ctx,
                             wolfpsa_kdf_output_bytes(operation, output,
                                                      output_length));
@@ -2214,7 +2226,7 @@ static psa_status_t wolfpsa_kdf_output_key(const psa_key_attributes_t *
         return PSA_ERROR_INVALID_ARGUMENT;
     }
 
-    if (!ctx->can_output_key) {
+    if (!ctx->can_output_key || ctx->verify_only) {
         return PSA_ERROR_NOT_PERMITTED;
     }
 
@@ -2295,15 +2307,14 @@ static psa_status_t wolfpsa_kdf_verify_bytes(psa_key_derivation_operation_t *
         return PSA_ERROR_INVALID_ARGUMENT;
     }
     if (expected_length == 0) {
-        return psa_key_derivation_output_bytes(operation, &dummy, 0);
+        return wolfpsa_kdf_output_bytes(operation, &dummy, 0);
     }
 
     buffer = (uint8_t *)XMALLOC(expected_length, NULL, DYNAMIC_TYPE_TMP_BUFFER);
     if (buffer == NULL) {
         return PSA_ERROR_INSUFFICIENT_MEMORY;
     }
-    status = psa_key_derivation_output_bytes(operation, buffer,
-                                             expected_length);
+    status = wolfpsa_kdf_output_bytes(operation, buffer, expected_length);
     if (status != PSA_SUCCESS) {
         wc_ForceZero(buffer, expected_length);
         XFREE(buffer, NULL, DYNAMIC_TYPE_TMP_BUFFER);

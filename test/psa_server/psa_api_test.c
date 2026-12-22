@@ -2090,6 +2090,8 @@ static int test_copy_key_persistent_inherits_unspecified_type(void)
                             PSA_KEY_USAGE_EXPORT | PSA_KEY_USAGE_ENCRYPT);
     psa_set_key_algorithm(&dst_attrs, PSA_ALG_CBC_NO_PADDING);
     psa_set_key_lifetime(&dst_attrs, PSA_KEY_LIFETIME_PERSISTENT);
+    psa_set_key_id(&dst_attrs, persistent_id + 1u);
+    (void)psa_destroy_key(persistent_id + 1u);
 
     st = psa_copy_key(src_key, &dst_attrs, &copy_key);
     if (check_status(st, "psa_copy_key persistent inherits unspecified type") != TEST_OK) {
@@ -4886,15 +4888,12 @@ static int test_import_key_auto_id_uses_vendor_range(void)
         goto cleanup;
     }
 
-    /* The PSA API reserves the user id range
-     * [PSA_KEY_ID_USER_MIN, PSA_KEY_ID_USER_MAX] for caller-specified
-     * persistent keys. Implementation-assigned (volatile) ids must come from
-     * the vendor range so an auto-assigned id can never collide with - and
-     * thus shadow on read or leave undestroyed on disk - a persistent key
-     * that a caller created with the same numeric id. */
-    if (check_true(key_id >= PSA_KEY_ID_VENDOR_MIN &&
+    /* A volatile import gets an id above those that older releases assigned to
+     * persistent keys. */
+    if (check_true(key_id >= PSA_KEY_ID_VENDOR_MIN + 0x01000000u &&
                    key_id <= PSA_KEY_ID_VENDOR_MAX,
-                   "auto-assigned volatile id avoids the user range") != TEST_OK) {
+                   "auto-assigned volatile id avoids persistent ids") !=
+        TEST_OK) {
         printf("  got key id 0x%08lx\n", (unsigned long)key_id);
         goto cleanup;
     }
@@ -4905,6 +4904,72 @@ cleanup:
     if (key_id != PSA_KEY_ID_NULL) {
         (void)psa_destroy_key(key_id);
     }
+    return result;
+}
+
+/* A persistent key needs an id from the user range: no id and vendor ids are
+ * refused by import, generate and copy. */
+static int test_persistent_key_id_range(void)
+{
+    static const uint8_t key_data[16] = { 1 };
+    static const psa_key_id_t bad[] = {
+        PSA_KEY_ID_NULL, PSA_KEY_ID_USER_MAX + 1u, PSA_KEY_ID_VENDOR_MAX
+    };
+    psa_key_attributes_t attrs = psa_key_attributes_init();
+    psa_key_id_t source = PSA_KEY_ID_NULL;
+    psa_key_id_t key_id = PSA_KEY_ID_NULL;
+    psa_status_t st;
+    size_t i;
+    int result = TEST_OK;
+
+    psa_set_key_type(&attrs, PSA_KEY_TYPE_AES);
+    psa_set_key_bits(&attrs, 128);
+    psa_set_key_usage_flags(&attrs, PSA_KEY_USAGE_COPY);
+    psa_set_key_algorithm(&attrs, PSA_ALG_CTR);
+    /* A copy must keep the lifetime, so the source is persistent as well. */
+    psa_set_key_lifetime(&attrs, PSA_KEY_LIFETIME_PERSISTENT);
+    psa_set_key_id(&attrs, PSA_KEY_ID_USER_MAX - 1u);
+    (void)psa_destroy_key(PSA_KEY_ID_USER_MAX - 1u);
+    st = psa_import_key(&attrs, key_data, sizeof(key_data), &source);
+    if (check_status(st, "psa_import_key(persistent source)") != TEST_OK) {
+        return TEST_FAIL;
+    }
+
+    for (i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        attrs.id = bad[i];
+        st = psa_import_key(&attrs, key_data, sizeof(key_data), &key_id);
+        if (check_true(st == PSA_ERROR_INVALID_ARGUMENT,
+                       "import refuses the persistent id") != TEST_OK) {
+            (void)psa_destroy_key(key_id);
+            result = TEST_FAIL;
+        }
+        st = psa_generate_key(&attrs, &key_id);
+        if (check_true(st == PSA_ERROR_INVALID_ARGUMENT,
+                       "generate refuses the persistent id") != TEST_OK) {
+            (void)psa_destroy_key(key_id);
+            result = TEST_FAIL;
+        }
+        st = psa_copy_key(source, &attrs, &key_id);
+        if (check_true(st == PSA_ERROR_INVALID_ARGUMENT,
+                       "copy refuses the persistent id") != TEST_OK) {
+            (void)psa_destroy_key(key_id);
+            result = TEST_FAIL;
+        }
+    }
+
+    psa_set_key_id(&attrs, PSA_KEY_ID_USER_MAX);
+    (void)psa_destroy_key(PSA_KEY_ID_USER_MAX);
+    st = psa_import_key(&attrs, key_data, sizeof(key_data), &key_id);
+    if (check_status(st, "psa_import_key(highest user id)") != TEST_OK) {
+        result = TEST_FAIL;
+    }
+    (void)psa_destroy_key(PSA_KEY_ID_USER_MAX);
+    st = psa_copy_key(source, &attrs, &key_id);
+    if (check_status(st, "psa_copy_key(highest user id)") != TEST_OK) {
+        result = TEST_FAIL;
+    }
+    (void)psa_destroy_key(PSA_KEY_ID_USER_MAX);
+    (void)psa_destroy_key(source);
     return result;
 }
 
@@ -9255,6 +9320,12 @@ int main(int argc, char** argv)
     if (only == NULL || strcmp(only, "import_key_auto_id_vendor_range") == 0) {
         if (run_named_test("import_key_auto_id_vendor_range",
                            test_import_key_auto_id_uses_vendor_range) == TEST_FAIL) {
+            return TEST_FAIL;
+        }
+    }
+    if (only == NULL || strcmp(only, "persistent_key_id_range") == 0) {
+        if (run_named_test("persistent_key_id_range",
+                           test_persistent_key_id_range) == TEST_FAIL) {
             return TEST_FAIL;
         }
     }
