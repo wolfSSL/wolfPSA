@@ -1094,6 +1094,19 @@ int mbedtls_pk_write_key_pem(const mbedtls_pk_context* ctx,
 #endif /* MBEDTLS_BASE64_C */
 #endif /* MBEDTLS_PK_WRITE_C */
 
+#if defined(HAVE_ECC) || \
+    (defined(PK_MLDSA) && defined(WOLFSSL_MLDSA_CHECK_KEY))
+/* A pair that wolfCrypt cannot check in this build is not a mismatch */
+static int PkCheckPairRet(int wcRet)
+{
+    if (wcRet == WC_NO_ERR_TRACE(NOT_COMPILED_IN) ||
+            wcRet == WC_NO_ERR_TRACE(NO_VALID_DEVID)) {
+        return MBEDTLS_ERR_PK_FEATURE_UNAVAILABLE;
+    }
+    return wolfPSA_MbedRet(wcRet, MBEDTLS_ERR_PK_TYPE_MISMATCH);
+}
+#endif /* HAVE_ECC || (PK_MLDSA && WOLFSSL_MLDSA_CHECK_KEY) */
+
 #if defined(PK_MLDSA) && defined(WOLFSSL_MLDSA_CHECK_KEY)
 /* prv may have no public key, so check pub against its private values */
 static int PkMlDsaCheckPair(const mbedtls_pk_context* pub,
@@ -1120,7 +1133,7 @@ static int PkMlDsaCheckPair(const mbedtls_pk_context* pub,
         ret = wc_MlDsaKey_CheckKey(mldsa);
     }
     wc_MlDsaKey_Delete(mldsa, &mldsa);
-    return wolfPSA_MbedRet(ret, MBEDTLS_ERR_PK_TYPE_MISMATCH);
+    return PkCheckPairRet(ret);
 }
 #endif /* PK_MLDSA && WOLFSSL_MLDSA_CHECK_KEY */
 
@@ -1152,8 +1165,7 @@ static int PkEccCheckPair(const mbedtls_pk_context* pub,
     }
     wc_ecc_key_free(pubKey);
     wc_ecc_key_free(prvKey);
-    return wolfPSA_MbedRet(ret, (ret == WC_NO_ERR_TRACE(NOT_COMPILED_IN)) ?
-        MBEDTLS_ERR_PK_FEATURE_UNAVAILABLE : MBEDTLS_ERR_PK_TYPE_MISMATCH);
+    return PkCheckPairRet(ret);
 }
 #endif /* HAVE_ECC */
 

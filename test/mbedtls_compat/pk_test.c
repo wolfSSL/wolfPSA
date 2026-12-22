@@ -358,17 +358,22 @@ static void CheckPair(void)
     } cases[] = {
         { "ec_256_pub.pem", "ec_256_prv.pem", 0 },
         { "ec_256_pub.pem", "server5.key", MISMATCH },
-        { "server1.pubkey", "server1.key", 0 },
-        { "server1.pubkey", "server2.key", MISMATCH },
         { "ec_256_pub.pem", "server1.key", MISMATCH },
         { "ec_521_pub.pem", "ec_521_prv.pem", 0 },
         { "ec_521_pub.pem", "ec_256_prv.pem", MISMATCH },
         { "ec_256_pub.pem", "ec_521_prv.pem", MISMATCH },
         { "rsa4096_pub.pem", "server1.key", MISMATCH },
         { "server1.pubkey", "rsa4096_prv.pem", MISMATCH },
+#if defined(MBEDTLS_PK_WRITE_C)
+        /* RSA keys of one size are compared as written */
+        { "server1.pubkey", "server1.key", 0 },
+        { "server1.pubkey", "server2.key", MISMATCH },
         { "rsa4096_pub.pem", "rsa4096_prv.pem", 0 },
-        /* Not in TF-PSA-Crypto's cases */
         { "rsa_pkcs1_2048_public.der", "server1.key", MISMATCH },
+#else
+        { "server1.pubkey", "server1.key", UNAVAILABLE },
+#endif /* MBEDTLS_PK_WRITE_C */
+        /* Not in TF-PSA-Crypto's cases */
         { CERT("ecc-keyPub.der"), CERT("ecc-keyPkcs8.der"), 0 },
         { CERT("ecc-keyPub.der"), CERT("ecc-privkey.der"), 0 },
         { X25519_PUB, "ec_256_prv.pem", MISMATCH },
@@ -920,9 +925,7 @@ int main(void)
         ParsePublicKeyFile, "parse_public_keyfile", NULL);
     CanDo();
     KeyType();
-#if defined(MBEDTLS_PK_WRITE_C)
     CheckPair();
-#endif /* MBEDTLS_PK_WRITE_C */
     CheckPairEccPoint();
 #if defined(TEST_MLDSA) && !defined(WOLFSSL_NO_ML_DSA_44)
     MlDsaUnused();
