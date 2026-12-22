@@ -684,17 +684,18 @@ X.509:
   `MBEDTLS_HAVE_TIME_DATE`.
 - `mbedtls_x509_crt_parse_path` needs `<dirent.h>`. On Windows, or with
   `NO_WOLFSSL_DIR`, it returns `MBEDTLS_ERR_X509_FILE_IO_ERROR`.
-- Of the profile (`mbedtls_ssl_conf_cert_profile`, by default
-  `mbedtls_x509_crt_profile_default`), only RSA and ML-DSA keys are checked:
-  RSA keys against `rsa_min_bitlen` and RSA in `allowed_pks`, and ML-DSA
-  keys against `MBEDTLS_X509_ID_FLAG(24)` in `allowed_pks`, which the default
-  and next profiles have and suiteb does not. As in Mbed TLS, a certificate
-  signed with such a key, and the peer's certificate with one, get
-  `MBEDTLS_X509_BADCERT_BAD_KEY` for a shorter RSA key and
-  `MBEDTLS_X509_BADCERT_BAD_PK` when the key's type is not allowed.
-  RSASSA-PSS counts as RSA. The hashes, curves and other key types are not
-  checked, nor a CRL's signature algorithm (no `MBEDTLS_X509_BADCRL_BAD_MD`
-  or `_BAD_PK`), and wolfSSL's own limits hold too.
+- The profile (`mbedtls_ssl_conf_cert_profile`, by default
+  `mbedtls_x509_crt_profile_default`) is applied as in Mbed TLS: to the
+  hash and key type of each certificate's signature but the trusted CA's,
+  to the key of each CA that signed one, to the peer's own key, and to each
+  CRL's signature and the key of its CA. ML-DSA keys, which Mbed TLS does
+  not have, are checked against `MBEDTLS_X509_ID_FLAG(24)` in
+  `allowed_pks`, which the default and next profiles have and suiteb does
+  not, and have no size or curve to check. An ML-DSA signature has no
+  separate hash. Ed25519 and Ed448 keys and signatures, which no profile
+  can name, pass any profile. RSASSA-PSS keys, which Mbed TLS does not
+  load, are checked as RSA keys, with `MBEDTLS_PK_RSASSA_PSS` in
+  `allowed_pks`. wolfSSL's own limits hold too.
 - An RSASSA-PSS signature with a salt longer than its hash does not verify,
   as wolfSSL is built without `WOLFSSL_PSS_LONG_SALT`. Mbed TLS's RSASSA-PSS
   test certificates and CRLs have such salts.

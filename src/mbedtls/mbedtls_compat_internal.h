@@ -69,6 +69,8 @@ WOLFSSL_LOCAL const char* MbedErrStr(int errnum, int high);
 
 /* MBEDTLS_PK_* of 3.6, for allowed_pks and the signature algorithms */
 #define MBED_PK_ID_RSA        1
+#define MBED_PK_ID_ECKEY      2
+#define MBED_PK_ID_ECKEY_DH   3
 #define MBED_PK_ID_ECDSA      4
 #define MBED_PK_ID_RSASSA_PSS 6
 #define MBED_PK_ID_ML_DSA     24
@@ -87,6 +89,8 @@ typedef struct {
 /* The signature algorithm of oid, or NULL */
 WOLFSSL_LOCAL const MbedSigAlg* MbedSigAlgFind(
     const struct mbedtls_asn1_buf* oid);
+/* The 3.6 group of a NamedCurve OID, or MBEDTLS_ECP_DP_NONE */
+WOLFSSL_LOCAL int MbedEcGroupFind(const struct mbedtls_asn1_buf* oid);
 
 struct mbedtls_x509_crt;
 struct mbedtls_x509_crl;
@@ -107,9 +111,9 @@ typedef struct {
 
 /* As Mbed TLS: finds the path from the first certificate of chain to a CA in
  * cas, and calls f_vrfy for each certificate on it from the top down, the CA
- * from cas first. To the flags found it adds the profile's for the keys,
- * those of the CRLs, and NOT_TRUSTED at the top of a path to no CA. Sets
- * *flags to the flags of all. */
+ * from cas first. To the flags found it adds the profile's for the
+ * signatures and keys, those of the CRLs, and NOT_TRUSTED at the top of a
+ * path to no CA. Sets *flags to the flags of all. */
 WOLFSSL_LOCAL int MbedCrtVerify(const MbedVerifyArgs* args, uint32_t* flags);
 
 /* Not in the public headers, as in Mbed TLS: applications declare them */

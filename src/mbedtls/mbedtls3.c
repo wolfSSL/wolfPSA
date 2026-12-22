@@ -1139,7 +1139,17 @@ int mbedtls_oid_get_oid_by_ec_grp(mbedtls_ecp_group_id grp_id,
     return MBED_ID_TO_OID(ecpGroups, (int)grp_id, oid, olen);
 }
 
+int MbedEcGroupFind(const mbedtls_asn1_buf* oid)
+{
+    int id = MBEDTLS_ECP_DP_NONE;
+
+    (void)MBED_OID_TO_ID(ecpGroups, oid, &id);
+    return id;
+}
+
 wc_static_assert(MBED_PK_ID_RSA == MBEDTLS_PK_RSA);
+wc_static_assert(MBED_PK_ID_ECKEY == MBEDTLS_PK_ECKEY);
+wc_static_assert(MBED_PK_ID_ECKEY_DH == MBEDTLS_PK_ECKEY_DH);
 wc_static_assert(MBED_PK_ID_ECDSA == MBEDTLS_PK_ECDSA);
 wc_static_assert(MBED_PK_ID_RSASSA_PSS == MBEDTLS_PK_RSASSA_PSS);
 wc_static_assert(MBED_PK_ID_ML_DSA == MBEDTLS_PK_ML_DSA);

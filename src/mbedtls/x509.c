@@ -37,6 +37,7 @@
 #include <wolfssl/wolfcrypt/error-crypt.h>
 #include <wolfssl/wolfcrypt/logging.h>
 #include <wolfpsa/psa_engine.h>
+#include <mbedtls/ecp.h>
 #include <mbedtls/oid.h>
 #include <mbedtls/pem.h>
 #include <mbedtls/x509_crt.h>
@@ -1186,13 +1187,23 @@ static int MbedNameSame(const mbedtls_x509_name* a, const mbedtls_x509_name* b)
     return a == NULL && b == NULL;
 }
 
+/* The signature algorithm after the TBS of the certificate or CRL raw, with
+ * *idx moved past it */
+static int MbedSigAlgParse(const mbedtls_x509_buf* raw,
+    const mbedtls_x509_buf* tbs, word32* idx, mbedtls_x509_buf* oid,
+    mbedtls_x509_buf* params)
+{
+    *idx = (word32)(tbs->p + tbs->len - raw->p);
+    return MbedAlgParse(raw->p, idx, (word32)raw->len, oid, params);
+}
+
 /* Sets *good to whether ca's key signed the certificate or CRL raw */
 static int MbedSigned(const mbedtls_x509_buf* raw, const mbedtls_x509_buf* tbs,
     const mbedtls_x509_crt* ca, int* good)
 {
     unsigned char* der = raw->p;
     const word32 end = (word32)raw->len;
-    word32 idx = (word32)(tbs->p + tbs->len - der);
+    word32 idx = 0;
     mbedtls_x509_buf oid;
     mbedtls_x509_buf params;
     mbedtls_x509_buf sig;
@@ -1203,7 +1214,7 @@ static int MbedSigned(const mbedtls_x509_buf* raw, const mbedtls_x509_buf* tbs,
     int ret;
 
     /* The algorithm after the TBS, with its parameters' header */
-    ret = MbedAlgParse(der, &idx, end, &oid, &params);
+    ret = MbedSigAlgParse(raw, tbs, &idx, &oid, &params);
     if (ret == 0 && params.tag != 0) {
         sigParams = oid.p + oid.len;
         sigParamsSz = (word32)(params.p + params.len - sigParams);
@@ -1330,6 +1341,219 @@ static int MbedCertPath(mbedtls_x509_crt* chain, int chainLen,
     }
     *trusted = *trusted && signedAll;
     return ret;
+}
+
+/* The OIDs of ML-DSA keys and signatures */
+#define MBED_OID_ML_DSA_44 "\x60\x86\x48\x01\x65\x03\x04\x03\x11"
+#define MBED_OID_ML_DSA_65 "\x60\x86\x48\x01\x65\x03\x04\x03\x12"
+#define MBED_OID_ML_DSA_87 "\x60\x86\x48\x01\x65\x03\x04\x03\x13"
+
+/* No profile can name them, so Ed25519 and Ed448 keys and signatures pass */
+static int MbedOutsideProfile(const mbedtls_x509_buf* oid)
+{
+    return MbedOidIs(oid, MBED_OID("\x2B\x65\x70")) ||
+        MbedOidIs(oid, MBED_OID("\x2B\x65\x71"));
+}
+
+/* The hash of each hashAlgorithm OID of RSASSA-PSS parameters */
+static const struct {
+    const byte* oid;
+    word32 len;
+    int md;
+} mbedPssMds[] = {
+    { MBED_OID("\x2B\x0E\x03\x02\x1A"), MBEDTLS_MD_SHA1 },
+    { MBED_OID("\x60\x86\x48\x01\x65\x03\x04\x02\x04"), MBEDTLS_MD_SHA224 },
+    { MBED_OID("\x60\x86\x48\x01\x65\x03\x04\x02\x01"), MBEDTLS_MD_SHA256 },
+    { MBED_OID("\x60\x86\x48\x01\x65\x03\x04\x02\x02"), MBEDTLS_MD_SHA384 },
+    { MBED_OID("\x60\x86\x48\x01\x65\x03\x04\x02\x03"), MBEDTLS_MD_SHA512 },
+    { MBED_OID("\x60\x86\x48\x01\x65\x03\x04\x02\x07"), MBEDTLS_MD_SHA3_224 },
+    { MBED_OID("\x60\x86\x48\x01\x65\x03\x04\x02\x08"), MBEDTLS_MD_SHA3_256 },
+    { MBED_OID("\x60\x86\x48\x01\x65\x03\x04\x02\x09"), MBEDTLS_MD_SHA3_384 },
+    { MBED_OID("\x60\x86\x48\x01\x65\x03\x04\x02\x0A"), MBEDTLS_MD_SHA3_512 }
+};
+
+/* As Mbed TLS: the hash of RSASSA-PSS parameters, SHA-1 if not given */
+static int MbedPssMd(const mbedtls_x509_buf* params)
+{
+    const word32 end = (word32)params->len;
+    mbedtls_x509_buf hash;
+    mbedtls_x509_buf oid;
+    mbedtls_x509_buf hashParams;
+    word32 hashEnd;
+    word32 idx = 0;
+    size_t i;
+
+    if (params->tag != (ASN_SEQUENCE | ASN_CONSTRUCTED)) {
+        return MBEDTLS_MD_NONE;
+    }
+    /* [0] hashAlgorithm */
+    if (end == 0 || params->p[0] != (ASN_CONTEXT_SPECIFIC | ASN_CONSTRUCTED)) {
+        return MBEDTLS_MD_SHA1;
+    }
+    if (MbedDerItem(params->p, &idx, end, &hash) != 0) {
+        return MBEDTLS_MD_NONE;
+    }
+    hashEnd = idx + (word32)hash.len;
+    if (MbedAlgParse(params->p, &idx, hashEnd, &oid, &hashParams) != 0) {
+        return MBEDTLS_MD_NONE;
+    }
+    for (i = 0; i < XELEM_CNT(mbedPssMds); i++) {
+        if (MbedOidIs(&oid, mbedPssMds[i].oid, mbedPssMds[i].len)) {
+            return mbedPssMds[i].md;
+        }
+    }
+    return MBEDTLS_MD_NONE;
+}
+
+/* As Mbed TLS: the profile's flags, badMd and badPk, for the signature
+ * algorithm of the certificate or CRL raw. ML-DSA has no separate hash. */
+static uint32_t MbedSigFlags(const mbedtls_x509_crt_profile* profile,
+    const mbedtls_x509_buf* raw, const mbedtls_x509_buf* tbs, uint32_t badMd,
+    uint32_t badPk)
+{
+    const MbedSigAlg* alg = NULL;
+    mbedtls_x509_buf oid;
+    mbedtls_x509_buf params;
+    uint32_t flags = 0;
+    word32 idx;
+    int md;
+
+    if (MbedSigAlgParse(raw, tbs, &idx, &oid, &params) == 0) {
+        if (MbedOutsideProfile(&oid)) {
+            return 0;
+        }
+        alg = MbedSigAlgFind(&oid);
+    }
+    if (alg == NULL) {
+        return badMd | badPk;
+    }
+    md = (alg->pk == MBED_PK_ID_RSASSA_PSS) ? MbedPssMd(&params) : alg->md;
+    if (alg->pk != MBED_PK_ID_ML_DSA && (md == MBEDTLS_MD_NONE ||
+            (profile->allowed_mds & MBEDTLS_X509_ID_FLAG(md)) == 0)) {
+        flags |= badMd;
+    }
+    if ((profile->allowed_pks & MBEDTLS_X509_ID_FLAG(alg->pk)) == 0) {
+        flags |= badPk;
+    }
+    return flags;
+}
+
+/* How the profile checks a key: by RSA size, by curve, or neither */
+enum {
+    MBED_KEY_RSA,
+    MBED_KEY_EC,
+    MBED_KEY_ANY
+};
+
+/* A public key algorithm: its allowed_pks id, the check of its keys and,
+ * when the OID names one, its curve */
+typedef struct {
+    const byte* oid;
+    word32 len;
+    int pk;
+    int check;
+    int group;
+} MbedKeyAlg;
+
+static const MbedKeyAlg mbedKeyAlgs[] = {
+    { MBED_OID("\x2A\x86\x48\x86\xF7\x0D\x01\x01\x01"), MBED_PK_ID_RSA,
+        MBED_KEY_RSA, MBEDTLS_ECP_DP_NONE },
+    { MBED_OID("\x2A\x86\x48\x86\xF7\x0D\x01\x01\x0A"), MBED_PK_ID_RSASSA_PSS,
+        MBED_KEY_RSA, MBEDTLS_ECP_DP_NONE },
+    { MBED_OID("\x2A\x86\x48\xCE\x3D\x02\x01"), MBED_PK_ID_ECKEY,
+        MBED_KEY_EC, MBEDTLS_ECP_DP_NONE },
+    { MBED_OID("\x2B\x81\x04\x01\x0C"), MBED_PK_ID_ECKEY_DH,
+        MBED_KEY_EC, MBEDTLS_ECP_DP_NONE },
+    { MBED_OID("\x2B\x65\x6E"), MBED_PK_ID_ECKEY,
+        MBED_KEY_EC, MBEDTLS_ECP_DP_CURVE25519 },
+    { MBED_OID("\x2B\x65\x6F"), MBED_PK_ID_ECKEY,
+        MBED_KEY_EC, MBEDTLS_ECP_DP_CURVE448 },
+    { MBED_OID(MBED_OID_ML_DSA_44), MBED_PK_ID_ML_DSA,
+        MBED_KEY_ANY, MBEDTLS_ECP_DP_NONE },
+    { MBED_OID(MBED_OID_ML_DSA_65), MBED_PK_ID_ML_DSA,
+        MBED_KEY_ANY, MBEDTLS_ECP_DP_NONE },
+    { MBED_OID(MBED_OID_ML_DSA_87), MBED_PK_ID_ML_DSA,
+        MBED_KEY_ANY, MBEDTLS_ECP_DP_NONE }
+};
+
+/* The bits of the modulus of the RSAPublicKey in the BIT STRING at idx, 0 if
+ * there is none. pk holds no RSASSA-PSS key. */
+static word32 MbedRsaBits(unsigned char* der, word32 idx, word32 end)
+{
+    const int err = MBEDTLS_ERR_X509_INVALID_FORMAT;
+    mbedtls_x509_buf item;
+    word32 bits = 0;
+    size_t i = 0;
+    byte top;
+
+    if (MbedDerTag(der, &idx, end, ASN_BIT_STRING, 0, err, &item) != 0 ||
+            item.len == 0 || der[idx++] != 0 ||
+            MbedDerTag(der, &idx, end, ASN_SEQUENCE | ASN_CONSTRUCTED, 0, err,
+                &item) != 0 ||
+            MbedDerTag(der, &idx, end, ASN_INTEGER, 0, err, &item) != 0) {
+        return 0;
+    }
+    for (; i < item.len && item.p[i] == 0; i++) {
+    }
+    if (i < item.len) {
+        bits = (word32)(item.len - i - 1) * 8;
+        for (top = item.p[i]; top != 0; top >>= 1) {
+            bits++;
+        }
+    }
+    return bits;
+}
+
+/* As Mbed TLS: the profile's BAD_PK for the type of crt's key, and BAD_KEY
+ * for its size or curve. None for no crt. */
+static uint32_t MbedKeyFlags(const mbedtls_x509_crt_profile* profile,
+    const mbedtls_x509_crt* crt)
+{
+    const MbedKeyAlg* alg = NULL;
+    mbedtls_x509_buf spki;
+    mbedtls_x509_buf oid;
+    mbedtls_x509_buf params;
+    uint32_t flags = 0;
+    word32 idx = 0;
+    size_t i;
+    int group;
+
+    if (crt == NULL) {
+        return 0;
+    }
+    if (MbedDerItem(crt->pk_raw.p, &idx, (word32)crt->pk_raw.len,
+            &spki) == 0 && MbedAlgParse(crt->pk_raw.p, &idx,
+            (word32)crt->pk_raw.len, &oid, &params) == 0) {
+        if (MbedOutsideProfile(&oid)) {
+            return 0;
+        }
+        for (i = 0; alg == NULL && i < XELEM_CNT(mbedKeyAlgs); i++) {
+            if (MbedOidIs(&oid, mbedKeyAlgs[i].oid, mbedKeyAlgs[i].len)) {
+                alg = &mbedKeyAlgs[i];
+            }
+        }
+    }
+    if (alg == NULL) {
+        return MBEDTLS_X509_BADCERT_BAD_PK | MBEDTLS_X509_BADCERT_BAD_KEY;
+    }
+    if ((profile->allowed_pks & MBEDTLS_X509_ID_FLAG(alg->pk)) == 0) {
+        flags |= MBEDTLS_X509_BADCERT_BAD_PK;
+    }
+    if (alg->check == MBED_KEY_RSA && MbedRsaBits(crt->pk_raw.p, idx,
+            (word32)crt->pk_raw.len) < profile->rsa_min_bitlen) {
+        flags |= MBEDTLS_X509_BADCERT_BAD_KEY;
+    }
+    else if (alg->check == MBED_KEY_EC) {
+        group = alg->group;
+        if (group == MBEDTLS_ECP_DP_NONE && params.tag == ASN_OBJECT_ID) {
+            group = MbedEcGroupFind(&params);
+        }
+        if (group == MBEDTLS_ECP_DP_NONE ||
+                (profile->allowed_curves & MBEDTLS_X509_ID_FLAG(group)) == 0) {
+            flags |= MBEDTLS_X509_BADCERT_BAD_KEY;
+        }
+    }
+    return flags;
 }
 
 #if defined(MBEDTLS_X509_CRL_PARSE_C)
@@ -1778,11 +2002,13 @@ int mbedtls_x509_crt_is_revoked(const mbedtls_x509_crt* crt,
     return 0;
 }
 
-/* Checks crt against the CRLs in the list crl that ca issued, as Mbed TLS
- * does. Adds MBEDTLS_X509_BADCRL_* and MBEDTLS_X509_BADCERT_REVOKED flags to
- * *flags, none when ca is NULL. Returns 0, or MBEDTLS_ERR_X509_ALLOC_FAILED. */
+/* Checks crt against the CRLs in the list crl that ca issued, and those
+ * against profile, as Mbed TLS does. Adds MBEDTLS_X509_BADCRL_* flags, and
+ * MBEDTLS_X509_BADCERT_REVOKED and BAD_KEY, to *flags, none when ca is NULL.
+ * Returns 0, or MBEDTLS_ERR_X509_ALLOC_FAILED. */
 static int MbedCrlFlags(const mbedtls_x509_crt* crt,
-    const mbedtls_x509_crt* ca, const mbedtls_x509_crl* crl, uint32_t* flags)
+    const mbedtls_x509_crt* ca, const mbedtls_x509_crl* crl,
+    const mbedtls_x509_crt_profile* profile, uint32_t* flags)
 {
     int good;
     int ret = 0;
@@ -1794,6 +2020,9 @@ static int MbedCrlFlags(const mbedtls_x509_crt* crt,
         good = mbedtls_x509_crt_check_key_usage(ca,
             MBEDTLS_X509_KU_CRL_SIGN) == 0;
         if (good) {
+            *flags |= MbedSigFlags(profile, &crl->raw, &crl->tbs,
+                MBEDTLS_X509_BADCRL_BAD_MD, MBEDTLS_X509_BADCRL_BAD_PK) |
+                (MbedKeyFlags(profile, ca) & MBEDTLS_X509_BADCERT_BAD_KEY);
             ret = MbedSigned(&crl->raw, &crl->tbs, ca, &good);
         }
         if (ret != 0) {
@@ -1817,36 +2046,6 @@ static int MbedCrlFlags(const mbedtls_x509_crt* crt,
     return ret;
 }
 #endif /* MBEDTLS_X509_CRL_PARSE_C */
-
-/* The allowed_pks id of each key type the profile checks */
-static const struct {
-    int pkType;
-    int id;
-} mbedProfilePks[] = {
-    { PK_TYPE_RSA_PUBLIC, MBED_PK_ID_RSA },
-    { PK_TYPE_MLDSA_PUBLIC, MBED_PK_ID_ML_DSA }
-};
-
-/* The profile's flags for crt's key. Only RSA and ML-DSA keys are checked. */
-static uint32_t MbedKeyFlags(const mbedtls_x509_crt_profile* profile,
-    const mbedtls_x509_crt* crt)
-{
-    uint32_t flags = 0;
-    size_t i;
-
-    for (i = 0; crt != NULL && i < XELEM_CNT(mbedProfilePks); i++) {
-        if (crt->pk.type == mbedProfilePks[i].pkType &&
-                (profile->allowed_pks &
-                    MBEDTLS_X509_ID_FLAG(mbedProfilePks[i].id)) == 0) {
-            flags |= MBEDTLS_X509_BADCERT_BAD_PK;
-        }
-    }
-    if (crt != NULL && crt->pk.type == PK_TYPE_RSA_PUBLIC &&
-            mbedtls_pk_get_bitlen(&crt->pk) < profile->rsa_min_bitlen) {
-        flags |= MBEDTLS_X509_BADCERT_BAD_KEY;
-    }
-    return flags;
-}
 
 int MbedCrtVerify(const MbedVerifyArgs* args, uint32_t* flags)
 {
@@ -1883,8 +2082,13 @@ int MbedCrtVerify(const MbedVerifyArgs* args, uint32_t* flags)
 
     for (depth = len - 1, parent = ca; ret == 0 && depth >= 0; depth--) {
         crt = path[depth].crt;
-        /* As Mbed TLS: the key that signed each one, and the first one's own */
-        crtFlags = found[path[depth].at] | MbedKeyFlags(args->profile, parent);
+        /* As Mbed TLS: the signature of each one and the key that made it,
+         * and the first one's own key */
+        crtFlags = found[path[depth].at] |
+            MbedSigFlags(args->profile, &crt->raw, &crt->tbs,
+                MBEDTLS_X509_BADCERT_BAD_MD, MBEDTLS_X509_BADCERT_BAD_PK) |
+            (MbedKeyFlags(args->profile, parent) &
+                MBEDTLS_X509_BADCERT_BAD_KEY);
         if (depth == 0) {
             crtFlags |= MbedKeyFlags(args->profile, crt);
         }
@@ -1893,7 +2097,8 @@ int MbedCrtVerify(const MbedVerifyArgs* args, uint32_t* flags)
         }
 #if defined(MBEDTLS_X509_CRL_PARSE_C)
         /* As Mbed TLS: the CRLs of the CA that signed it */
-        ret = MbedCrlFlags(crt, parent, args->crls, &crtFlags);
+        ret = MbedCrlFlags(crt, parent, args->crls, args->profile,
+            &crtFlags);
 #endif /* MBEDTLS_X509_CRL_PARSE_C */
         if (ret == 0 && args->f_vrfy != NULL) {
             ret = args->f_vrfy(args->p_vrfy, crt, depth, &crtFlags);
@@ -2297,11 +2502,11 @@ static const MbedSigAlg mbedSigAlgs[] = {
         MBED_PK_ID_ECDSA, "ECDSA with SHA512"),
     MBED_SIG_ALG("\x2A\x86\x48\x86\xF7\x0D\x01\x01\x0A", MBEDTLS_MD_NONE,
         MBED_PK_ID_RSASSA_PSS, "RSASSA-PSS"),
-    MBED_SIG_ALG("\x60\x86\x48\x01\x65\x03\x04\x03\x11", MBEDTLS_MD_NONE,
+    MBED_SIG_ALG(MBED_OID_ML_DSA_44, MBEDTLS_MD_NONE,
         MBED_PK_ID_ML_DSA, "ML-DSA-44"),
-    MBED_SIG_ALG("\x60\x86\x48\x01\x65\x03\x04\x03\x12", MBEDTLS_MD_NONE,
+    MBED_SIG_ALG(MBED_OID_ML_DSA_65, MBEDTLS_MD_NONE,
         MBED_PK_ID_ML_DSA, "ML-DSA-65"),
-    MBED_SIG_ALG("\x60\x86\x48\x01\x65\x03\x04\x03\x13", MBEDTLS_MD_NONE,
+    MBED_SIG_ALG(MBED_OID_ML_DSA_87, MBEDTLS_MD_NONE,
         MBED_PK_ID_ML_DSA, "ML-DSA-87")
 };
 

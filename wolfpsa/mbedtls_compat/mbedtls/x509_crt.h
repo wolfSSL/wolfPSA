@@ -147,7 +147,8 @@ typedef struct mbedtls_x509_crt {
 /* The bit of an MBEDTLS_MD_*, MBEDTLS_PK_* or MBEDTLS_ECP_DP_* id */
 #define MBEDTLS_X509_ID_FLAG(id) (UINT32_C(1) << ((id) - 1))
 
-/* Only RSA and ML-DSA in allowed_pks, and rsa_min_bitlen, are applied */
+/* As in Mbed TLS, with ML-DSA as allowed_pks id 24. Ed25519 and Ed448 keys
+ * and signatures pass any profile. */
 typedef struct mbedtls_x509_crt_profile {
     uint32_t allowed_mds;
     uint32_t allowed_pks;
