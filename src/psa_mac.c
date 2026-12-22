@@ -55,6 +55,7 @@ typedef struct wolfpsa_mac_ctx {
     size_t key_bits;
     size_t mac_length;
     size_t full_length;
+    int is_sign;
     wolfpsa_mac_type_t type;
 #ifdef WOLF_CRYPTO_CB
     /* wc_HmacSetKey() borrows the key buffer rather than copying it when
@@ -274,7 +275,7 @@ static psa_status_t wolfpsa_mac_setup(psa_mac_operation_t *operation,
         return PSA_ERROR_INVALID_ARGUMENT;
     }
     if (operation->opaque != (uintptr_t)NULL) {
-        return PSA_ERROR_BAD_STATE;
+        return wolfpsa_mac_fail(operation, PSA_ERROR_BAD_STATE);
     }
 
     if (!PSA_ALG_IS_MAC(alg)) {
@@ -297,6 +298,7 @@ static psa_status_t wolfpsa_mac_setup(psa_mac_operation_t *operation,
         ctx->alg = alg;
         ctx->key_type = attributes.type;
         ctx->key_bits = attributes.bits;
+        ctx->is_sign = (usage == PSA_KEY_USAGE_SIGN_MESSAGE);
         ctx->mac_length = PSA_MAC_LENGTH(attributes.type, attributes.bits,
                                          alg);
         ctx->full_length = PSA_MAC_LENGTH(attributes.type, attributes.bits,
@@ -506,7 +508,7 @@ psa_status_t psa_mac_sign_finish(psa_mac_operation_t *operation,
     psa_status_t status;
 
     wolfpsa_clear_length(mac_length);
-    if (ctx == NULL) {
+    if (ctx == NULL || !ctx->is_sign) {
         return wolfpsa_mac_fail(operation, PSA_ERROR_BAD_STATE);
     }
 
@@ -530,11 +532,11 @@ psa_status_t psa_mac_verify_finish(psa_mac_operation_t *operation,
     size_t compare_length;
     psa_status_t status = PSA_ERROR_BAD_STATE;
 
-    if (ctx == NULL) {
-        return PSA_ERROR_BAD_STATE;
+    if (ctx == NULL || ctx->is_sign) {
+        return wolfpsa_mac_fail(operation, PSA_ERROR_BAD_STATE);
     }
     if (mac == NULL) {
-        return PSA_ERROR_INVALID_ARGUMENT;
+        return wolfpsa_mac_fail(operation, PSA_ERROR_INVALID_ARGUMENT);
     }
 
     min_length = ctx->mac_length;

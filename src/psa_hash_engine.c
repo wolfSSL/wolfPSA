@@ -371,6 +371,9 @@ psa_status_t psa_hash_setup(psa_hash_operation_t *operation,
 
     wolfpsa_trace("psa_hash_setup(alg=0x%08x)", (unsigned)alg);
 
+    if (operation->opaque != (uintptr_t)NULL) {
+        return wolfpsa_hash_fail(operation, PSA_ERROR_BAD_STATE);
+    }
     if (!wolfPSA_CryptoReady()) {
         return PSA_ERROR_BAD_STATE;
     }
@@ -383,10 +386,6 @@ psa_status_t psa_hash_setup(psa_hash_operation_t *operation,
     status = psa_hash_check_alg_supported(alg);
     if (status != PSA_SUCCESS) {
         return status;
-    }
-
-    if (operation->opaque != (uintptr_t)NULL) {
-        return PSA_ERROR_BAD_STATE;
     }
 
     ctx = (psa_hash_operation_ctx_t *)XMALLOC(sizeof(*ctx), NULL,
@@ -764,7 +763,7 @@ psa_status_t psa_hash_verify(psa_hash_operation_t *operation,
      * (NULL, 0) is a length mismatch, which the check below reports as
      * INVALID_SIGNATURE, matching psa_hash_compare(). */
     if (operation == NULL || (hash == NULL && hash_length != 0)) {
-        return PSA_ERROR_INVALID_ARGUMENT;
+        return wolfpsa_hash_fail(operation, PSA_ERROR_INVALID_ARGUMENT);
     }
 
     status = psa_hash_finish(operation, computed_hash, sizeof(computed_hash),

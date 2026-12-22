@@ -193,6 +193,11 @@ psa_status_t psa_xof_setup(psa_xof_operation_t *operation,
 
     wolfpsa_trace("psa_xof_setup(alg=0x%08x)", (unsigned)alg);
 
+    /* operation must be inactive */
+    if (operation->opaque != (uintptr_t)NULL) {
+        return wolfpsa_xof_fail(operation, PSA_ERROR_BAD_STATE);
+    }
+
     if (!wolfPSA_CryptoReady())
         return PSA_ERROR_BAD_STATE;
 
@@ -207,10 +212,6 @@ psa_status_t psa_xof_setup(psa_xof_operation_t *operation,
     /* only SHAKE128 / SHAKE256 are supported */
     if (alg != PSA_ALG_SHAKE128 && alg != PSA_ALG_SHAKE256)
         return PSA_ERROR_NOT_SUPPORTED;
-
-    /* operation must be inactive */
-    if (operation->opaque != (uintptr_t)NULL)
-        return PSA_ERROR_BAD_STATE;
 
     ctx = (psa_xof_operation_ctx_t *)XMALLOC(sizeof(*ctx), NULL,
                                               DYNAMIC_TYPE_TMP_BUFFER);

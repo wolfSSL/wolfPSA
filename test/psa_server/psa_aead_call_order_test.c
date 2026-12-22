@@ -166,10 +166,23 @@ static void check_ccm_without_lengths(void)
            "CCM generate nonce before lengths");
     expect(psa_aead_update_ad(&op, ad, 0), PSA_ERROR_BAD_STATE,
            "CCM empty additional data before lengths");
+
+    expect(psa_aead_encrypt_setup(&op, key, PSA_ALG_CCM), PSA_SUCCESS,
+           "CCM setup");
+    expect(psa_aead_generate_nonce(&op, gen, sizeof(gen), &len), PSA_SUCCESS,
+           "CCM generate nonce before lengths");
     expect(psa_aead_update_ad(&op, ad, sizeof(ad)), PSA_ERROR_BAD_STATE,
            "CCM additional data before lengths");
+    expect(psa_aead_set_lengths(&op, sizeof(ad), sizeof(msg)),
+           PSA_ERROR_BAD_STATE, "CCM lengths after rejected additional data");
+    psa_aead_abort(&op);
+
+    expect(psa_aead_encrypt_setup(&op, key, PSA_ALG_CCM), PSA_SUCCESS,
+           "CCM setup");
+    expect(psa_aead_generate_nonce(&op, gen, sizeof(gen), &len), PSA_SUCCESS,
+           "CCM generate nonce before lengths");
     expect(psa_aead_set_lengths(&op, sizeof(ad), sizeof(msg)), PSA_SUCCESS,
-           "CCM lengths after rejected additional data");
+           "CCM lengths after a generated nonce");
     psa_aead_abort(&op);
 
     expect(psa_aead_encrypt_setup(&op, key, PSA_ALG_CCM), PSA_SUCCESS,
