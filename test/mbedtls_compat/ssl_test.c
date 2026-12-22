@@ -48,6 +48,9 @@
 #ifdef MBEDTLS_SSL_CACHE_C
     #include <mbedtls/ssl_cache.h>
 #endif /* MBEDTLS_SSL_CACHE_C */
+#ifdef MBEDTLS_SSL_TICKET_C
+    #include <mbedtls/ssl_ticket.h>
+#endif /* MBEDTLS_SSL_TICKET_C */
 #include <wolfssl/wolfcrypt/settings.h>
 #include <wolfssl/ssl.h>
 #include <wolfssl/internal.h>
@@ -222,6 +225,9 @@ typedef struct {
 #ifdef MBEDTLS_SSL_CACHE_C
     mbedtls_ssl_cache_context cache; /* a server's, as in Mbed TLS's tests */
 #endif /* MBEDTLS_SSL_CACHE_C */
+#ifdef MBEDTLS_SSL_TICKET_C
+    mbedtls_ssl_ticket_context tickets; /* a server's */
+#endif /* MBEDTLS_SSL_TICKET_C */
 } Peer;
 
 /* The CAs and CRLs a peer trusts, and the certificates and key a server
@@ -360,6 +366,9 @@ static void PeerInit(Peer* p, int endpoint)
 #ifdef MBEDTLS_SSL_CACHE_C
     mbedtls_ssl_cache_init(&p->cache);
 #endif /* MBEDTLS_SSL_CACHE_C */
+#ifdef MBEDTLS_SSL_TICKET_C
+    mbedtls_ssl_ticket_init(&p->tickets);
+#endif /* MBEDTLS_SSL_TICKET_C */
 }
 
 /* A client sets host, NULL included, unless setHost is 0 */
@@ -404,6 +413,9 @@ static void PeerFree(Peer* p)
 #ifdef MBEDTLS_SSL_CACHE_C
     mbedtls_ssl_cache_free(&p->cache);
 #endif /* MBEDTLS_SSL_CACHE_C */
+#ifdef MBEDTLS_SSL_TICKET_C
+    mbedtls_ssl_ticket_free(&p->tickets);
+#endif /* MBEDTLS_SSL_TICKET_C */
 }
 
 /* The call is made again after these */
@@ -3930,7 +3942,7 @@ static int AuthmodeNoneAfterSetup(void)
 #ifndef NO_SESSION_CACHE
 #ifdef HAVE_EXT_CACHE
 /* Each allocation of a load fails in turn, leaving the session empty.
- * wolfSSL's decoder does not say why, so each failure is BAD_INPUT_DATA. */
+ * wolfSSL's decoder does not say why, so its failures are BAD_INPUT_DATA. */
 static int LoadNoMemory(const unsigned char* buf, size_t len)
 {
     mbedtls_ssl_session session;
@@ -3946,7 +3958,8 @@ static int LoadNoMemory(const unsigned char* buf, size_t len)
     for (failAt = 1; ok && ret != 0 && failAt <= NO_MEMORY_TRIES; failAt++) {
         allocs = 0;
         ret = mbedtls_ssl_session_load(&session, buf, len);
-        ok = ret == 0 || (ret == MBEDTLS_ERR_SSL_BAD_INPUT_DATA &&
+        ok = ret == 0 || ((ret == MBEDTLS_ERR_SSL_BAD_INPUT_DATA ||
+                ret == MBEDTLS_ERR_SSL_ALLOC_FAILED) &&
             mbedtls_ssl_session_save(&session, NULL, 0, &olen) ==
                 MBEDTLS_ERR_SSL_FEATURE_UNAVAILABLE);
     }
@@ -4955,18 +4968,29 @@ static int CacheThreads(void)
 #endif /* MBEDTLS_THREADING_C */
 #endif /* MBEDTLS_SSL_CACHE_C */
 
-#ifdef MBEDTLS_SSL_SESSION_TICKETS
-/* The server sends tickets, as a wolfSSL server does by default, and
- * resumes only with them */
+#ifdef MBEDTLS_SSL_TICKET_C
+/* Seconds, of the server's tickets */
+#define TICKET_LIFETIME 3600
+
+/* p sends the stock tickets of its ticket context, which last lifetime
+ * seconds, and resumes only with them */
+static int ServerTicketsFor(Peer* p, uint32_t lifetime)
+{
+    int ret = mbedtls_ssl_ticket_setup(&p->tickets, PSA_ALG_GCM,
+        PSA_KEY_TYPE_AES, 256, lifetime);
+
+    if (ret == 0) {
+        mbedtls_ssl_conf_session_tickets_cb(&p->conf,
+            mbedtls_ssl_ticket_write, mbedtls_ssl_ticket_parse, &p->tickets);
+        mbedtls_ssl_conf_session_cache(&p->conf, NULL, NULL, NULL);
+        ret = mbedtls_ssl_session_reset(&p->ssl);
+    }
+    return ret;
+}
+
 static int ServerTickets(void)
 {
-    srv.conf.ctx->noTicketTls12 = 0;
-#ifdef WOLFSSL_TLS13
-    srv.conf.ctx->noTicketTls13 = 0;
-#endif /* WOLFSSL_TLS13 */
-    (void)wolfSSL_CTX_set_session_cache_mode(srv.conf.ctx,
-        WOLFSSL_SESS_CACHE_OFF);
-    return mbedtls_ssl_session_reset(&srv.ssl);
+    return ServerTicketsFor(&srv, TICKET_LIFETIME);
 }
 
 #ifdef MBEDTLS_SSL_PROTO_TLS1_2
@@ -5070,8 +5094,8 @@ static int Tls13Ticket(int signal, int lifetime, int tickets)
     int ok;
 
     mbedtls_ssl_session_init(&session);
-    ok = PeersVersion(MBEDTLS_SSL_VERSION_TLS1_3) && ServerTickets() == 0 &&
-        wolfSSL_CTX_set_TicketHint(srv.conf.ctx, lifetime) == WOLFSSL_SUCCESS;
+    ok = PeersVersion(MBEDTLS_SSL_VERSION_TLS1_3) &&
+        ServerTicketsFor(&srv, (uint32_t)lifetime) == 0;
     if (ok && !signal) {
         cli.conf.signal_tickets = 0;
     }
@@ -5112,12 +5136,12 @@ static int Tls13Ticket(int signal, int lifetime, int tickets)
 
 static int Tls13TicketSignaled(void)
 {
-    return Tls13Ticket(1, SESSION_TICKET_HINT_DEFAULT, 1);
+    return Tls13Ticket(1, TICKET_LIFETIME, 1);
 }
 
 static int Tls13TicketNotSignaled(void)
 {
-    return Tls13Ticket(0, SESSION_TICKET_HINT_DEFAULT, 1);
+    return Tls13Ticket(0, TICKET_LIFETIME, 1);
 }
 
 static int Tls13TicketNoLifetime(void)
@@ -5175,7 +5199,8 @@ static int Tls13TicketWriteFlush(void)
     ok = ok && mbedtls_ssl_write(&srv.ssl, (const unsigned char*)"hello",
             5) == MBEDTLS_ERR_SSL_WANT_WRITE;
     srv.sendRoom = -1;
-    ok = ok && mbedtls_ssl_flush_output(&srv.ssl) == 0 &&
+    ok = ok && mbedtls_ssl_handshake(&srv.ssl) == 0 &&
+        mbedtls_ssl_flush_output(&srv.ssl) == 0 &&
         mbedtls_ssl_read(&srv.ssl, buf, sizeof(buf)) ==
             MBEDTLS_ERR_SSL_WANT_READ &&
         mbedtls_ssl_write(&srv.ssl, (const unsigned char*)"world", 5) == 5 &&
@@ -5194,61 +5219,1468 @@ static int Tls13TicketWriteFlush(void)
 
 static int Tls13TicketTls12Off(void)
 {
-    return Tls13Ticket(1, SESSION_TICKET_HINT_DEFAULT, 0);
+    return Tls13Ticket(1, TICKET_LIFETIME, 0);
 }
 
-#ifdef MBEDTLS_SSL_SRV_C
+#endif /* MBEDTLS_SSL_PROTO_TLS1_3 */
+
+/* The TLS versions the server's ticket tests run with */
+static const mbedtls_ssl_protocol_version ticketVersions[] = {
+#ifdef MBEDTLS_SSL_PROTO_TLS1_2
+    MBEDTLS_SSL_VERSION_TLS1_2,
+#endif /* MBEDTLS_SSL_PROTO_TLS1_2 */
+#ifdef MBEDTLS_SSL_PROTO_TLS1_3
+    MBEDTLS_SSL_VERSION_TLS1_3
+#endif /* MBEDTLS_SSL_PROTO_TLS1_3 */
+};
+#define TICKET_VERSIONS (sizeof(ticketVersions) / sizeof(ticketVersions[0]))
+/* A ticket callback's own error */
+#define TICKET_CB_ERR -0x1235
+
+/* How the test's ticket callbacks write tickets */
+enum {
+    TICKET_STOCK, /* the stock callbacks, as ESP-IDF and hostapd wrap them */
+    TICKET_PLAIN, /* the saved session, as Mbed TLS's test callbacks */
+    TICKET_FULL,  /* the saved session, then filled to the end of the room */
+    TICKET_FAIL,  /* none: the write sets the lifetime, then fails */
+    TICKET_OVER   /* none, with a length past the end of the room */
+};
+
+/* How the test's parse callback changes the session it loads */
+enum {
+    PARSED_AS_IS,
+    PARSED_STATE_SHORT, /* wolfSSL's ticket state cut to one byte */
+    PARSED_STATE_LONG,  /* the state longer than the ticket */
+    PARSED_VERIFY_EACH  /* each parse with its own verify result */
+};
+
+typedef struct {
+    mbedtls_ssl_ticket_context* ctx;
+    int mode;
+    int parsed; /* PARSED_* */
+    int writes;
+    int parses;
+    int parseRet; /* the last parse's */
+    int allocs; /* before the last write */
+    int block; /* the write whose ticket the server cannot send, 0 for none */
+    size_t room; /* the last write's */
+    size_t saved; /* the session's length in a TICKET_FULL ticket */
+    mbedtls_ssl_session session; /* a copy of the last write's */
+} TicketCalls;
+
+/* No public copy: a save and a load */
+static int SessionCopy(mbedtls_ssl_session* dst,
+    const mbedtls_ssl_session* src)
+{
+    unsigned char* buf = NULL;
+    size_t len = 0;
+    int ok = mbedtls_ssl_session_save(src, NULL, 0, &len) ==
+        MBEDTLS_ERR_SSL_BUFFER_TOO_SMALL;
+
+    if (ok) {
+        buf = (unsigned char*)malloc(len);
+        ok = buf != NULL &&
+            mbedtls_ssl_session_save(src, buf, len, &len) == 0 &&
+            mbedtls_ssl_session_load(dst, buf, len) == 0;
+    }
+    free(buf);
+    return ok;
+}
+
 static int TicketWrite(void* p_ticket, const mbedtls_ssl_session* session,
     unsigned char* start, const unsigned char* end, size_t* tlen,
     uint32_t* lifetime)
 {
-    (void)p_ticket;
-    (void)session;
-    (void)start;
-    (void)end;
-    (void)tlen;
-    (void)lifetime;
-    return MBEDTLS_ERR_SSL_INTERNAL_ERROR;
+    TicketCalls* t = (TicketCalls*)p_ticket;
+
+    t->allocs = allocs;
+    t->writes++;
+    t->room = (size_t)(end - start);
+    if (t->writes == t->block) {
+        srv.sendErr = MBEDTLS_ERR_SSL_WANT_WRITE;
+    }
+    if (!SessionCopy(&t->session, session)) {
+        return MBEDTLS_ERR_SSL_INTERNAL_ERROR;
+    }
+    if (t->mode == TICKET_FAIL) {
+        *lifetime = TICKET_LIFETIME;
+        return TICKET_CB_ERR;
+    }
+    if (t->mode == TICKET_OVER) {
+        *lifetime = TICKET_LIFETIME;
+        *tlen = t->room + 1;
+        return 0;
+    }
+    if (t->mode == TICKET_PLAIN) {
+        *lifetime = TICKET_LIFETIME;
+        return mbedtls_ssl_session_save(session, start, t->room, tlen);
+    }
+    if (t->mode == TICKET_FULL) {
+        *lifetime = TICKET_LIFETIME;
+        *tlen = t->room;
+        memset(start, 0x5A, t->room);
+        return mbedtls_ssl_session_save(session, start, t->room, &t->saved);
+    }
+    return mbedtls_ssl_ticket_write(t->ctx, session, start, end, tlen,
+        lifetime);
+}
+
+/* The session a parse loaded, changed as t->parsed says */
+static int TicketParsed(const TicketCalls* t, mbedtls_ssl_session* session)
+{
+    /* At the end of a saved session: the state's length, then the state */
+    const size_t more = 256;
+    unsigned char buf[1024];
+    size_t state = session->ticket_state_len;
+    size_t len = 0;
+    int ret = 0;
+
+    if (t->parsed == PARSED_STATE_SHORT) {
+        session->ticket_state_len = 1;
+    }
+    else if (t->parsed == PARSED_VERIFY_EACH) {
+        session->verify_result = (uint32_t)t->parses;
+    }
+    else if (t->parsed == PARSED_STATE_LONG) {
+        ret = mbedtls_ssl_session_save(session, buf, sizeof(buf) - more,
+            &len);
+        if (ret == 0) {
+            memset(buf + len, 0, more);
+            buf[len - state - 2] = (unsigned char)((state + more) >> 8);
+            buf[len - state - 1] = (unsigned char)(state + more);
+            ret = mbedtls_ssl_session_load(session, buf, len + more);
+        }
+    }
+    return ret;
 }
 
 static int TicketParse(void* p_ticket, mbedtls_ssl_session* session,
     unsigned char* buf, size_t len)
 {
-    (void)p_ticket;
-    (void)session;
-    (void)buf;
-    (void)len;
-    return MBEDTLS_ERR_SSL_INTERNAL_ERROR;
+    TicketCalls* t = (TicketCalls*)p_ticket;
+
+    t->parses++;
+    if (t->mode == TICKET_STOCK) {
+        t->parseRet = mbedtls_ssl_ticket_parse(t->ctx, session, buf, len);
+    }
+    else if (t->mode == TICKET_FULL && (len != t->room ||
+            buf[t->saved] != 0x5A || buf[len - 1] != 0x5A)) {
+        t->parseRet = MBEDTLS_ERR_SSL_BAD_INPUT_DATA;
+    }
+    else {
+        t->parseRet = mbedtls_ssl_session_load(session, buf,
+            (t->mode == TICKET_FULL) ? t->saved : len);
+    }
+    if (t->parseRet == 0) {
+        t->parseRet = TicketParsed(t, session);
+    }
+    return t->parseRet;
 }
 
-/* A server's ticket setup builds, and the server sends no ticket yet */
-static int ServerTicketsCb(void)
+static void TicketCallsInit(TicketCalls* t, int mode)
+{
+    memset(t, 0, sizeof(*t));
+    t->mode = mode;
+    mbedtls_ssl_session_init(&t->session);
+}
+
+/* Peers of version, the server with t's callbacks on its ticket context */
+static int TicketPeers(TicketCalls* t, mbedtls_ssl_protocol_version version)
+{
+    int ok = PeersVersion(version) && ServerTickets() == 0;
+
+    if (ok) {
+        t->ctx = &srv.tickets;
+        mbedtls_ssl_conf_session_tickets_cb(&srv.conf, TicketWrite,
+            TicketParse, t);
+    }
+    return ok;
+}
+
+/* After a handshake, the client's session with the server's ticket, which
+ * a TLS 1.3 client reads first */
+static int TicketSession(mbedtls_ssl_session* session)
+{
+    unsigned char buf[1];
+
+    if (mbedtls_ssl_get_version_number(&cli.ssl) ==
+            MBEDTLS_SSL_VERSION_TLS1_3 &&
+            mbedtls_ssl_read(&cli.ssl, buf, sizeof(buf)) !=
+                MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET) {
+        return 0;
+    }
+    return mbedtls_ssl_get_session(&cli.ssl, session) == 0 &&
+        session->session->ticketLen > 0;
+}
+
+/* As in Mbed TLS, the client resumes with the server's ticket, which has the
+ * lifetime of the ticket context */
+static int TicketResumed(void)
 {
     mbedtls_ssl_session session;
-    mbedtls_ms_time_t created;
+    size_t i;
+    int ok = 1;
+
+    for (i = 0; ok && i < TICKET_VERSIONS; i++) {
+        mbedtls_ssl_session_init(&session);
+        ok = PeersVersion(ticketVersions[i]) && ServerTickets() == 0 &&
+            Connected() && TicketSession(&session) &&
+            wolfSSL_SESSION_get_ticket_lifetime_hint(session.session) ==
+                TICKET_LIFETIME &&
+            Reconnect(&session) == 1 && wolfSSL_session_reused(srv.ssl.ssl) &&
+            mbedtls_ssl_get_verify_result(&srv.ssl) ==
+                MBEDTLS_X509_BADCERT_SKIP_VERIFY;
+        mbedtls_ssl_session_free(&session);
+        PeerFree(&cli);
+        PeerFree(&srv);
+    }
+    return ok;
+}
+
+/* As in Mbed TLS, TLS 1.3 tickets need the write callback, TLS 1.2 both */
+static int TicketsNone(void)
+{
+    static mbedtls_ssl_ticket_write_t* const writes[] = {
+        NULL, TicketWrite, NULL
+    };
+    static mbedtls_ssl_ticket_parse_t* const parses[] = {
+        NULL, NULL, TicketParse
+    };
+    mbedtls_ssl_session session;
     unsigned char buf[1];
+    TicketCalls t;
+    size_t i;
+    size_t j;
+    int sent;
+    int ok = 1;
+
+    for (i = 0; ok && i < TICKET_VERSIONS; i++) {
+        for (j = 0; ok && j < sizeof(writes) / sizeof(writes[0]); j++) {
+            TicketCallsInit(&t, TICKET_STOCK);
+            mbedtls_ssl_session_init(&session);
+            sent = writes[j] != NULL &&
+                ticketVersions[i] == MBEDTLS_SSL_VERSION_TLS1_3;
+            ok = TicketPeers(&t, ticketVersions[i]);
+            if (ok) {
+                mbedtls_ssl_conf_session_tickets_cb(&srv.conf, writes[j],
+                    parses[j], &t);
+                ok = Connected() &&
+                    mbedtls_ssl_read(&cli.ssl, buf, sizeof(buf)) ==
+                        (sent ? MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET :
+                            MBEDTLS_ERR_SSL_WANT_READ) &&
+                    (cli.ssl.ssl->session->ticketLen > 0) == sent &&
+                    t.writes == sent;
+            }
+            if (ok && sent) {
+                ok = mbedtls_ssl_get_session(&cli.ssl, &session) == 0 &&
+                    Reconnect(&session) == 0 && t.parses == 0;
+            }
+            mbedtls_ssl_session_free(&session);
+            mbedtls_ssl_session_free(&t.session);
+            PeerFree(&cli);
+            PeerFree(&srv);
+        }
+    }
+    return ok;
+}
+
+/* The application's callbacks get the server's session and room for the
+ * stock ticket. Around the stock ones, or writing the saved session, also in
+ * the largest ticket, the client resumes with them. */
+static int TicketCallbacks(void)
+{
+    static const int modes[] = { TICKET_STOCK, TICKET_PLAIN, TICKET_FULL };
+    mbedtls_ssl_session session;
+    TicketCalls t;
+    size_t len = 0;
+    size_t i;
+    size_t j;
+    int ok = 1;
+
+    for (i = 0; ok && i < TICKET_VERSIONS; i++) {
+        for (j = 0; ok && j < sizeof(modes) / sizeof(modes[0]); j++) {
+            TicketCallsInit(&t, modes[j]);
+            mbedtls_ssl_session_init(&session);
+            ok = TicketPeers(&t, ticketVersions[i]) && Connected() &&
+                TicketSession(&session) && t.writes == 1 &&
+                mbedtls_ssl_session_save(&t.session, NULL, 0, &len) ==
+                    MBEDTLS_ERR_SSL_BUFFER_TOO_SMALL &&
+                /* The stock ticket's key name, IV, length and tag */
+                t.room >= len + 34 &&
+                Reconnect(&session) == 1 && t.parses == 1 &&
+                t.parseRet == 0 && mbedtls_ssl_get_verify_result(&srv.ssl) ==
+                    MBEDTLS_X509_BADCERT_SKIP_VERIFY;
+            mbedtls_ssl_session_free(&session);
+            mbedtls_ssl_session_free(&t.session);
+            PeerFree(&cli);
+            PeerFree(&srv);
+        }
+    }
+    return ok;
+}
+
+/* As in Mbed TLS, a TLS 1.2 server whose ticket write fails goes on, and the
+ * ticket it sends does not resume. A TLS 1.3 server fails with the
+ * callback's error. */
+static int TicketWriteFails(void)
+{
+    static const struct {
+        int mode;
+        int err;
+    } fails[] = {
+        { TICKET_FAIL, TICKET_CB_ERR },
+        /* A length past the room fails the write too */
+        { TICKET_OVER, MBEDTLS_ERR_SSL_BUFFER_TOO_SMALL }
+    };
+    mbedtls_ssl_session session;
+    TicketCalls t;
+    size_t i;
+    size_t j;
+    int s = 0;
+    int c;
+    int ok = 1;
+
+    for (i = 0; ok && i < TICKET_VERSIONS; i++) {
+        for (j = 0; ok && j < sizeof(fails) / sizeof(fails[0]); j++) {
+            TicketCallsInit(&t, fails[j].mode);
+            mbedtls_ssl_session_init(&session);
+            ok = TicketPeers(&t, ticketVersions[i]);
+            if (ok) {
+                c = Handshake(&s);
+                if (ticketVersions[i] == MBEDTLS_SSL_VERSION_TLS1_3) {
+                    ok = c == 0 && s == fails[j].err;
+                }
+                else {
+                    /* As in Mbed TLS, with the lifetime the callback set */
+                    ok = c == 0 && s == 0 && TicketSession(&session) &&
+                        wolfSSL_SESSION_get_ticket_lifetime_hint(
+                            session.session) == TICKET_LIFETIME &&
+                        Reconnect(&session) == 0 && t.writes == 2 &&
+                        t.parses == 0;
+                }
+            }
+            mbedtls_ssl_session_free(&session);
+            mbedtls_ssl_session_free(&t.session);
+            PeerFree(&cli);
+            PeerFree(&srv);
+        }
+    }
+    return ok;
+}
+
+/* A failed allocation for the write fails the handshake with its error */
+static int TicketWriteNoMemory(void)
+{
+    wolfSSL_Free_cb ff;
+    wolfSSL_Realloc_cb rf;
+    TicketCalls t;
+    size_t i;
+    int at = 0;
+    int run;
+    int s = 0;
+    int ok = 1;
+
+    (void)wolfSSL_GetAllocators(&realMalloc, &ff, &rf);
+    (void)wolfSSL_SetAllocators(FailMalloc, ff, rf);
+    for (i = 0; ok && i < TICKET_VERSIONS; i++) {
+        /* The first run finds the allocation, the last before the write */
+        for (run = 0; ok && run < 2; run++) {
+            TicketCallsInit(&t, TICKET_STOCK);
+            ok = TicketPeers(&t, ticketVersions[i]);
+            if (ok) {
+                allocs = 0;
+                failAt = run ? at : 0;
+                (void)Handshake(&s);
+                failAt = 0;
+                ok = run ? (s == MBEDTLS_ERR_SSL_ALLOC_FAILED &&
+                        t.writes == 0) :
+                    (s == 0 && t.writes == 1);
+            }
+            if (!run) {
+                at = t.allocs;
+            }
+            mbedtls_ssl_session_free(&t.session);
+            PeerFree(&cli);
+            PeerFree(&srv);
+        }
+    }
+    (void)wolfSSL_SetAllocators(realMalloc, ff, rf);
+    return ok;
+}
+
+/* As in Mbed TLS, a TLS 1.3 server refuses a ticket lifetime over 7 days.
+ * wolfSSL sends a TLS 1.2 hint of at most 7 days. */
+static int TicketLongLifetime(void)
+{
+    const uint32_t week = 7 * 24 * 3600;
+    mbedtls_ssl_session session;
+    size_t i;
+    int s = 0;
+    int c;
+    int ok = 1;
+
+    for (i = 0; ok && i < TICKET_VERSIONS; i++) {
+        mbedtls_ssl_session_init(&session);
+        ok = PeersVersion(ticketVersions[i]) &&
+            ServerTicketsFor(&srv, week + 1) == 0;
+        if (ok) {
+            c = Handshake(&s);
+            if (ticketVersions[i] == MBEDTLS_SSL_VERSION_TLS1_3) {
+                ok = c == 0 && s == MBEDTLS_ERR_SSL_BAD_INPUT_DATA;
+            }
+            else {
+                ok = c == 0 && s == 0 && TicketSession(&session) &&
+                    wolfSSL_SESSION_get_ticket_lifetime_hint(
+                        session.session) == week;
+            }
+        }
+        mbedtls_ssl_session_free(&session);
+        PeerFree(&cli);
+        PeerFree(&srv);
+    }
+    return ok;
+}
+
+#ifdef MBEDTLS_SSL_PROTO_TLS1_3
+/* The server's call after a blocked ticket */
+enum {
+    TICKET_BY_HANDSHAKE,
+    TICKET_BY_READ,
+    TICKET_BY_WRITE,
+    TICKET_BY_FLUSH
+};
+
+/* The client reads n tickets */
+static int TicketsRead(int n)
+{
+    unsigned char buf[1];
+    int ok = 1;
+
+    for (; ok && n > 0; n--) {
+        ok = mbedtls_ssl_read(&cli.ssl, buf, sizeof(buf)) ==
+            MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET;
+    }
+    return ok;
+}
+
+/* The client is done, and the server's next call sends its tickets */
+static int TicketsNext(void)
+{
+    return mbedtls_ssl_handshake(&cli.ssl) == MBEDTLS_ERR_SSL_WANT_READ &&
+        mbedtls_ssl_handshake(&srv.ssl) == MBEDTLS_ERR_SSL_WANT_READ &&
+        mbedtls_ssl_handshake(&cli.ssl) == 0;
+}
+
+/* The server's call after a blocked ticket sends the rest */
+static int TicketUnblocked(int by)
+{
+    unsigned char buf[1];
+
+    srv.sendErr = 0;
+    if (by == TICKET_BY_READ) {
+        return mbedtls_ssl_read(&srv.ssl, buf, sizeof(buf)) ==
+            MBEDTLS_ERR_SSL_WANT_READ;
+    }
+    if (by == TICKET_BY_WRITE) {
+        return mbedtls_ssl_write(&srv.ssl, (const unsigned char*)"hello",
+            5) == 5;
+    }
+    return (by != TICKET_BY_FLUSH || mbedtls_ssl_flush_output(&srv.ssl) == 0) &&
+        mbedtls_ssl_handshake(&srv.ssl) == 0;
+}
+
+/* The server sends count tickets. With block, that one is blocked first. */
+static int TicketCountOf(uint16_t count, int block, int by)
+{
+    unsigned char buf[16];
+    TicketCalls t;
+    int ok;
+
+    TicketCallsInit(&t, TICKET_STOCK);
+    t.block = block;
+    ok = TicketPeers(&t, MBEDTLS_SSL_VERSION_TLS1_3);
+    if (ok) {
+        mbedtls_ssl_conf_new_session_tickets(&srv.conf, count);
+        ok = TicketsNext() && mbedtls_ssl_handshake(&srv.ssl) ==
+            ((block > 0) ? MBEDTLS_ERR_SSL_WANT_WRITE : 0);
+    }
+    if (ok && block > 0) {
+        ok = t.writes == block && mbedtls_ssl_is_handshake_over(&srv.ssl) &&
+            TicketUnblocked(by);
+    }
+    ok = ok && t.writes == count && TicketsRead(count) &&
+        (by != TICKET_BY_WRITE ||
+            mbedtls_ssl_read(&cli.ssl, buf, sizeof(buf)) == 5) &&
+        mbedtls_ssl_read(&cli.ssl, buf, sizeof(buf)) ==
+            MBEDTLS_ERR_SSL_WANT_READ;
+    mbedtls_ssl_session_free(&t.session);
+    PeerFree(&cli);
+    PeerFree(&srv);
+    return ok;
+}
+
+/* As in Mbed TLS, a TLS 1.3 server sends the configured number of tickets,
+ * none for 0 */
+static int TicketCount(void)
+{
+    return TicketCountOf(0, 0, TICKET_BY_HANDSHAKE) &&
+        TicketCountOf(1, 0, TICKET_BY_HANDSHAKE) &&
+        TicketCountOf(3, 0, TICKET_BY_HANDSHAKE);
+}
+
+/* As in Mbed TLS, the call after a blocked ticket sends the rest */
+static int TicketCountBlocked(void)
+{
+    static const int calls[] = {
+        TICKET_BY_HANDSHAKE, TICKET_BY_READ, TICKET_BY_WRITE, TICKET_BY_FLUSH
+    };
+    size_t i;
+    int block;
+    int ok = 1;
+
+    for (i = 0; ok && i < sizeof(calls) / sizeof(calls[0]); i++) {
+        for (block = 1; ok && block <= 3; block++) {
+            ok = TicketCountOf(3, block, calls[i]);
+        }
+    }
+    return ok;
+}
+
+/* wolfSSL numbers a connection's tickets with one byte, so 256 at most */
+static int TicketCountTooMany(void)
+{
+    TicketCalls t;
+    int ok;
+
+    TicketCallsInit(&t, TICKET_STOCK);
+    ok = TicketPeers(&t, MBEDTLS_SSL_VERSION_TLS1_3);
+    if (ok) {
+        mbedtls_ssl_conf_new_session_tickets(&srv.conf, 257);
+        ok = mbedtls_ssl_session_reset(&srv.ssl) ==
+            MBEDTLS_ERR_SSL_FEATURE_UNAVAILABLE && t.writes == 0;
+    }
+    mbedtls_ssl_session_free(&t.session);
+    PeerFree(&cli);
+    PeerFree(&srv);
+    return ok;
+}
+
+/* The last of the most tickets resumes, and its connection gets a new one */
+static int TicketCountMost(void)
+{
+    mbedtls_ssl_session session;
+    unsigned char buf[1];
+    TicketCalls t;
+    int tickets = 0;
+    int c;
+    int s = MBEDTLS_ERR_SSL_WANT_WRITE;
+    int ok;
+
+    TicketCallsInit(&t, TICKET_STOCK);
+    mbedtls_ssl_session_init(&session);
+    ok = TicketPeers(&t, MBEDTLS_SSL_VERSION_TLS1_3);
+    if (ok) {
+        mbedtls_ssl_conf_new_session_tickets(&srv.conf, 256);
+        ok = TicketsNext();
+    }
+    /* They fill the pipe, which the client's reads empty */
+    while (ok && s == MBEDTLS_ERR_SSL_WANT_WRITE) {
+        s = mbedtls_ssl_handshake(&srv.ssl);
+        while ((c = mbedtls_ssl_read(&cli.ssl, buf, sizeof(buf))) ==
+                MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET) {
+            tickets++;
+        }
+        ok = c == MBEDTLS_ERR_SSL_WANT_READ;
+    }
+    ok = ok && s == 0 && tickets == 256 && t.writes == 256 &&
+        mbedtls_ssl_get_session(&cli.ssl, &session) == 0 &&
+        Reconnect(&session) == 1 && t.writes == 257 && TicketsRead(1);
+    mbedtls_ssl_session_free(&session);
+    mbedtls_ssl_session_free(&t.session);
+    PeerFree(&cli);
+    PeerFree(&srv);
+    return ok;
+}
+#endif /* MBEDTLS_SSL_PROTO_TLS1_3 */
+
+/* As in Mbed TLS, a ticket of the key that a rotation made inactive still
+ * resumes. After a second rotation, its key is gone. */
+static int TicketRotate(void)
+{
+    static const unsigned char names[2][4] = { "abc", "def" };
+    unsigned char k[32];
+    mbedtls_ssl_session session;
+    size_t i;
+    int ok = 1;
+
+    memset(k, 7, sizeof(k));
+    for (i = 0; ok && i < TICKET_VERSIONS; i++) {
+        mbedtls_ssl_session_init(&session);
+        ok = PeersVersion(ticketVersions[i]) && ServerTickets() == 0 &&
+            Connected() && TicketSession(&session) &&
+            mbedtls_ssl_ticket_rotate(&srv.tickets, names[0],
+                sizeof(names[0]), k, sizeof(k), TICKET_LIFETIME) == 0 &&
+            Reconnect(&session) == 1 &&
+            mbedtls_ssl_ticket_rotate(&srv.tickets, names[1],
+                sizeof(names[1]), k, sizeof(k), TICKET_LIFETIME) == 0 &&
+            Reconnect(&session) == 0;
+        mbedtls_ssl_session_free(&session);
+        PeerFree(&cli);
+        PeerFree(&srv);
+    }
+    return ok;
+}
+
+/* As in mongoose, configs share a ticket context: a ticket from one server
+ * resumes with another */
+static int TicketShared(void)
+{
+    mbedtls_ssl_session session;
+    size_t i;
+    int s = 0;
+    int ok = 1;
+
+    for (i = 0; ok && i < TICKET_VERSIONS; i++) {
+        mbedtls_ssl_session_init(&session);
+        ok = PeersVersion(ticketVersions[i]) && ServerTickets() == 0 &&
+            Connected() && TicketSession(&session) &&
+            PeerNew(&cli2, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_VERIFY_NONE, 0,
+                NULL) == 0 &&
+            PeerNew(&srv2, MBEDTLS_SSL_IS_SERVER, MBEDTLS_SSL_VERIFY_NONE, 0,
+                NULL) == 0;
+        if (ok) {
+            mbedtls_ssl_conf_min_tls_version(&cli2.conf, ticketVersions[i]);
+            mbedtls_ssl_conf_max_tls_version(&cli2.conf, ticketVersions[i]);
+            mbedtls_ssl_conf_session_cache(&srv2.conf, NULL, NULL, NULL);
+            mbedtls_ssl_conf_session_tickets_cb(&srv2.conf,
+                mbedtls_ssl_ticket_write, mbedtls_ssl_ticket_parse,
+                &srv.tickets);
+            ok = mbedtls_ssl_set_session(&cli2.ssl, &session) == 0 &&
+                HandshakeOf(&cli2, &srv2, &s) == 0 && s == 0 &&
+                wolfSSL_session_reused(srv2.ssl.ssl);
+        }
+        mbedtls_ssl_session_free(&session);
+        PeerFree(&cli2);
+        PeerFree(&srv2);
+        PeerFree(&cli);
+        PeerFree(&srv);
+    }
+    return ok;
+}
+
+/* As in Mbed TLS, a session resumed from a ticket has the verify result of
+ * the handshake it came from: here an untrusted client certificate */
+static int TicketVerifyResult(void)
+{
+    mbedtls_ssl_session session;
+    size_t i;
+    int ok = 1;
+
+    for (i = 0; ok && i < TICKET_VERSIONS; i++) {
+        mbedtls_ssl_session_init(&session);
+        ok = PeerNew(&cli, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_VERIFY_REQUIRED,
+                1, HOST_NAME) == 0 &&
+            mbedtls_ssl_conf_own_cert(&cli.conf, &cert, &key) == 0 &&
+            PeerNew(&srv, MBEDTLS_SSL_IS_SERVER, MBEDTLS_SSL_VERIFY_OPTIONAL,
+                0, NULL) == 0;
+        if (ok) {
+            mbedtls_ssl_conf_ca_chain(&srv.conf, &root, NULL);
+            mbedtls_ssl_conf_max_tls_version(&cli.conf, ticketVersions[i]);
+            ok = ServerTickets() == 0 && Connected() &&
+                mbedtls_ssl_get_verify_result(&srv.ssl) ==
+                    MBEDTLS_X509_BADCERT_NOT_TRUSTED &&
+                TicketSession(&session) && Reconnect(&session) == 1 &&
+                mbedtls_ssl_get_verify_result(&srv.ssl) ==
+                    MBEDTLS_X509_BADCERT_NOT_TRUSTED;
+        }
+        mbedtls_ssl_session_free(&session);
+        PeerFree(&cli);
+        PeerFree(&srv);
+    }
+    return ok;
+}
+
+/* The server's wolfSSL ticket callback on a copy of the client's ticket */
+static int TicketDecrypt(const WOLFSSL_SESSION* session)
+{
+    unsigned char copy[SESSION_TICKET_LEN];
+    ExternalTicket* et = (ExternalTicket*)copy;
+    int encLen;
+    int outLen;
+
+    if (session->ticketLen > sizeof(copy) ||
+            session->ticketLen < WOLFSSL_TICKET_FIXED_SZ) {
+        return WOLFSSL_TICKET_RET_FATAL;
+    }
+    memcpy(copy, session->ticket, session->ticketLen);
+    encLen = (et->enc_len[0] << 8) | et->enc_len[1];
+    if (encLen + WOLFSSL_TICKET_FIXED_SZ > (int)session->ticketLen) {
+        return WOLFSSL_TICKET_RET_FATAL;
+    }
+    outLen = encLen;
+    return srv.ssl.ssl->ctx->ticketEncCb(srv.ssl.ssl, et->key_name, et->iv,
+        et->enc_ticket + encLen, 0, et->enc_ticket, encLen, &outLen, NULL);
+}
+
+/* After the first ticket, one with another verify result is refused */
+static int TicketVerifyFirst(void)
+{
+    static const int parsed[] = { PARSED_AS_IS, PARSED_VERIFY_EACH };
+    mbedtls_ssl_session session;
+    TicketCalls t;
+    size_t i;
+    int ok = 1;
+
+    for (i = 0; ok && i < sizeof(parsed) / sizeof(parsed[0]); i++) {
+        TicketCallsInit(&t, TICKET_STOCK);
+        t.parsed = parsed[i];
+        mbedtls_ssl_session_init(&session);
+        ok = TicketPeers(&t, ticketVersions[TICKET_VERSIONS - 1]) &&
+            Connected() && TicketSession(&session) &&
+            mbedtls_ssl_session_reset(&srv.ssl) == 0 &&
+            TicketDecrypt(session.session) == WOLFSSL_TICKET_RET_OK &&
+            TicketDecrypt(session.session) ==
+                ((parsed[i] == PARSED_AS_IS) ? WOLFSSL_TICKET_RET_OK :
+                    WOLFSSL_TICKET_RET_REJECT) &&
+            t.parses == 2;
+        mbedtls_ssl_session_free(&session);
+        mbedtls_ssl_session_free(&t.session);
+        PeerFree(&cli);
+        PeerFree(&srv);
+    }
+    return ok;
+}
+
+/* A ticket with a wrong mark or length is refused before the parse */
+static int TicketBadFields(void)
+{
+    /* The key name's mark, then the ticket's length */
+    static const unsigned char bad[][3] = {
+        { 0x02, 0x00, 0x40 }, { 0x01, 0x00, 0x00 }, { 0x01, 0xFF, 0xFF }
+    };
+    mbedtls_ssl_session session;
+    unsigned char saved[sizeof(bad[0])];
+    TicketCalls t;
+    size_t i;
+    size_t j;
+    int ok = 1;
+
+    for (i = 0; ok && i < TICKET_VERSIONS; i++) {
+        TicketCallsInit(&t, TICKET_STOCK);
+        mbedtls_ssl_session_init(&session);
+        ok = TicketPeers(&t, ticketVersions[i]) && Connected() &&
+            TicketSession(&session);
+        if (ok) {
+            memcpy(saved, session.session->ticket, sizeof(saved));
+        }
+        for (j = 0; ok && j < sizeof(bad) / sizeof(bad[0]); j++) {
+            memcpy(session.session->ticket, bad[j], sizeof(bad[j]));
+            ok = Reconnect(&session) == 0 && t.parses == 0;
+        }
+        if (ok) {
+            memcpy(session.session->ticket, saved, sizeof(saved));
+            ok = Reconnect(&session) == 1 && t.parses == 1;
+        }
+        mbedtls_ssl_session_free(&session);
+        mbedtls_ssl_session_free(&t.session);
+        PeerFree(&cli);
+        PeerFree(&srv);
+    }
+    return ok;
+}
+
+/* Parsed ticket state that wolfSSL cannot take gets a full handshake */
+static int TicketParsedState(void)
+{
+    static const int parsed[] = { PARSED_STATE_SHORT, PARSED_STATE_LONG };
+    mbedtls_ssl_session session;
+    TicketCalls t;
+    size_t i;
+    size_t j;
+    int ok = 1;
+
+    for (i = 0; ok && i < TICKET_VERSIONS; i++) {
+        for (j = 0; ok && j < sizeof(parsed) / sizeof(parsed[0]); j++) {
+            TicketCallsInit(&t, TICKET_STOCK);
+            t.parsed = parsed[j];
+            mbedtls_ssl_session_init(&session);
+            ok = TicketPeers(&t, ticketVersions[i]) && Connected() &&
+                TicketSession(&session) && Reconnect(&session) == 0 &&
+                t.parses == 1 && t.parseRet == 0;
+            mbedtls_ssl_session_free(&session);
+            mbedtls_ssl_session_free(&t.session);
+            PeerFree(&cli);
+            PeerFree(&srv);
+        }
+    }
+    return ok;
+}
+
+#ifdef MBEDTLS_SSL_PROTO_TLS1_2
+/* As in Mbed TLS, a TLS 1.2 ticket resumes after wolfSSL's timeout */
+static int TicketTls12Timeout(void)
+{
+    mbedtls_ssl_session session;
     int ok;
 
     mbedtls_ssl_session_init(&session);
-    ok = PeersVersion(MBEDTLS_SSL_VERSION_TLS1_3);
+    ok = PeersVersion(MBEDTLS_SSL_VERSION_TLS1_2) && ServerTickets() == 0 &&
+        Connected() && TicketSession(&session);
     if (ok) {
-        mbedtls_ssl_conf_session_tickets_cb(&srv.conf, TicketWrite,
-            TicketParse, NULL);
-        mbedtls_ssl_conf_new_session_tickets(&srv.conf, 1);
-        ok = Connected() &&
-            mbedtls_ssl_read(&cli.ssl, buf, sizeof(buf)) ==
-                MBEDTLS_ERR_SSL_WANT_READ &&
-            mbedtls_ssl_session_get_ticket_creation_time(&session,
-                &created) != 0;
+        /* wolfSSL counts whole seconds: two are past a timeout of one */
+        mbedtls_net_usleep(2000000);
+        ok = Restart(&session) &&
+            wolfSSL_set_timeout(srv.ssl.ssl, 1) == WOLFSSL_SUCCESS &&
+            Connected() && wolfSSL_session_reused(cli.ssl.ssl);
     }
     mbedtls_ssl_session_free(&session);
     PeerFree(&cli);
     PeerFree(&srv);
     return ok;
 }
-#endif /* MBEDTLS_SSL_SRV_C */
-#endif /* MBEDTLS_SSL_PROTO_TLS1_3 */
-#endif /* MBEDTLS_SSL_SESSION_TICKETS */
+#endif /* MBEDTLS_SSL_PROTO_TLS1_2 */
+
+/* The session the write callback gets is a server's: saved and loaded like a
+ * client's, with its creation time, and refused by a client */
+static int TicketServerSession(void)
+{
+    mbedtls_ssl_session session;
+    TicketCalls t;
+#ifdef MBEDTLS_HAVE_TIME
+    const mbedtls_ms_time_t before = mbedtls_ms_time();
+    mbedtls_ms_time_t created = 0;
+#endif /* MBEDTLS_HAVE_TIME */
+    size_t i;
+    int ok = 1;
+
+    for (i = 0; ok && i < TICKET_VERSIONS; i++) {
+        TicketCallsInit(&t, TICKET_STOCK);
+        mbedtls_ssl_session_init(&session);
+        ok = TicketPeers(&t, ticketVersions[i]) && Connected() &&
+            t.writes == 1 && SessionReload(&t.session) &&
+            mbedtls_ssl_set_session(&cli.ssl, &t.session) ==
+                MBEDTLS_ERR_SSL_BAD_INPUT_DATA &&
+            TicketSession(&session);
+#ifdef MBEDTLS_HAVE_TIME
+        ok = ok && mbedtls_ssl_session_get_ticket_creation_time(&t.session,
+                &created) == 0 &&
+            created >= before && created <= mbedtls_ms_time() &&
+            mbedtls_ssl_session_get_ticket_creation_time(&session,
+                &created) == MBEDTLS_ERR_SSL_BAD_INPUT_DATA;
+#endif /* MBEDTLS_HAVE_TIME */
+        mbedtls_ssl_session_free(&session);
+        mbedtls_ssl_session_free(&t.session);
+        PeerFree(&cli);
+        PeerFree(&srv);
+    }
+    return ok;
+}
+
+/* A server's session, from the write callback of a handshake */
+static int TicketServerSessionOf(mbedtls_ssl_session* session)
+{
+    TicketCalls t;
+    int ok;
+
+    TicketCallsInit(&t, TICKET_STOCK);
+    ok = TicketPeers(&t, ticketVersions[0]) && Connected() && t.writes == 1 &&
+        SessionCopy(session, &t.session);
+    mbedtls_ssl_session_free(&t.session);
+    PeerFree(&cli);
+    PeerFree(&srv);
+    return ok;
+}
+
+/* Each AEAD of the stock callbacks: a ticket parses to the session written,
+ * and a changed one does not */
+static int TicketAeads(void)
+{
+    static const struct {
+        psa_algorithm_t alg;
+        psa_key_type_t type;
+        psa_key_bits_t bits;
+    } aeads[] = {
+#ifdef PSA_WANT_ALG_GCM
+        { PSA_ALG_GCM, PSA_KEY_TYPE_AES, 128 },
+        { PSA_ALG_GCM, PSA_KEY_TYPE_AES, 256 },
+#endif /* PSA_WANT_ALG_GCM */
+#ifdef PSA_WANT_ALG_CCM
+        { PSA_ALG_CCM, PSA_KEY_TYPE_AES, 128 },
+#endif /* PSA_WANT_ALG_CCM */
+#ifdef PSA_WANT_ALG_CHACHA20_POLY1305
+        { PSA_ALG_CHACHA20_POLY1305, PSA_KEY_TYPE_CHACHA20, 256 },
+#endif /* PSA_WANT_ALG_CHACHA20_POLY1305 */
+    };
+    mbedtls_ssl_ticket_context ctx;
+    mbedtls_ssl_session session;
+    mbedtls_ssl_session got;
+    unsigned char ticket[1024];
+    unsigned char saved[1024];
+    unsigned char buf[1024];
+    size_t savedLen = 0;
+    size_t tlen = 0;
+    size_t len = 0;
+    uint32_t lifetime = 0;
+    size_t i;
+    int ok;
+
+    mbedtls_ssl_session_init(&session);
+    mbedtls_ssl_session_init(&got);
+    ok = TicketServerSessionOf(&session) &&
+        mbedtls_ssl_session_save(&session, saved, sizeof(saved),
+            &savedLen) == 0;
+    for (i = 0; ok && i < sizeof(aeads) / sizeof(aeads[0]); i++) {
+        mbedtls_ssl_ticket_init(&ctx);
+        ok = mbedtls_ssl_ticket_setup(&ctx, aeads[i].alg, aeads[i].type,
+                aeads[i].bits, 60) == 0 &&
+            mbedtls_ssl_ticket_write(&ctx, &session, ticket,
+                ticket + sizeof(ticket), &tlen, &lifetime) == 0 &&
+            lifetime == 60 && tlen == savedLen + 34;
+        /* Decrypted in place, so each parse has a copy */
+        if (ok) {
+            memcpy(buf, ticket, tlen);
+            ok = mbedtls_ssl_ticket_parse(&ctx, &got, buf, tlen) == 0 &&
+                mbedtls_ssl_session_save(&got, buf, sizeof(buf), &len) == 0 &&
+                len == savedLen && memcmp(buf, saved, len) == 0;
+        }
+        if (ok) {
+            memcpy(buf, ticket, tlen);
+            buf[tlen - 1] ^= 1;
+            ok = mbedtls_ssl_ticket_parse(&ctx, &got, buf, tlen) ==
+                MBEDTLS_ERR_SSL_INVALID_MAC;
+        }
+        mbedtls_ssl_ticket_free(&ctx);
+    }
+    mbedtls_ssl_session_free(&got);
+    mbedtls_ssl_session_free(&session);
+    return ok;
+}
+
+/* As Mbed TLS checks the stock callbacks' arguments, sizes, key names and
+ * lifetimes */
+static int TicketStockChecks(void)
+{
+    static const unsigned char name[4] = "xyz";
+    unsigned char k[32];
+    mbedtls_ssl_ticket_context ctx;
+    mbedtls_ssl_session session;
+    mbedtls_ssl_session got;
+    unsigned char ticket[1024];
+    unsigned char buf[1024];
+    unsigned char one[1] = { 0 };
+    size_t tlen = 0;
+    size_t len = 0;
+    uint32_t lifetime = 0;
+    int ok;
+
+    memset(k, 3, sizeof(k));
+    mbedtls_ssl_ticket_init(&ctx);
+    mbedtls_ssl_session_init(&session);
+    mbedtls_ssl_session_init(&got);
+    ok = TicketServerSessionOf(&session) &&
+        mbedtls_ssl_ticket_setup(&ctx, PSA_ALG_SHA_256, PSA_KEY_TYPE_AES, 128,
+            60) == MBEDTLS_ERR_SSL_BAD_INPUT_DATA &&
+        mbedtls_ssl_ticket_setup(&ctx, PSA_ALG_GCM, PSA_KEY_TYPE_AES, 512,
+            60) == MBEDTLS_ERR_SSL_BAD_INPUT_DATA &&
+        mbedtls_ssl_ticket_setup(&ctx, PSA_ALG_GCM, PSA_KEY_TYPE_AES, 128,
+            60) == 0 &&
+        mbedtls_ssl_ticket_write(&ctx, &session, ticket, ticket + 33, &tlen,
+            &lifetime) == MBEDTLS_ERR_SSL_BUFFER_TOO_SMALL &&
+        mbedtls_ssl_ticket_write(&ctx, &session, ticket, ticket + 40, &tlen,
+            &lifetime) == MBEDTLS_ERR_SSL_BUFFER_TOO_SMALL &&
+        mbedtls_ssl_ticket_write(&ctx, &session, ticket,
+            ticket + sizeof(ticket), &tlen, &lifetime) == 0 &&
+        mbedtls_ssl_ticket_parse(&ctx, &got, ticket, 33) ==
+            MBEDTLS_ERR_SSL_BAD_INPUT_DATA &&
+        mbedtls_ssl_ticket_parse(&ctx, &got, ticket, tlen - 1) ==
+            MBEDTLS_ERR_SSL_BAD_INPUT_DATA;
+    /* Arrays shorter than the fields before the session, and none */
+    ok = ok && mbedtls_ssl_ticket_write(&ctx, &session, one,
+            one + sizeof(one), &len, &lifetime) ==
+                MBEDTLS_ERR_SSL_BUFFER_TOO_SMALL &&
+        mbedtls_ssl_ticket_parse(&ctx, &got, one, sizeof(one)) ==
+            MBEDTLS_ERR_SSL_BAD_INPUT_DATA &&
+        mbedtls_ssl_ticket_write(&ctx, &session, NULL, NULL, &len,
+            &lifetime) == MBEDTLS_ERR_SSL_BAD_INPUT_DATA &&
+        mbedtls_ssl_ticket_parse(&ctx, &got, NULL, 0) ==
+            MBEDTLS_ERR_SSL_BAD_INPUT_DATA;
+    /* An unknown key name, as after two rotations, has expired */
+    if (ok) {
+        memcpy(buf, ticket, tlen);
+        buf[0] ^= 1;
+        ok = mbedtls_ssl_ticket_parse(&ctx, &got, buf, tlen) ==
+            MBEDTLS_ERR_SSL_SESSION_TICKET_EXPIRED;
+    }
+    /* Mbed TLS 4.x's MBEDTLS_ERR_CIPHER_BAD_INPUT_DATA */
+    ok = ok && mbedtls_ssl_ticket_rotate(&ctx, name, 3, k, sizeof(k), 60) ==
+            PSA_ERROR_INVALID_ARGUMENT &&
+        mbedtls_ssl_ticket_rotate(&ctx, name, sizeof(name), k, 15, 60) ==
+            PSA_ERROR_INVALID_ARGUMENT &&
+        mbedtls_ssl_ticket_rotate(&ctx, name, sizeof(name), k, 16, 30) == 0 &&
+        mbedtls_ssl_ticket_write(&ctx, &session, ticket,
+            ticket + sizeof(ticket), &tlen, &lifetime) == 0 &&
+        lifetime == 30 && memcmp(ticket, name, sizeof(name)) == 0;
+#ifdef MBEDTLS_HAVE_TIME
+    /* Written longer ago than its key's lifetime, or in the future */
+    if (ok) {
+        session.ticket_creation_time = mbedtls_ms_time() - 31000;
+        ok = mbedtls_ssl_ticket_write(&ctx, &session, ticket,
+                ticket + sizeof(ticket), &tlen, &lifetime) == 0 &&
+            mbedtls_ssl_ticket_parse(&ctx, &got, ticket, tlen) ==
+                MBEDTLS_ERR_SSL_SESSION_TICKET_EXPIRED;
+    }
+    if (ok) {
+        session.ticket_creation_time = mbedtls_ms_time() + 10000;
+        ok = mbedtls_ssl_ticket_write(&ctx, &session, ticket,
+                ticket + sizeof(ticket), &tlen, &lifetime) == 0 &&
+            mbedtls_ssl_ticket_parse(&ctx, &got, ticket, tlen) ==
+                MBEDTLS_ERR_SSL_SESSION_TICKET_EXPIRED;
+    }
+#endif /* MBEDTLS_HAVE_TIME */
+    /* Freed twice, as after an init */
+    mbedtls_ssl_ticket_free(&ctx);
+    mbedtls_ssl_ticket_free(&ctx);
+    mbedtls_ssl_session_free(&got);
+    mbedtls_ssl_session_free(&session);
+    return ok;
+}
+
+/* A server's saved session does not load with ticket state too short for
+ * wolfSSL, or from a build whose state has another layout */
+static int TicketStateChecks(void)
+{
+    mbedtls_ssl_session session;
+    mbedtls_ssl_session got;
+    unsigned char buf[1024];
+    unsigned char bad[1024];
+    size_t len = 0;
+    size_t olen = 0;
+    size_t state;
+    size_t i;
+    int ok;
+
+    mbedtls_ssl_session_init(&session);
+    mbedtls_ssl_session_init(&got);
+    ok = TicketServerSessionOf(&session) &&
+        mbedtls_ssl_session_save(&session, buf, sizeof(buf), &len) == 0;
+    /* At the end, after the size of wolfSSL's state and its length */
+    state = session.ticket_state_len;
+    for (i = 0; ok && i < state; i++) {
+        memcpy(bad, buf, len);
+        bad[len - state - 2] = (unsigned char)(i >> 8);
+        bad[len - state - 1] = (unsigned char)i;
+        ok = mbedtls_ssl_session_load(&got, bad, len - state + i) ==
+                MBEDTLS_ERR_SSL_BAD_INPUT_DATA &&
+            mbedtls_ssl_session_save(&got, NULL, 0, &olen) ==
+                MBEDTLS_ERR_SSL_FEATURE_UNAVAILABLE;
+    }
+    if (ok) {
+        buf[len - state - 3] ^= 32;
+        ok = mbedtls_ssl_session_load(&got, buf, len) ==
+            MBEDTLS_ERR_SSL_VERSION_MISMATCH;
+    }
+    mbedtls_ssl_session_free(&got);
+    mbedtls_ssl_session_free(&session);
+    return ok;
+}
+
+#ifdef MBEDTLS_HAVE_TIME
+/* Each allocation of an automatic rotation fails in turn. The next write
+ * rotates again. */
+static int TicketRotateNoMemory(void)
+{
+    mbedtls_ssl_ticket_context ctx;
+    mbedtls_ssl_session session;
+    mbedtls_ssl_session got;
+    wolfSSL_Free_cb ff;
+    wolfSSL_Realloc_cb rf;
+    unsigned char ticket[1024];
+    size_t tlen = 0;
+    uint32_t lifetime = 0;
+    int failed = 0;
+    int active;
+    int ret = -1;
+    int i;
+    int ok;
+
+    mbedtls_ssl_session_init(&session);
+    mbedtls_ssl_session_init(&got);
+    ok = TicketServerSessionOf(&session);
+    (void)wolfSSL_GetAllocators(&realMalloc, &ff, &rf);
+    (void)wolfSSL_SetAllocators(FailMalloc, ff, rf);
+    for (i = 1; ok && ret != 0 && i <= NO_MEMORY_TRIES; i++) {
+        mbedtls_ssl_ticket_init(&ctx);
+        ok = mbedtls_ssl_ticket_setup(&ctx, PSA_ALG_GCM, PSA_KEY_TYPE_AES, 256,
+            TICKET_LIFETIME) == 0;
+        active = ctx.MBEDTLS_PRIVATE(active);
+        ctx.MBEDTLS_PRIVATE(keys)[active].MBEDTLS_PRIVATE(generation_time) -=
+            TICKET_LIFETIME + 1;
+        allocs = 0;
+        failAt = i;
+        ret = mbedtls_ssl_ticket_write(&ctx, &session, ticket,
+            ticket + sizeof(ticket), &tlen, &lifetime);
+        failAt = 0;
+        failed += ret != 0;
+        ok = ok && mbedtls_ssl_ticket_write(&ctx, &session, ticket,
+                ticket + sizeof(ticket), &tlen, &lifetime) == 0 &&
+            ctx.MBEDTLS_PRIVATE(active) != active &&
+            mbedtls_ssl_ticket_parse(&ctx, &got, ticket, tlen) == 0;
+        mbedtls_ssl_ticket_free(&ctx);
+    }
+    (void)wolfSSL_SetAllocators(realMalloc, ff, rf);
+    mbedtls_ssl_session_free(&got);
+    mbedtls_ssl_session_free(&session);
+    return ok && ret == 0 && failed > 0;
+}
+#endif /* MBEDTLS_HAVE_TIME */
+
+#ifdef MBEDTLS_SSL_PROTO_TLS1_2
+/* With a cache too, a TLS 1.2 client resumes with its ticket, and one with
+ * tickets off from the cache */
+static int TicketWithCache(void)
+{
+    mbedtls_ssl_session session;
+    CacheCalls c;
+    int tickets;
+    int ok = 1;
+
+    for (tickets = 1; ok && tickets >= 0; tickets--) {
+        memset(&c, 0, sizeof(c));
+        mbedtls_ssl_session_init(&session);
+        ok = PeersVersion(MBEDTLS_SSL_VERSION_TLS1_2) && ServerTickets() == 0;
+        if (ok) {
+            c.cache = &srv.cache;
+            mbedtls_ssl_conf_session_cache(&srv.conf, &c, CacheGet, CacheSet);
+            ClientTickets(1, tickets);
+            ok = Connected() &&
+                mbedtls_ssl_get_session(&cli.ssl, &session) == 0 &&
+                Reconnect(&session) == 1 && c.gets == (tickets ? 0 : 1);
+        }
+        mbedtls_ssl_session_free(&session);
+        PeerFree(&cli);
+        PeerFree(&srv);
+    }
+    return ok;
+}
+
+/* wolfSSL sends a ticket in place of resuming a cached session when the
+ * client asks for one. Mbed TLS resumes from the cache. */
+static int TicketNotCached(void)
+{
+    mbedtls_ssl_session session;
+    CacheCalls c;
+    int ok;
+
+    memset(&c, 0, sizeof(c));
+    mbedtls_ssl_session_init(&session);
+    ok = CachePeers(&c, MBEDTLS_SSL_VERSION_TLS1_2) && Connected() &&
+        mbedtls_ssl_get_session(&cli.ssl, &session) == 0 &&
+        session.session->ticketLen == 0 &&
+        mbedtls_ssl_ticket_setup(&srv.tickets, PSA_ALG_GCM, PSA_KEY_TYPE_AES,
+            256, TICKET_LIFETIME) == 0;
+    if (ok) {
+        mbedtls_ssl_conf_session_tickets_cb(&srv.conf,
+            mbedtls_ssl_ticket_write, mbedtls_ssl_ticket_parse, &srv.tickets);
+        ok = Reconnect(&session) == 0 &&
+            cli.ssl.ssl->session->ticketLen > 0;
+    }
+    mbedtls_ssl_session_free(&session);
+    PeerFree(&cli);
+    PeerFree(&srv);
+    return ok;
+}
+#endif /* MBEDTLS_SSL_PROTO_TLS1_2 */
+
+#ifdef MBEDTLS_THREADING_C
+#define TICKET_THREADS 8
+#define TICKET_ROUNDS  50
+#define LIFETIME_ROUNDS 10
+
+/* What a thread does with the context */
+enum {
+    TICKET_THREAD_USE, /* writes and parses a ticket */
+    TICKET_THREAD_ROTATE,
+    TICKET_THREAD_EXPIRE /* ends the keys' lifetime, so the next use rotates */
+};
+
+typedef struct {
+    mbedtls_ssl_ticket_context* ctx;
+    const mbedtls_ssl_session* session;
+    int role;
+    int ok;
+} TicketThreadArg;
+
+/* The keys' lifetime is over */
+static int TicketExpireKeys(mbedtls_ssl_ticket_context* ctx)
+{
+    int ok = mbedtls_mutex_lock(&ctx->MBEDTLS_PRIVATE(mutex)) == 0;
+
+#ifdef MBEDTLS_HAVE_TIME
+    ctx->MBEDTLS_PRIVATE(keys)[0].MBEDTLS_PRIVATE(generation_time) = 0;
+    ctx->MBEDTLS_PRIVATE(keys)[1].MBEDTLS_PRIVATE(generation_time) = 0;
+#endif /* MBEDTLS_HAVE_TIME */
+    return ok && mbedtls_mutex_unlock(&ctx->MBEDTLS_PRIVATE(mutex)) == 0;
+}
+
+static void* TicketThread(void* arg)
+{
+    TicketThreadArg* a = (TicketThreadArg*)arg;
+    mbedtls_ssl_session got;
+    unsigned char name[4] = "aaa";
+    unsigned char k[32];
+    unsigned char ticket[1024];
+    size_t tlen = 0;
+    uint32_t lifetime = 0;
+    int ret;
+    int i;
+
+    memset(k, 5, sizeof(k));
+    mbedtls_ssl_session_init(&got);
+    for (i = 0; a->ok && i < TICKET_ROUNDS; i++) {
+        if (a->role == TICKET_THREAD_EXPIRE) {
+            a->ok = TicketExpireKeys(a->ctx);
+            continue;
+        }
+        if (a->role == TICKET_THREAD_ROTATE) {
+            name[0] = (unsigned char)i;
+            a->ok = mbedtls_ssl_ticket_rotate(a->ctx, name, sizeof(name), k,
+                sizeof(k), TICKET_LIFETIME) == 0;
+            continue;
+        }
+        ret = mbedtls_ssl_ticket_write(a->ctx, a->session, ticket,
+            ticket + sizeof(ticket), &tlen, &lifetime);
+        if (ret == 0) {
+            ret = mbedtls_ssl_ticket_parse(a->ctx, &got, ticket, tlen);
+        }
+        /* Two rotations since the write remove its key */
+        a->ok = ret == 0 || ret == MBEDTLS_ERR_SSL_SESSION_TICKET_EXPIRED;
+    }
+    mbedtls_ssl_session_free(&got);
+    return NULL;
+}
+
+/* Threads that share a ticket context. Two rotate its keys, while the end of
+ * their lifetime rotates them too. The context then still works. */
+static int TicketThreads(void)
+{
+    mbedtls_ssl_ticket_context ctx;
+    mbedtls_ssl_session session;
+    pthread_t threads[TICKET_THREADS];
+    TicketThreadArg args[TICKET_THREADS];
+    mbedtls_ssl_session got;
+    unsigned char ticket[1024];
+    size_t tlen = 0;
+    uint32_t lifetime = 0;
+    int started = 0;
+    int i;
+    int ok;
+
+    mbedtls_ssl_ticket_init(&ctx);
+    mbedtls_ssl_session_init(&got);
+    mbedtls_ssl_session_init(&session);
+    ok = TicketServerSessionOf(&session) &&
+        mbedtls_ssl_ticket_setup(&ctx, PSA_ALG_GCM, PSA_KEY_TYPE_AES, 256,
+            TICKET_LIFETIME) == 0;
+    for (; ok && started < TICKET_THREADS; started++) {
+        args[started].ctx = &ctx;
+        args[started].session = &session;
+        args[started].role = (started < 2) ? TICKET_THREAD_ROTATE :
+            (started == 2) ? TICKET_THREAD_EXPIRE : TICKET_THREAD_USE;
+        args[started].ok = 1;
+        if (pthread_create(&threads[started], NULL, TicketThread,
+                &args[started]) != 0) {
+            ok = 0;
+            break;
+        }
+    }
+    for (i = 0; i < started; i++) {
+        (void)pthread_join(threads[i], NULL);
+        ok = ok && args[i].ok;
+    }
+    ok = ok && mbedtls_ssl_ticket_write(&ctx, &session, ticket,
+            ticket + sizeof(ticket), &tlen, &lifetime) == 0 &&
+        mbedtls_ssl_ticket_parse(&ctx, &got, ticket, tlen) == 0;
+    mbedtls_ssl_session_free(&got);
+    mbedtls_ssl_session_free(&session);
+    mbedtls_ssl_ticket_free(&ctx);
+    return ok;
+}
+
+static const unsigned char rotateName[4] = "new";
+
+static void* TicketRotateThread(void* arg)
+{
+    TicketThreadArg* a = (TicketThreadArg*)arg;
+    unsigned char k[32];
+
+    memset(k, 9, sizeof(k));
+    a->ok = mbedtls_ssl_ticket_rotate(a->ctx, rotateName, sizeof(rotateName),
+        k, sizeof(k), TICKET_LIFETIME) == 0;
+    return NULL;
+}
+
+/* A rotation that waits for another one to end makes its own key active */
+static int TicketRotateWaits(void)
+{
+    mbedtls_ssl_ticket_context ctx;
+    const mbedtls_ssl_ticket_key* active;
+    TicketThreadArg arg;
+    pthread_t thread;
+    int started = 0;
+    int ok;
+
+    memset(&arg, 0, sizeof(arg));
+    arg.ctx = &ctx;
+    mbedtls_ssl_ticket_init(&ctx);
+    ok = mbedtls_ssl_ticket_setup(&ctx, PSA_ALG_GCM, PSA_KEY_TYPE_AES, 256,
+            TICKET_LIFETIME) == 0 &&
+        mbedtls_mutex_lock(&ctx.MBEDTLS_PRIVATE(mutex)) == 0;
+    if (ok) {
+        started = pthread_create(&thread, NULL, TicketRotateThread, &arg) == 0;
+        mbedtls_net_usleep(LONG_WAIT_MS * 100);
+        /* What the other rotation changes */
+        ctx.MBEDTLS_PRIVATE(active) ^= 1;
+        (void)mbedtls_mutex_unlock(&ctx.MBEDTLS_PRIVATE(mutex));
+    }
+    if (started) {
+        (void)pthread_join(thread, NULL);
+    }
+    active = &ctx.MBEDTLS_PRIVATE(keys)[ctx.MBEDTLS_PRIVATE(active)];
+    ok = ok && arg.ok && memcmp(active->MBEDTLS_PRIVATE(name), rotateName,
+        sizeof(rotateName)) == 0;
+    mbedtls_ssl_ticket_free(&ctx);
+    return ok;
+}
+
+/* A thread's connection, with its own pipes */
+typedef struct {
+    Peer cli;
+    Peer srv;
+    Pipe toCli;
+    Pipe toSrv;
+    uint32_t lifetime;
+    int written; /* a ticket wolfSSL has not sent yet */
+    int ok;
+} LifetimeThreadArg;
+
+static pthread_key_t lifetimeKey;
+
+/* The stock ticket, with the thread's lifetime */
+static int LifetimeWrite(void* p_ticket, const mbedtls_ssl_session* session,
+    unsigned char* start, const unsigned char* end, size_t* tlen,
+    uint32_t* lifetime)
+{
+    LifetimeThreadArg* a = (LifetimeThreadArg*)pthread_getspecific(
+        lifetimeKey);
+    int ret = mbedtls_ssl_ticket_write(p_ticket, session, start, end, tlen,
+        lifetime);
+
+    *lifetime = a->lifetime;
+    a->written = 1;
+    return ret;
+}
+
+/* Lets the other threads write tickets before wolfSSL sends this one */
+static void* LifetimeMalloc(size_t size)
+{
+    LifetimeThreadArg* a = (LifetimeThreadArg*)pthread_getspecific(
+        lifetimeKey);
+
+    if (a != NULL && a->written) {
+        a->written = 0;
+        mbedtls_net_usleep(1000);
+    }
+    return (realMalloc != NULL) ? realMalloc(size) : malloc(size);
+}
+
+static int LifetimePeer(Peer* p, const mbedtls_ssl_config* conf, Pipe* rx,
+    Pipe* tx)
+{
+    memset(tx, 0, sizeof(*tx));
+    p->rx = rx;
+    p->tx = tx;
+    p->sendRoom = -1;
+    mbedtls_ssl_init(&p->ssl);
+    mbedtls_ssl_set_bio(&p->ssl, p, PipeSend, PipeRecv, NULL);
+    return mbedtls_ssl_setup(&p->ssl, conf) == 0;
+}
+
+/* The client gets the lifetime of its own ticket */
+static void* LifetimeThread(void* arg)
+{
+    LifetimeThreadArg* a = (LifetimeThreadArg*)arg;
+    mbedtls_ssl_session session;
+    unsigned char buf[1];
+    int s = 0;
+    int i;
+
+    (void)pthread_setspecific(lifetimeKey, a);
+    for (i = 0; a->ok && i < LIFETIME_ROUNDS; i++) {
+        mbedtls_ssl_session_init(&session);
+        a->ok = LifetimePeer(&a->cli, &cli.conf, &a->toCli, &a->toSrv) &&
+            LifetimePeer(&a->srv, &srv.conf, &a->toSrv, &a->toCli) &&
+            HandshakeOf(&a->cli, &a->srv, &s) == 0 && s == 0 &&
+            (mbedtls_ssl_get_version_number(&a->cli.ssl) !=
+                MBEDTLS_SSL_VERSION_TLS1_3 ||
+                mbedtls_ssl_read(&a->cli.ssl, buf, sizeof(buf)) ==
+                    MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET) &&
+            mbedtls_ssl_get_session(&a->cli.ssl, &session) == 0 &&
+            wolfSSL_SESSION_get_ticket_lifetime_hint(session.session) ==
+                a->lifetime;
+        mbedtls_ssl_session_free(&session);
+        mbedtls_ssl_free(&a->cli.ssl);
+        mbedtls_ssl_free(&a->srv.ssl);
+    }
+    (void)pthread_setspecific(lifetimeKey, NULL);
+    return NULL;
+}
+
+/* Connections of one config at once, each with its own ticket lifetime */
+static int TicketLifetimeThreads(void)
+{
+    pthread_t threads[TICKET_THREADS];
+    LifetimeThreadArg* args;
+    wolfSSL_Free_cb ff;
+    wolfSSL_Realloc_cb rf;
+    size_t v;
+    int started;
+    int i;
+    int ok;
+
+    if (pthread_key_create(&lifetimeKey, NULL) != 0) {
+        return 0;
+    }
+    args = (LifetimeThreadArg*)calloc(TICKET_THREADS, sizeof(*args));
+    ok = args != NULL;
+    (void)wolfSSL_GetAllocators(&realMalloc, &ff, &rf);
+    for (v = 0; ok && v < TICKET_VERSIONS; v++) {
+        ok = PeersVersion(ticketVersions[v]) && ServerTickets() == 0;
+        mbedtls_ssl_conf_session_tickets_cb(&srv.conf, LifetimeWrite,
+            mbedtls_ssl_ticket_parse, &srv.tickets);
+        (void)wolfSSL_SetAllocators(LifetimeMalloc, ff, rf);
+        for (started = 0; ok && started < TICKET_THREADS; started++) {
+            args[started].lifetime = TICKET_LIFETIME + (uint32_t)started;
+            args[started].ok = 1;
+            if (pthread_create(&threads[started], NULL, LifetimeThread,
+                    &args[started]) != 0) {
+                ok = 0;
+                break;
+            }
+        }
+        for (i = 0; i < started; i++) {
+            (void)pthread_join(threads[i], NULL);
+            ok = ok && args[i].ok;
+        }
+        (void)wolfSSL_SetAllocators(realMalloc, ff, rf);
+        PeerFree(&cli);
+        PeerFree(&srv);
+    }
+    free(args);
+    (void)pthread_key_delete(lifetimeKey);
+    return ok;
+}
+#endif /* MBEDTLS_THREADING_C */
+#endif /* MBEDTLS_SSL_TICKET_C */
 
 #if defined(MBEDTLS_SSL_HANDSHAKE_WITH_PSK_ENABLED) && \
     defined(MBEDTLS_SSL_SRV_C)
@@ -7777,7 +9209,7 @@ static const struct {
     { "session reset, and get, set, save and load unavailable",
         SessionUnavailable },
 #endif /* !NO_SESSION_CACHE */
-#if defined(MBEDTLS_SSL_SESSION_TICKETS) && defined(MBEDTLS_SSL_PROTO_TLS1_2)
+#if defined(MBEDTLS_SSL_TICKET_C) && defined(MBEDTLS_SSL_PROTO_TLS1_2)
     { "TLS 1.2 ticket by default, resumed", Tls12TicketDefault },
     { "TLS 1.2 tickets off, not resumed", Tls12TicketOff },
     { "TLS 1.2 tickets off after a ticket, not resumed",
@@ -7788,11 +9220,15 @@ static const struct {
         Tls12TicketOnAfterSet },
     { "flush of a resumed TLS 1.2 client's last Finished",
         FlushFinishedResumed },
-#endif /* MBEDTLS_SSL_SESSION_TICKETS && MBEDTLS_SSL_PROTO_TLS1_2 */
+    { "server tickets with a cache, TLS 1.2: the ticket resumes",
+        TicketWithCache },
+    { "server tickets, cached session of a client asking for a ticket: "
+        "a new ticket", TicketNotCached },
+#endif /* MBEDTLS_SSL_TICKET_C && MBEDTLS_SSL_PROTO_TLS1_2 */
 #if defined(MBEDTLS_SSL_SESSION_TICKETS) && defined(MBEDTLS_SSL_RENEGOTIATION)
     { "renegotiation of a resumed session", RenegoResumed },
 #endif /* MBEDTLS_SSL_SESSION_TICKETS && MBEDTLS_SSL_RENEGOTIATION */
-#if defined(MBEDTLS_SSL_SESSION_TICKETS) && defined(MBEDTLS_SSL_PROTO_TLS1_3)
+#if defined(MBEDTLS_SSL_TICKET_C) && defined(MBEDTLS_SSL_PROTO_TLS1_3)
     { "TLS 1.3 ticket read before data, saved and resumed",
         Tls13TicketSignaled },
     { "TLS 1.3 ticket not signaled", Tls13TicketNotSignaled },
@@ -7802,10 +9238,48 @@ static const struct {
         Tls13TicketWriteFlush },
     { "TLS 1.3 ticket resumed with TLS 1.2 tickets off",
         Tls13TicketTls12Off },
-#ifdef MBEDTLS_SSL_SRV_C
-    { "server ticket callbacks set, no ticket sent", ServerTicketsCb },
-#endif /* MBEDTLS_SSL_SRV_C */
-#endif /* MBEDTLS_SSL_SESSION_TICKETS && MBEDTLS_SSL_PROTO_TLS1_3 */
+    { "server tickets, TLS 1.3: as many as configured", TicketCount },
+    { "server tickets, TLS 1.3: the rest after a blocked one",
+        TicketCountBlocked },
+    { "server tickets, TLS 1.3: more than 256 refused", TicketCountTooMany },
+    { "server tickets, TLS 1.3: 256, the last one resumed", TicketCountMost },
+#endif /* MBEDTLS_SSL_TICKET_C && MBEDTLS_SSL_PROTO_TLS1_3 */
+#ifdef MBEDTLS_SSL_TICKET_C
+    { "server tickets: resumed, with the context's lifetime", TicketResumed },
+    { "server tickets: none without the callbacks Mbed TLS needs",
+        TicketsNone },
+    { "server tickets: the application's callbacks", TicketCallbacks },
+    { "server tickets: a failed write", TicketWriteFails },
+    { "server tickets: a failed allocation for the write",
+        TicketWriteNoMemory },
+    { "server tickets: a lifetime over 7 days", TicketLongLifetime },
+    { "server tickets: key rotation", TicketRotate },
+    { "server tickets: a context shared by configs", TicketShared },
+    { "server tickets: the verify result kept", TicketVerifyResult },
+    { "server tickets: only the first verify result",
+        TicketVerifyFirst },
+    { "server tickets: a mark or length that is wrong", TicketBadFields },
+    { "server tickets: parsed state wolfSSL cannot use", TicketParsedState },
+#ifdef MBEDTLS_SSL_PROTO_TLS1_2
+    { "server tickets, TLS 1.2: resumed after wolfSSL's timeout",
+        TicketTls12Timeout },
+#endif /* MBEDTLS_SSL_PROTO_TLS1_2 */
+    { "server tickets: the server's session", TicketServerSession },
+    { "server tickets: each AEAD of the stock callbacks", TicketAeads },
+    { "server tickets: stock callback checks", TicketStockChecks },
+    { "server tickets: state wolfSSL cannot use", TicketStateChecks },
+#ifdef MBEDTLS_HAVE_TIME
+    { "server tickets: a failed key rotation, then another",
+        TicketRotateNoMemory },
+#endif /* MBEDTLS_HAVE_TIME */
+#ifdef MBEDTLS_THREADING_C
+    { "server tickets: a context shared by threads", TicketThreads },
+    { "server tickets: a key rotation that waits for another",
+        TicketRotateWaits },
+    { "server tickets: lifetimes of connections at once",
+        TicketLifetimeThreads },
+#endif /* MBEDTLS_THREADING_C */
+#endif /* MBEDTLS_SSL_TICKET_C */
 #if defined(MBEDTLS_SSL_HANDSHAKE_WITH_PSK_ENABLED) && \
     defined(MBEDTLS_SSL_SRV_C)
 #ifdef PSK_TLS1_2
