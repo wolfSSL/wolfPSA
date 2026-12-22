@@ -1285,9 +1285,20 @@ static int MbedLocallyTrusted(const mbedtls_x509_crt* crt,
     return 0;
 }
 
-int MbedCertPath(mbedtls_x509_crt* chain, int chainLen, mbedtls_x509_crt* cas,
-    const byte* loaded, int caCount, MbedPathCert* path, int* len,
-    mbedtls_x509_crt** ca, int* trusted)
+/* A certificate of a path, and its position in the chain */
+typedef struct {
+    mbedtls_x509_crt* crt;
+    int at;
+} MbedPathCert;
+
+/* Finds the path from chain's first certificate to a CA marked in loaded, by
+ * name and signature. Each issuer needs the CA bit and, with key usage,
+ * keyCertSign, but v1 and v2 issuers in cas need neither. path has room for
+ * chainLen. *ca is NULL for none, and also when the first is self-issued and
+ * loaded in cas, with or without the CA bit. */
+static int MbedCertPath(mbedtls_x509_crt* chain, int chainLen,
+    mbedtls_x509_crt* cas, const byte* loaded, int caCount,
+    MbedPathCert* path, int* len, mbedtls_x509_crt** ca, int* trusted)
 {
     mbedtls_x509_crt* crt = chain;
     mbedtls_x509_crt* issuer;
@@ -1767,8 +1778,11 @@ int mbedtls_x509_crt_is_revoked(const mbedtls_x509_crt* crt,
     return 0;
 }
 
-int MbedCrlFlags(const mbedtls_x509_crt* crt, const mbedtls_x509_crt* ca,
-    const mbedtls_x509_crl* crl, uint32_t* flags)
+/* Checks crt against the CRLs in the list crl that ca issued, as Mbed TLS
+ * does. Adds MBEDTLS_X509_BADCRL_* and MBEDTLS_X509_BADCERT_REVOKED flags to
+ * *flags, none when ca is NULL. Returns 0, or MBEDTLS_ERR_X509_ALLOC_FAILED. */
+static int MbedCrlFlags(const mbedtls_x509_crt* crt,
+    const mbedtls_x509_crt* ca, const mbedtls_x509_crl* crl, uint32_t* flags)
 {
     int good;
     int ret = 0;
@@ -1803,6 +1817,96 @@ int MbedCrlFlags(const mbedtls_x509_crt* crt, const mbedtls_x509_crt* ca,
     return ret;
 }
 #endif /* MBEDTLS_X509_CRL_PARSE_C */
+
+/* The allowed_pks id of each key type the profile checks */
+static const struct {
+    int pkType;
+    int id;
+} mbedProfilePks[] = {
+    { PK_TYPE_RSA_PUBLIC, MBED_PK_ID_RSA },
+    { PK_TYPE_MLDSA_PUBLIC, MBED_PK_ID_ML_DSA }
+};
+
+/* The profile's flags for crt's key. Only RSA and ML-DSA keys are checked. */
+static uint32_t MbedKeyFlags(const mbedtls_x509_crt_profile* profile,
+    const mbedtls_x509_crt* crt)
+{
+    uint32_t flags = 0;
+    size_t i;
+
+    for (i = 0; crt != NULL && i < XELEM_CNT(mbedProfilePks); i++) {
+        if (crt->pk.type == mbedProfilePks[i].pkType &&
+                (profile->allowed_pks &
+                    MBEDTLS_X509_ID_FLAG(mbedProfilePks[i].id)) == 0) {
+            flags |= MBEDTLS_X509_BADCERT_BAD_PK;
+        }
+    }
+    if (crt != NULL && crt->pk.type == PK_TYPE_RSA_PUBLIC &&
+            mbedtls_pk_get_bitlen(&crt->pk) < profile->rsa_min_bitlen) {
+        flags |= MBEDTLS_X509_BADCERT_BAD_KEY;
+    }
+    return flags;
+}
+
+int MbedCrtVerify(const MbedVerifyArgs* args, uint32_t* flags)
+{
+    const uint32_t* found = args->found;
+    MbedPathCert* path;
+    mbedtls_x509_crt* ca = NULL;
+    mbedtls_x509_crt* parent;
+    mbedtls_x509_crt* crt;
+    uint32_t pathFlags = 0;
+    uint32_t crtFlags = 0;
+    int trusted = 0;
+    int untrusted;
+    int len = 0;
+    int depth;
+    int i;
+    int ret;
+
+    path = (MbedPathCert*)XMALLOC((size_t)args->chainLen * sizeof(*path),
+        NULL, DYNAMIC_TYPE_TMP_BUFFER);
+    ret = (path == NULL) ? MBEDTLS_ERR_X509_ALLOC_FAILED :
+        MbedCertPath(args->chain, args->chainLen, args->cas, args->loaded,
+            args->caCount, path, &len, &ca, &trusted);
+    for (i = 0; ret == 0 && i < len; i++) {
+        pathFlags |= found[path[i].at];
+    }
+    /* wolfSSL also trusts CAs kept from earlier handshakes, Mbed TLS does not.
+     * Nothing to add if the path is already flagged as not trusted. */
+    untrusted = !trusted &&
+        (pathFlags & MBEDTLS_X509_BADCERT_NOT_TRUSTED) == 0;
+    if (ret == 0 && ca != NULL && args->f_vrfy != NULL) {
+        ret = args->f_vrfy(args->p_vrfy, ca, len, &crtFlags);
+    }
+    *flags = crtFlags;
+
+    for (depth = len - 1, parent = ca; ret == 0 && depth >= 0; depth--) {
+        crt = path[depth].crt;
+        /* As Mbed TLS: the key that signed each one, and the first one's own */
+        crtFlags = found[path[depth].at] | MbedKeyFlags(args->profile, parent);
+        if (depth == 0) {
+            crtFlags |= MbedKeyFlags(args->profile, crt);
+        }
+        if (depth == len - 1 && untrusted) {
+            crtFlags |= MBEDTLS_X509_BADCERT_NOT_TRUSTED;
+        }
+#if defined(MBEDTLS_X509_CRL_PARSE_C)
+        /* As Mbed TLS: the CRLs of the CA that signed it */
+        ret = MbedCrlFlags(crt, parent, args->crls, &crtFlags);
+#endif /* MBEDTLS_X509_CRL_PARSE_C */
+        if (ret == 0 && args->f_vrfy != NULL) {
+            ret = args->f_vrfy(args->p_vrfy, crt, depth, &crtFlags);
+        }
+        *flags |= crtFlags;
+        parent = crt;
+    }
+    XFREE(path, NULL, DYNAMIC_TYPE_TMP_BUFFER);
+
+    /* As in Mbed TLS, so it does not read as a failed verify */
+    return (ret == MBEDTLS_ERR_X509_CERT_VERIFY_FAILED) ?
+        MBEDTLS_ERR_X509_FATAL_ERROR : ret;
+}
 
 /* Moves p and n past what XSNPRINTF wrote, as MBEDTLS_X509_SAFE_SNPRINTF */
 static int MbedAdvance(int ret, char** p, size_t* n)
