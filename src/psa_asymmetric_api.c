@@ -31,6 +31,7 @@
 #include "psa_size.h"
 #include <wolfpsa/psa_p256.h>
 #include "psa_output.h"
+#include "psa_overlap.h"
 #include "psa_trace.h"
 #include "psa_pqc_internal.h"
 #include <wolfpsa/psa_engine.h>
@@ -402,6 +403,8 @@ psa_status_t psa_asymmetric_encrypt(psa_key_id_t key,
     psa_key_attributes_t attributes;
     uint8_t *key_data = NULL;
     size_t key_data_length = 0;
+    uint8_t *tmp = NULL;
+    size_t tmp_size;
     psa_status_t status;
 
     wolfpsa_clear_length(output_length);
@@ -423,11 +426,32 @@ psa_status_t psa_asymmetric_encrypt(psa_key_id_t key,
             wolfpsa_forcezero_free_key_data(key_data, key_data_length);
             return PSA_ERROR_INVALID_ARGUMENT;
         }
+        /* The backend pads into the output before it is done with the input. */
+        tmp_size = PSA_ASYMMETRIC_ENCRYPT_OUTPUT_SIZE(attributes.type,
+                                                      attributes.bits, alg);
+        if (output_size >= tmp_size &&
+            (wolfpsa_overlap(output, tmp_size, input, input_length) ||
+             wolfpsa_overlap(output, tmp_size, salt, salt_length))) {
+            tmp = (uint8_t *)XMALLOC(tmp_size, NULL, DYNAMIC_TYPE_TMP_BUFFER);
+            if (tmp == NULL) {
+                wolfpsa_forcezero_free_key_data(key_data, key_data_length);
+                return PSA_ERROR_INSUFFICIENT_MEMORY;
+            }
+        }
         status = psa_asymmetric_encrypt_rsa(attributes.type, attributes.bits,
                                             key_data, key_data_length,
                                             alg, input, input_length,
                                             salt, salt_length,
-                                            output, output_size, output_length);
+                                            (tmp != NULL) ? tmp : output,
+                                            (tmp != NULL) ? tmp_size :
+                                                            output_size,
+                                            output_length);
+        if (tmp != NULL) {
+            if (status == PSA_SUCCESS) {
+                XMEMCPY(output, tmp, *output_length);
+            }
+            wolfpsa_forcezero_free_key_data(tmp, tmp_size);
+        }
     }
     else {
         status = PSA_KEY_TYPE_IS_ASYMMETRIC(attributes.type) ?
@@ -812,6 +836,74 @@ static psa_status_t wolfpsa_verify_hash_worker(psa_key_id_t key,
     return status;
 }
 
+typedef psa_status_t (*wolfpsa_sign_fn)(psa_key_id_t key,
+                                        psa_algorithm_t alg,
+                                        const uint8_t *input,
+                                        size_t input_length,
+                                        const uint8_t *context,
+                                        size_t context_length,
+                                        uint8_t *signature,
+                                        size_t signature_size,
+                                        size_t *signature_length);
+
+/* EdDSA hashes the message and context again after writing R. If R replaced
+ * them, that signature and a normal one would reveal the private key. */
+static psa_status_t wolfpsa_sign(wolfpsa_sign_fn worker,
+                                 psa_key_id_t key,
+                                 psa_algorithm_t alg,
+                                 const uint8_t *input,
+                                 size_t input_length,
+                                 const uint8_t *context,
+                                 size_t context_length,
+                                 uint8_t *signature,
+                                 size_t signature_size,
+                                 size_t *signature_length)
+{
+    psa_key_attributes_t attributes = PSA_KEY_ATTRIBUTES_INIT;
+    uint8_t *tmp;
+    size_t tmp_size = signature_size;
+    size_t sig_size;
+    psa_status_t status;
+    int overlap;
+
+    overlap = signature_length != NULL &&
+        (wolfpsa_overlap(signature, tmp_size, input, input_length) ||
+         wolfpsa_overlap(signature, tmp_size, context, context_length));
+    if (overlap) {
+        wolfpsa_clear_length(signature_length);
+        status = psa_get_key_attributes(key, &attributes);
+        if (status != PSA_SUCCESS) {
+            return status;
+        }
+        /* The caller's buffer may be far larger than the signature. The size
+         * is 0 for a key that cannot sign, which the worker refuses. */
+        sig_size = wolfpsa_sign_output_size(attributes.type, attributes.bits,
+                                            alg);
+        if (sig_size < tmp_size) {
+            tmp_size = sig_size;
+        }
+        overlap =
+            wolfpsa_overlap(signature, tmp_size, input, input_length) ||
+            wolfpsa_overlap(signature, tmp_size, context, context_length);
+    }
+    if (!overlap) {
+        return worker(key, alg, input, input_length, context, context_length,
+                      signature, tmp_size, signature_length);
+    }
+
+    tmp = (uint8_t *)XMALLOC(tmp_size, NULL, DYNAMIC_TYPE_TMP_BUFFER);
+    if (tmp == NULL) {
+        return PSA_ERROR_INSUFFICIENT_MEMORY;
+    }
+    status = worker(key, alg, input, input_length, context, context_length,
+                    tmp, tmp_size, signature_length);
+    if (status == PSA_SUCCESS) {
+        XMEMCPY(signature, tmp, *signature_length);
+    }
+    wolfpsa_forcezero_free_key_data(tmp, tmp_size);
+    return status;
+}
+
 psa_status_t psa_sign_hash(psa_key_id_t key,
                            psa_algorithm_t alg,
                            const uint8_t *hash,
@@ -822,10 +914,9 @@ psa_status_t psa_sign_hash(psa_key_id_t key,
 {
     wolfpsa_trace("psa_sign_hash(key=%u alg=0x%08x hash_len=%zu)",
                   (unsigned)key, (unsigned)alg, hash_length);
-    return wolfpsa_sign_hash_worker(key, alg, hash, hash_length,
-                                    NULL, 0,
-                                    signature, signature_size,
-                                    signature_length);
+    return wolfpsa_sign(wolfpsa_sign_hash_worker, key, alg, hash, hash_length,
+                        NULL, 0, signature, signature_size,
+                        signature_length);
 }
 
 psa_status_t psa_verify_hash(psa_key_id_t key,
@@ -854,10 +945,9 @@ psa_status_t psa_sign_hash_with_context(psa_key_id_t key,
 {
     wolfpsa_trace("psa_sign_hash_with_context(key=%u alg=0x%08x hash_len=%zu ctx_len=%zu)",
                   (unsigned)key, (unsigned)alg, hash_length, context_length);
-    return wolfpsa_sign_hash_worker(key, alg, hash, hash_length,
-                                    context, context_length,
-                                    signature, signature_size,
-                                    signature_length);
+    return wolfpsa_sign(wolfpsa_sign_hash_worker, key, alg, hash, hash_length,
+                        context, context_length, signature, signature_size,
+                        signature_length);
 }
 
 psa_status_t psa_verify_hash_with_context(psa_key_id_t key,
@@ -1374,10 +1464,9 @@ psa_status_t psa_sign_message(psa_key_id_t key,
                               size_t signature_size,
                               size_t *signature_length)
 {
-    return wolfpsa_sign_message_worker(key, alg, input, input_length,
-                                       NULL, 0,
-                                       signature, signature_size,
-                                       signature_length);
+    return wolfpsa_sign(wolfpsa_sign_message_worker, key, alg, input,
+                        input_length, NULL, 0, signature, signature_size,
+                        signature_length);
 }
 
 psa_status_t psa_verify_message(psa_key_id_t key,
@@ -1404,10 +1493,9 @@ psa_status_t psa_sign_message_with_context(psa_key_id_t key,
 {
     wolfpsa_trace("psa_sign_message_with_context(key=%u alg=0x%08x in_len=%zu ctx_len=%zu)",
                   (unsigned)key, (unsigned)alg, input_length, context_length);
-    return wolfpsa_sign_message_worker(key, alg, input, input_length,
-                                       context, context_length,
-                                       signature, signature_size,
-                                       signature_length);
+    return wolfpsa_sign(wolfpsa_sign_message_worker, key, alg, input,
+                        input_length, context, context_length, signature,
+                        signature_size, signature_length);
 }
 
 psa_status_t psa_verify_message_with_context(psa_key_id_t key,

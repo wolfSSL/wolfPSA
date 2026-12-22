@@ -30,7 +30,8 @@
 
 /* One-shot AES-GCM on wolfPSA's GCM stream, with INVALID_DEVID. Returns 0,
  * BAD_FUNC_ARG, AES_GCM_AUTH_E (output zeroed), NOT_COMPILED_IN without
- * WOLFPSA_GCM_ONESHOT_STREAM or GCM, or the wolfCrypt error. */
+ * WOLFPSA_GCM_ONESHOT_STREAM or GCM, or the wolfCrypt error. out may be the
+ * same as in, but must not overlap an input in any other way. */
 WOLFSSL_LOCAL WARN_UNUSED_RESULT
 int wolfPSA_AesGcmEncrypt(const byte* key, word32 keySz,
     const byte* nonce, word32 nonceSz, const byte* aad, word32 aadSz,

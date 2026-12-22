@@ -129,6 +129,7 @@ PSA_REGRESSION_TESTS = psa_aead_multipart_test \
 	psa_xof_set_context_test \
 	psa_cipher_inplace_test \
 	psa_cipher_overlap_test \
+	psa_buffer_overlap_test \
 	psa_des3_pkcs7_test \
 	psa_aead_call_order_test \
 	psa_eddsa_mont_export_test \

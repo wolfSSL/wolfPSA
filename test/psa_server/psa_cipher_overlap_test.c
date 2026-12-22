@@ -21,7 +21,8 @@
  * modes (their partial-block buffering makes overlap unsafe); the
  * stream modes (CTR, CFB, OFB, CCM*, ChaCha20) buffer nothing and are
  * in-place safe, so an in-place update must succeed and must produce
- * the same bytes as a disjoint update.
+ * the same bytes as a disjoint update. A partly overlapping stream
+ * update must produce those bytes too.
  *
  * Copyright (C) 2026 wolfSSL Inc.
  *
@@ -96,15 +97,18 @@ static int make_des3_key(psa_key_id_t *key_id, psa_algorithm_t alg)
     return 0;
 }
 
-/* Multipart update with input and output on the same range. The
- * block modes must reject it with PSA_ERROR_NOT_SUPPORTED. */
+/* Multipart update with the output at, after or before the input. The block
+ * modes must return PSA_ERROR_NOT_SUPPORTED and leave buf alone. */
 static int block_update_rejects_overlap(psa_algorithm_t alg, const char *name)
 {
+    static const int in_at[] = { 0, 0, 16 };
+    static const int out_at[] = { 0, 8, 0 };
     psa_key_attributes_t attrs = psa_key_attributes_init();
     psa_key_id_t key = PSA_KEY_ID_NULL;
     psa_cipher_operation_t op;
     uint8_t iv[16];
     uint8_t buf[48];
+    uint8_t copy[48];
     size_t len = 0;
     psa_status_t st;
     int i;
@@ -116,6 +120,7 @@ static int block_update_rejects_overlap(psa_algorithm_t alg, const char *name)
     for (i = 0; i < (int)sizeof(buf); i++) {
         buf[i] = (uint8_t)(i + 1);
     }
+    memcpy(copy, buf, sizeof(buf));
 
     psa_set_key_type(&attrs, PSA_KEY_TYPE_AES);
     psa_set_key_bits(&attrs, 128);
@@ -130,28 +135,33 @@ static int block_update_rejects_overlap(psa_algorithm_t alg, const char *name)
         return 1;
     }
 
-    op = psa_cipher_operation_init();
-    st = psa_cipher_encrypt_setup(&op, key, alg);
-    if (st != PSA_SUCCESS) {
-        printf("FAIL setup(%s) status=%d\n", name, (int)st);
-        return 1;
-    }
-    if (alg != PSA_ALG_ECB_NO_PADDING) {
-        st = psa_cipher_set_iv(&op, iv, sizeof(iv));
+    for (i = 0; i < 3; i++) {
+        op = psa_cipher_operation_init();
+        st = psa_cipher_encrypt_setup(&op, key, alg);
         if (st != PSA_SUCCESS) {
-            printf("FAIL set_iv(%s) status=%d\n", name, (int)st);
+            printf("FAIL setup(%s) status=%d\n", name, (int)st);
             return 1;
         }
+        if (alg != PSA_ALG_ECB_NO_PADDING) {
+            st = psa_cipher_set_iv(&op, iv, sizeof(iv));
+            if (st != PSA_SUCCESS) {
+                printf("FAIL set_iv(%s) status=%d\n", name, (int)st);
+                return 1;
+            }
+        }
+
+        st = psa_cipher_update(&op, buf + in_at[i], 16, buf + out_at[i],
+                               sizeof(buf) - (size_t)out_at[i], &len);
+        if (st != PSA_ERROR_NOT_SUPPORTED ||
+            memcmp(buf, copy, sizeof(buf)) != 0) {
+            printf("FAIL update %s, shift %d: expected NOT_SUPPORTED got %d\n",
+                   name, out_at[i] - in_at[i], (int)st);
+            rc = 1;
+        }
+
+        psa_cipher_abort(&op);
     }
 
-    st = psa_cipher_update(&op, buf, 16, buf, sizeof(buf), &len);
-    if (st != PSA_ERROR_NOT_SUPPORTED) {
-        printf("FAIL update in-place %s: expected NOT_SUPPORTED got %d\n",
-               name, (int)st);
-        rc = 1;
-    }
-
-    psa_cipher_abort(&op);
     (void)psa_destroy_key(key);
     return rc;
 }
@@ -254,6 +264,125 @@ static int stream_inplace_matches_reference(psa_key_type_t key_type,
     return rc;
 }
 
+/* Stream mode updates with the output shifted from the input, both directions.
+ * Each must match the update with disjoint buffers. */
+static int stream_partial_overlap(psa_key_type_t key_type, size_t key_bits,
+                                  psa_algorithm_t alg, size_t iv_len,
+                                  const char *name)
+{
+    static const int shifts[] = { -16, -8, -1, 1, 8, 16, 40 };
+    psa_key_id_t key = PSA_KEY_ID_NULL;
+    psa_cipher_operation_t op;
+    uint8_t text[2][100];
+    uint8_t buf[200];
+    uint8_t iv[16];
+    size_t len;
+    psa_status_t st;
+    int decrypt;
+    int i;
+    int rc = 0;
+
+    if (make_key(&key, key_type, key_bits, alg, name) != 0) {
+        return 1;
+    }
+    memset(iv, 0x30, sizeof(iv));
+    for (i = 0; i < (int)sizeof(text[0]); i++) {
+        text[0][i] = (uint8_t)(i * 3);
+    }
+
+    /* The first pass (i == -1) is disjoint and makes the ciphertext. */
+    for (decrypt = 0; decrypt < 2; decrypt++) {
+        for (i = decrypt ? 0 : -1; i < 7; i++) {
+            uint8_t *in = buf + 40;
+            uint8_t *out = (i < 0) ? text[1] : in + shifts[i];
+
+            memcpy(in, text[decrypt], sizeof(text[0]));
+            len = 0;
+            op = psa_cipher_operation_init();
+            st = decrypt ? psa_cipher_decrypt_setup(&op, key, alg) :
+                           psa_cipher_encrypt_setup(&op, key, alg);
+            if (st == PSA_SUCCESS) {
+                st = psa_cipher_set_iv(&op, iv, iv_len);
+            }
+            if (st == PSA_SUCCESS) {
+                st = psa_cipher_update(&op, in, sizeof(text[0]), out,
+                                       sizeof(text[0]), &len);
+            }
+            if (st != PSA_SUCCESS || len != sizeof(text[0]) ||
+                memcmp(out, text[!decrypt], sizeof(text[0])) != 0) {
+                printf("FAIL partial overlap %s decrypt=%d shift=%d st=%d\n",
+                       name, decrypt, (i < 0) ? 0 : shifts[i], (int)st);
+                rc = 1;
+            }
+            psa_cipher_abort(&op);
+        }
+    }
+
+    (void)psa_destroy_key(key);
+    return rc;
+}
+
+/* A partly overlapping CTR update that fails for a missing IV or a short output
+ * leaves buf alone. */
+static int stream_update_fails(psa_key_id_t key, int set_iv, size_t out_size,
+                               psa_status_t expected)
+{
+    psa_cipher_operation_t op = psa_cipher_operation_init();
+    uint8_t iv[16];
+    uint8_t buf[128];
+    uint8_t copy[128];
+    size_t len = 1;
+    psa_status_t st;
+    int i;
+    int rc = 0;
+
+    memset(iv, 0x30, sizeof(iv));
+    for (i = 0; i < (int)sizeof(buf); i++) {
+        buf[i] = (uint8_t)(i + 1);
+    }
+    memcpy(copy, buf, sizeof(buf));
+
+    st = psa_cipher_encrypt_setup(&op, key, PSA_ALG_CTR);
+    if (st == PSA_SUCCESS && set_iv) {
+        st = psa_cipher_set_iv(&op, iv, sizeof(iv));
+    }
+    if (st == PSA_SUCCESS) {
+        st = psa_cipher_update(&op, buf, 100, buf + 8, out_size, &len);
+    }
+    if (st != expected || len != 0 ||
+        memcmp(buf, copy, sizeof(buf)) != 0) {
+        printf("FAIL partial overlap, iv %d, output %d: expected %d got %d\n",
+               set_iv, (int)out_size, (int)expected, (int)st);
+        rc = 1;
+    }
+    psa_cipher_abort(&op);
+    return rc;
+}
+
+/* An empty output overlaps nothing, so CBC can hold back a partial block. */
+static int block_empty_output(psa_key_id_t key)
+{
+    psa_cipher_operation_t op = psa_cipher_operation_init();
+    uint8_t buf[16];
+    size_t len = 1;
+    psa_status_t st;
+
+    memset(buf, 0x30, sizeof(buf));
+    st = psa_cipher_encrypt_setup(&op, key, PSA_ALG_CBC_NO_PADDING);
+    if (st == PSA_SUCCESS) {
+        st = psa_cipher_set_iv(&op, buf, sizeof(buf));
+    }
+    if (st == PSA_SUCCESS) {
+        st = psa_cipher_update(&op, buf, 5, buf, 0, &len);
+    }
+    psa_cipher_abort(&op);
+    if (st != PSA_SUCCESS || len != 0) {
+        printf("FAIL empty output in input: status %d\n", (int)st);
+        return 1;
+    }
+    return 0;
+}
+
 int main(void)
 {
     psa_key_id_t nopad_id = PSA_KEY_ID_NULL;
@@ -340,6 +469,22 @@ int main(void)
         rc = 1;
     }
 
+    /* The same with the input right after the output. */
+    ct_len = 0;
+    if (psa_cipher_encrypt(nopad_id, PSA_ALG_CBC_NO_PADDING, buf + 32, 16,
+                           buf, 32, &ct_len) != PSA_SUCCESS || ct_len != 32) {
+        printf("FAIL adjacent encrypt, output first: expected SUCCESS\n");
+        rc = 1;
+    }
+
+    /* An empty input inside the output overlaps nothing. */
+    ct_len = 0;
+    if (psa_cipher_encrypt(nopad_id, PSA_ALG_CBC_NO_PADDING, buf + 16, 0,
+                           buf, 32, &ct_len) != PSA_SUCCESS || ct_len != 16) {
+        printf("FAIL empty input in output: expected SUCCESS\n");
+        rc = 1;
+    }
+
     /* The one-shot contract is all-modes: even a byte-wise safe
      * in-place stream call is rejected when the declared ranges
      * overlap. The IV region sbuf[0..15] is disjoint from the input
@@ -355,6 +500,10 @@ int main(void)
         printf("FAIL oneshot stream overlap: expected NOT_SUPPORTED\n");
         rc = 1;
     }
+
+    rc |= stream_update_fails(ctr_id, 1, 99, PSA_ERROR_BUFFER_TOO_SMALL);
+    rc |= stream_update_fails(ctr_id, 0, 100, PSA_ERROR_BAD_STATE);
+    rc |= block_empty_output(nopad_id);
 
     /* Decrypt path: the mirror of the encrypt contract. In-place
      * block-mode decrypt must be rejected. */
@@ -427,6 +576,19 @@ int main(void)
     if (stream_inplace_matches_reference(PSA_KEY_TYPE_CHACHA20, 256,
                                          PSA_ALG_STREAM_CIPHER, 12,
                                          "chacha20") != 0) {
+        rc = 1;
+    }
+
+    if (stream_partial_overlap(PSA_KEY_TYPE_AES, 128, PSA_ALG_CTR, 16,
+                               "ctr") != 0 ||
+        stream_partial_overlap(PSA_KEY_TYPE_AES, 128, PSA_ALG_CFB, 16,
+                               "cfb") != 0 ||
+        stream_partial_overlap(PSA_KEY_TYPE_AES, 128, PSA_ALG_OFB, 16,
+                               "ofb") != 0 ||
+        stream_partial_overlap(PSA_KEY_TYPE_AES, 128, PSA_ALG_CCM_STAR_NO_TAG,
+                               13, "ccmstar") != 0 ||
+        stream_partial_overlap(PSA_KEY_TYPE_CHACHA20, 256,
+                               PSA_ALG_STREAM_CIPHER, 12, "chacha20") != 0) {
         rc = 1;
     }
 

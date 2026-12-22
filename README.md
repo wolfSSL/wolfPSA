@@ -126,6 +126,17 @@ below p, and r and s are in [1, n-1]. It needs `WOLFSSL_HAVE_SP_ECC` and
 configuration, and `wolfpsa/psa_p256.h` declares the same primitives for
 code built into the same image.
 
+Signing, RSA encryption and decryption and the `psa_aead_*()` calls accept an
+output that overlaps an input, and may allocate a temporary buffer for it.
+`psa_cipher_encrypt()`, `psa_cipher_decrypt()` and ECB or CBC
+`psa_cipher_update()` return `PSA_ERROR_NOT_SUPPORTED` when the input overlaps
+any part of the declared output buffer; the other cipher modes accept it in
+`psa_cipher_update()`.
+
+Signing may read its inputs and the signature buffer more than once. If another
+thread or a client changes them during the call, the private key can leak. A
+Secure service must sign from and into memory that its clients cannot write.
+
 ## Repository layout
 
 - `src/` : wolfPSA implementation sources.
