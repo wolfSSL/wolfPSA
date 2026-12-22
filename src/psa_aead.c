@@ -324,6 +324,13 @@ static psa_status_t wolfpsa_aead_check_key(psa_key_id_t key,
     return PSA_SUCCESS;
 }
 
+static psa_status_t wolfpsa_aead_fail(psa_aead_operation_t *operation,
+                                      psa_status_t status)
+{
+    (void)psa_aead_abort(operation);
+    return status;
+}
+
 /* Set up an AEAD operation. 'multipart' is 1 when the operation is driven
  * through the public multipart API (psa_aead_encrypt_setup() and friends) and
  * 0 for the internal one-shot path, which buffers the payload in update() and
@@ -346,7 +353,7 @@ static psa_status_t wolfpsa_aead_setup(psa_aead_operation_t *operation,
         return PSA_ERROR_INVALID_ARGUMENT;
     }
     if (operation->opaque != (uintptr_t)NULL) {
-        return PSA_ERROR_BAD_STATE;
+        return wolfpsa_aead_fail(operation, PSA_ERROR_BAD_STATE);
     }
 
     /* Only referenced by the streaming-build guards below. */
@@ -496,8 +503,7 @@ psa_status_t psa_aead_set_lengths(psa_aead_operation_t *operation,
                                             ad_length, plaintext_length);
     }
     if (status != PSA_SUCCESS) {
-        psa_aead_abort(operation);
-        return status;
+        return wolfpsa_aead_fail(operation, status);
     }
 
     ctx->ad_expected = ad_length;
@@ -518,10 +524,10 @@ psa_status_t psa_aead_set_nonce(psa_aead_operation_t *operation,
         return PSA_ERROR_BAD_STATE;
     }
     if (nonce == NULL) {
-        return PSA_ERROR_INVALID_ARGUMENT;
+        return wolfpsa_aead_fail(operation, PSA_ERROR_INVALID_ARGUMENT);
     }
     if (ctx->nonce_length != 0) {
-        return PSA_ERROR_BAD_STATE;
+        return wolfpsa_aead_fail(operation, PSA_ERROR_BAD_STATE);
     }
 
     if (PSA_ALG_AEAD_EQUAL(ctx->alg, PSA_ALG_GCM)) {
@@ -530,21 +536,21 @@ psa_status_t psa_aead_set_nonce(psa_aead_operation_t *operation,
          * 24 byte range are valid for GCM but not supported by this
          * implementation. */
         if (nonce_length == 0) {
-            return PSA_ERROR_INVALID_ARGUMENT;
+            return wolfpsa_aead_fail(operation, PSA_ERROR_INVALID_ARGUMENT);
         }
         if (nonce_length < 12 || nonce_length > PSA_AEAD_NONCE_MAX_SIZE) {
-            return PSA_ERROR_NOT_SUPPORTED;
+            return wolfpsa_aead_fail(operation, PSA_ERROR_NOT_SUPPORTED);
         }
     }
     else if (PSA_ALG_AEAD_EQUAL(ctx->alg, PSA_ALG_CCM)) {
         if (nonce_length < 7 || nonce_length > 13) {
-            return PSA_ERROR_INVALID_ARGUMENT;
+            return wolfpsa_aead_fail(operation, PSA_ERROR_INVALID_ARGUMENT);
         }
     }
     else {
         expected = PSA_AEAD_NONCE_LENGTH(ctx->key_type, ctx->alg);
         if (expected == 0 || nonce_length != expected) {
-            return PSA_ERROR_INVALID_ARGUMENT;
+            return wolfpsa_aead_fail(operation, PSA_ERROR_INVALID_ARGUMENT);
         }
     }
     if (ctx->lengths_set) {
@@ -552,7 +558,7 @@ psa_status_t psa_aead_set_nonce(psa_aead_operation_t *operation,
                                             ctx->ad_expected,
                                             ctx->plaintext_expected);
         if (status != PSA_SUCCESS) {
-            return status;
+            return wolfpsa_aead_fail(operation, status);
         }
     }
 
@@ -577,23 +583,23 @@ psa_status_t psa_aead_generate_nonce(psa_aead_operation_t *operation,
     /* A NULL nonce pointer is only an error when the caller declared a
      * nonzero capacity; (NULL, 0) must reach the size check below. */
     if (nonce_length == NULL || (nonce == NULL && nonce_size != 0)) {
-        return PSA_ERROR_INVALID_ARGUMENT;
+        return wolfpsa_aead_fail(operation, PSA_ERROR_INVALID_ARGUMENT);
     }
     if (!ctx->direction) {
-        return PSA_ERROR_BAD_STATE;
+        return wolfpsa_aead_fail(operation, PSA_ERROR_BAD_STATE);
     }
     if (ctx->nonce_length != 0) {
-        return PSA_ERROR_BAD_STATE;
+        return wolfpsa_aead_fail(operation, PSA_ERROR_BAD_STATE);
     }
 
     expected = PSA_AEAD_NONCE_LENGTH(ctx->key_type, ctx->alg);
     if (expected == 0 || nonce_size < expected) {
-        return PSA_ERROR_BUFFER_TOO_SMALL;
+        return wolfpsa_aead_fail(operation, PSA_ERROR_BUFFER_TOO_SMALL);
     }
 
     status = psa_generate_random(nonce, expected);
     if (status != PSA_SUCCESS) {
-        return status;
+        return wolfpsa_aead_fail(operation, status);
     }
 
     status = psa_aead_set_nonce(operation, nonce, expected);
@@ -756,12 +762,10 @@ psa_status_t psa_aead_update_ad(psa_aead_operation_t *operation,
     if (ctx->body_started) {
         /* AAD after the first data update would never be authenticated, and
          * the PSA Crypto API forbids the sequence anyway. */
-        status = PSA_ERROR_BAD_STATE;
-        psa_aead_abort(operation);
-        return status;
+        return wolfpsa_aead_fail(operation, PSA_ERROR_BAD_STATE);
     }
     if (ctx->nonce_length == 0 || wolfpsa_aead_lengths_missing(ctx)) {
-        return PSA_ERROR_BAD_STATE;
+        return wolfpsa_aead_fail(operation, PSA_ERROR_BAD_STATE);
     }
     if (input_length == 0) {
         ctx->ad_started = 1;
@@ -770,17 +774,13 @@ psa_status_t psa_aead_update_ad(psa_aead_operation_t *operation,
     if (ctx->lengths_set &&
         (input_length > SIZE_MAX - ctx->aad_length ||
          ctx->aad_length + input_length > ctx->ad_expected)) {
-        status = PSA_ERROR_INVALID_ARGUMENT;
-        psa_aead_abort(operation);
-        return status;
+        return wolfpsa_aead_fail(operation, PSA_ERROR_INVALID_ARGUMENT);
     }
     /* The streaming backends (GCM, ChaCha) take word32 AAD lengths. */
     if (input_length > SIZE_MAX - ctx->aad_length ||
         wolfpsa_check_word32_length(ctx->aad_length + input_length) !=
         PSA_SUCCESS) {
-        status = PSA_ERROR_INVALID_ARGUMENT;
-        psa_aead_abort(operation);
-        return status;
+        return wolfpsa_aead_fail(operation, PSA_ERROR_INVALID_ARGUMENT);
     }
 
 #ifdef WOLFPSA_AEAD_STREAMS_AD
@@ -1442,33 +1442,27 @@ psa_status_t psa_aead_update(psa_aead_operation_t *operation,
         return PSA_ERROR_BAD_STATE;
     }
     if (output_length == NULL) {
-        return PSA_ERROR_INVALID_ARGUMENT;
+        return wolfpsa_aead_fail(operation, PSA_ERROR_INVALID_ARGUMENT);
     }
     (void)output;
     (void)output_size;
 
     if (wolfpsa_aead_lengths_missing(ctx)) {
-        return PSA_ERROR_BAD_STATE;
+        return wolfpsa_aead_fail(operation, PSA_ERROR_BAD_STATE);
     }
     if (ctx->nonce_length == 0) {
-        return PSA_ERROR_BAD_STATE;
+        return wolfpsa_aead_fail(operation, PSA_ERROR_BAD_STATE);
     }
     if (ctx->lengths_set && ctx->aad_length != ctx->ad_expected) {
-        status = PSA_ERROR_INVALID_ARGUMENT;
-        psa_aead_abort(operation);
-        return status;
+        return wolfpsa_aead_fail(operation, PSA_ERROR_INVALID_ARGUMENT);
     }
     if (ctx->lengths_set &&
         (input_length > SIZE_MAX - ctx->input_length ||
          ctx->input_length + input_length > ctx->plaintext_expected)) {
-        status = PSA_ERROR_INVALID_ARGUMENT;
-        psa_aead_abort(operation);
-        return status;
+        return wolfpsa_aead_fail(operation, PSA_ERROR_INVALID_ARGUMENT);
     }
     if (input == NULL && input_length > 0) {
-        status = PSA_ERROR_INVALID_ARGUMENT;
-        psa_aead_abort(operation);
-        return status;
+        return wolfpsa_aead_fail(operation, PSA_ERROR_INVALID_ARGUMENT);
     }
     /* Any failure from here on aborts the operation */
     ctx->body_started = 1;
@@ -1478,9 +1472,7 @@ psa_status_t psa_aead_update(psa_aead_operation_t *operation,
 
     if (output == NULL) {
         if (ctx->streaming) {
-            status = PSA_ERROR_BAD_STATE;
-            psa_aead_abort(operation);
-            return status;
+            return wolfpsa_aead_fail(operation, PSA_ERROR_BAD_STATE);
         }
         /* One-shot path: buffer the payload; finish()/verify() emits it. */
         status = wolfpsa_aead_append(&ctx->input, &ctx->input_length, input,
@@ -1494,19 +1486,13 @@ psa_status_t psa_aead_update(psa_aead_operation_t *operation,
     /* Multipart path: emit the chunk now; finish()/verify() emits only the
      * tag. Buffering and streaming must not be mixed within one operation. */
     if (ctx->input != NULL) {
-        status = PSA_ERROR_BAD_STATE;
-        psa_aead_abort(operation);
-        return status;
+        return wolfpsa_aead_fail(operation, PSA_ERROR_BAD_STATE);
     }
     if (output_size < input_length) {
-        status = PSA_ERROR_BUFFER_TOO_SMALL;
-        psa_aead_abort(operation);
-        return status;
+        return wolfpsa_aead_fail(operation, PSA_ERROR_BUFFER_TOO_SMALL);
     }
     if (wolfpsa_check_word32_length(input_length) != PSA_SUCCESS) {
-        status = PSA_ERROR_INVALID_ARGUMENT;
-        psa_aead_abort(operation);
-        return status;
+        return wolfpsa_aead_fail(operation, PSA_ERROR_INVALID_ARGUMENT);
     }
 
     status = wolfpsa_aead_stream_update(ctx, input, input_length, output);
@@ -1992,7 +1978,7 @@ psa_status_t psa_aead_finish(psa_aead_operation_t *operation,
     }
 
     if (!ctx->direction) {
-        return PSA_ERROR_BAD_STATE;
+        return wolfpsa_aead_fail(operation, PSA_ERROR_BAD_STATE);
     }
 
     status = wolfpsa_aead_encrypt_final(ctx, ciphertext, ciphertext_size,
@@ -2018,7 +2004,7 @@ psa_status_t psa_aead_verify(psa_aead_operation_t *operation,
     }
 
     if (ctx->direction) {
-        return PSA_ERROR_BAD_STATE;
+        return wolfpsa_aead_fail(operation, PSA_ERROR_BAD_STATE);
     }
 
     status = wolfpsa_aead_decrypt_final(ctx, plaintext, plaintext_size,

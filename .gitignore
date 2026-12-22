@@ -51,6 +51,7 @@ test/psa_ecc_verify_curve_test
 test/psa_eddsa_mont_export_test
 test/psa_eddsa_mont_gen_test
 test/psa_kdf_input_key_test
+test/psa_operation_state_test
 test/psa_kdf_length_check_test
 test/psa_key_declared_bits_test
 test/psa_key_infer_bits_test

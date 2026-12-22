@@ -47,6 +47,7 @@
 #endif
 
 #define WOLFPSA_CHACHA20_IV_BYTES 12
+#define WOLFPSA_CCM_STAR_MAX_BYTES ((word32)0xffff * AES_BLOCK_SIZE)
 #ifdef WOLFPSA_CCM_STAR
     #define WOLFPSA_IS_CCM_STAR(alg) ((alg) == PSA_ALG_CCM_STAR_NO_TAG)
 #else
@@ -70,6 +71,7 @@ typedef struct wolfpsa_cipher_ctx {
     uint8_t iv[AES_BLOCK_SIZE];
     uint8_t partial[AES_BLOCK_SIZE];
     size_t partial_len;
+    word32 ccm_star_len;
     Aes aes;
 #ifndef NO_DES3
     Des3 des3;
@@ -373,7 +375,7 @@ static psa_status_t wolfpsa_cipher_setup(psa_cipher_operation_t *operation,
                   (direction == AES_ENCRYPTION) ? "psa_cipher_encrypt_setup" :
                   "psa_cipher_decrypt_setup", (unsigned)key, (unsigned)alg);
     if (operation->opaque != (uintptr_t)NULL) {
-        return PSA_ERROR_BAD_STATE;
+        return wolfpsa_cipher_fail(operation, PSA_ERROR_BAD_STATE);
     }
 
     status = wolfpsa_cipher_check_alg(alg);
@@ -718,6 +720,14 @@ psa_status_t psa_cipher_update(psa_cipher_operation_t *operation,
 
     if (input_length == 0) {
         return PSA_SUCCESS;
+    }
+
+    if (WOLFPSA_IS_CCM_STAR(ctx->alg)) {
+        /* Past this, the 2-byte block counter carries into the nonce. */
+        if (input_length > WOLFPSA_CCM_STAR_MAX_BYTES - ctx->ccm_star_len) {
+            return wolfpsa_cipher_fail(operation, PSA_ERROR_INVALID_ARGUMENT);
+        }
+        ctx->ccm_star_len += (word32)input_length;
     }
 
 #ifdef WOLFPSA_CBC
@@ -1220,13 +1230,14 @@ psa_status_t psa_cipher_finish(psa_cipher_operation_t *operation,
     if (output == NULL && output_size > 0) {
         return wolfpsa_cipher_fail(operation, PSA_ERROR_INVALID_ARGUMENT);
     }
+    if (!ctx->iv_set &&
+        wolfpsa_cipher_iv_length(ctx->alg, ctx->key_type) != 0) {
+        return wolfpsa_cipher_fail(operation, PSA_ERROR_BAD_STATE);
+    }
 
 #ifdef WOLFPSA_CBC
     if (ctx->alg == PSA_ALG_CBC_PKCS7) {
         size_t block_size = ctx->block_size;
-        if (!ctx->iv_set) {
-            return wolfpsa_cipher_fail(operation, PSA_ERROR_BAD_STATE);
-        }
         if (ctx->direction == AES_ENCRYPTION) {
             uint8_t block[AES_BLOCK_SIZE];
             size_t pad_len;

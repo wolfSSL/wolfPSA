@@ -272,10 +272,19 @@ static int test_aead_zero_capacity(void)
     rc |= check_status(psa_aead_generate_nonce(&op, NULL, 0, &nonce_len),
                        PSA_ERROR_BUFFER_TOO_SMALL,
                        "aead_generate_nonce(NULL, 0)");
+
+    rc |= check_status(psa_aead_encrypt_setup(&op, key,
+                                              PSA_ALG_AEAD_WITH_SHORTENED_TAG(
+                                                  PSA_ALG_GCM, 16)),
+                       PSA_SUCCESS, "aead encrypt setup");
     rc |= check_status(psa_aead_set_nonce(&op, nonce, 0),
                        PSA_ERROR_INVALID_ARGUMENT,
                        "aead set empty nonce");
 
+    rc |= check_status(psa_aead_encrypt_setup(&op, key,
+                                              PSA_ALG_AEAD_WITH_SHORTENED_TAG(
+                                                  PSA_ALG_GCM, 16)),
+                       PSA_SUCCESS, "aead encrypt setup");
     rc |= check_status(psa_aead_set_nonce(&op, nonce, sizeof(nonce)),
                        PSA_SUCCESS, "aead set nonce");
     rc |= check_status(psa_aead_update_ad(&op, data, sizeof(data)),
