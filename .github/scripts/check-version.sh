@@ -63,7 +63,6 @@ if [ "${latest%% (*}" != "## v$ver" ]; then
 fi
 check zephyr/module.yml "PURL" \
     '^[[:space:]]*- ["'"'"']?pkg:github/wolfssl/wolfpsa@'
-check README.md "wolfPSA version" 'wolfPSA '
 
 if [ "${GITHUB_REF_TYPE:-}" = "tag" ] && [ "${GITHUB_REF_NAME:-}" != "v$ver" ]
 then

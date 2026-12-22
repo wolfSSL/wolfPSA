@@ -14,8 +14,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The compatibility layer needs wolfSSL master, not a release
-        wolfssl-ref: [ master ]
+        # master tracks upstream; the -stable tag is the release wolfPSA is
+        # validated against.
+        wolfssl-ref: [ master, v5.9.6-stable ]
         options:
           - ""
           - "MBEDTLS_THREADING_C=1 ASAN=1"

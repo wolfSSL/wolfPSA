@@ -13,7 +13,7 @@ jobs:
       matrix:
         # master tracks upstream; the -stable tag is the release wolfPSA is
         # validated against. Bump it together with the wolfPSA version.
-        wolfssl-ref: [ master, v5.9.4-stable ]
+        wolfssl-ref: [ master, v5.9.6-stable ]
 
     steps:
       - name: Check out wolfPSA

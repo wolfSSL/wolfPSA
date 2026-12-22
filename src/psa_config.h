@@ -77,15 +77,14 @@
     #define WOLFPSA_ARM64_NEON_CT
 #endif
 
-/* wolfSSL after 5.9.4 (first to define WOLFSSL_AES_TABLE_SECTION) runs this
+/* wolfSSL 5.9.6 or later (first to define WOLFSSL_AES_TABLE_SECTION) runs this
  * AES on the C touch-lines core; its GHASH stays on the table assembly. */
 #undef WOLFPSA_ARM32_TOUCH_LINES_CT
 #if defined(WOLFSSL_ARMASM) && !defined(__aarch64__) && \
     (defined(WOLFSSL_ARMASM_THUMB2) || \
      defined(WOLFSSL_ARMASM_NO_HW_CRYPTO)) && \
     defined(WOLFSSL_AES_TOUCH_LINES) && !defined(HAVE_AESGCM) && \
-    !defined(HAVE_FIPS) && (defined(WOLFSSL_AES_TABLE_SECTION) || \
-    LIBWOLFSSL_VERSION_HEX > 0x05009004)
+    !defined(HAVE_FIPS) && defined(WOLFSSL_AES_TABLE_SECTION)
     #define WOLFPSA_ARM32_TOUCH_LINES_CT
 #endif
 
@@ -112,7 +111,7 @@
 #ifndef WOLFPSA_AES_FAST
 #if defined(WOLFSSL_ARMASM) && !defined(WOLFPSA_ARM64_NEON_CT) && \
     !defined(WOLFPSA_ARM32_TOUCH_LINES_CT)
-#error "wolfPSA: the Arm AES assembly is not constant time: it falls back to T-table lookups, whose timing depends on the key and data. Outside FIPS, define WOLFSSL_ARMASM_NEON_NO_TABLE_LOOKUP on AArch64 with NEON on (wolfSSL 5.9.0 or later), or WOLFSSL_AES_TOUCH_LINES on 32-bit Thumb-2 or WOLFSSL_ARMASM_NO_HW_CRYPTO without AES-GCM (wolfSSL after 5.9.4); or define WOLFPSA_AES_FAST to trade the timing leak for speed."
+#error "wolfPSA: the Arm AES assembly is not constant time: it falls back to T-table lookups, whose timing depends on the key and data. Outside FIPS, define WOLFSSL_ARMASM_NEON_NO_TABLE_LOOKUP on AArch64 with NEON on (wolfSSL 5.9.0 or later), or WOLFSSL_AES_TOUCH_LINES on 32-bit Thumb-2 or WOLFSSL_ARMASM_NO_HW_CRYPTO without AES-GCM (wolfSSL 5.9.6 or later); or define WOLFPSA_AES_FAST to trade the timing leak for speed."
 #elif defined(WOLFSSL_PPC64_ASM) || defined(WOLFSSL_PPC32_ASM)
 #error "wolfPSA: the PowerPC AES assembly is not constant time: it falls back to T-table lookups, whose timing depends on the key and data. Define WOLFPSA_AES_FAST to trade the timing leak for speed."
 #elif defined(WOLFSSL_RISCV_ASM) && !defined(WOLFPSA_RISCV_CRYPTO_CT)
@@ -182,6 +181,10 @@
 
 #if defined(WOLFSSL_PSA_ENGINE) && defined(NO_HMAC)
 #error "wolfPSA: NO_HMAC is not supported: the MAC and key derivation code needs wolfCrypt's HMAC"
+#endif
+
+#if defined(WOLFPSA_MBEDTLS_COMPAT) && LIBWOLFSSL_VERSION_HEX < 0x05009006
+#error "wolfPSA: MBEDTLS_COMPAT=1 needs wolfSSL 5.9.6 or later"
 #endif
 
 /* Require init when using TRACK_MEMORY, or hardware crypto engines */

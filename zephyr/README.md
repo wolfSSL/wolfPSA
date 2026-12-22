@@ -14,7 +14,7 @@ section of `../CLAUDE.md` for the architecture.
   extension point to plug into. Persistent keys additionally use the
   `secure_storage` subsystem (Zephyr 4.0+), which the 4.3 floor already covers.
 - **Tested on Zephyr 4.3, 4.4 and 4.5** (CI builds and runs the samples/tests
-  on native_sim for each). Zephyr 4.5 needs wolfSSL newer than 5.9.4.
+  on native_sim for each). Zephyr 4.5 needs wolfSSL 5.9.6 or later.
 
 (This floor is specific to wolfPSA-as-a-PSA-provider. The sibling wolfSSL module
 that supplies the wolfCrypt core is a plain library and supports a much wider
@@ -48,7 +48,7 @@ boot-time seed hook. The shared Hash-DRBG is seeded on demand by wolfCrypt's own
 `wc_GenerateSeed()`, which on Zephyr reads the hardware entropy driver
 **directly** (`entropy_get_entropy()` on the `zephyr,entropy` chosen node) and
 falls back to `sys_rand_get()` when there is no chosen node or no entropy driver
-(wolfSSL after 5.9.4 only with `WOLFSSL_ACCEPT_WEAK_ENTROPY` defined, as a
+(wolfSSL 5.9.6 or later only with `WOLFSSL_ACCEPT_WEAK_ENTROPY` defined, as a
 test-only opt-in). A dead entropy source fails `wc_InitRng()` with
 `RNG_FAILURE_E` rather than yielding weak output. wolfPSA requires the
 Hash-DRBG itself: `zephyr/zephyr_init.c` has a build-time `#error` if
@@ -88,15 +88,14 @@ config, wolfPSA's Kconfig turns both on; a settings file must set them itself:
   wolfCrypt's default of 64 takes 123 KB, and wolfPSA refuses it on 32-bit
   targets: a settings file must set a smaller one. AES-GCM also needs the
   masked GHASH, which the wolfSSL module builds by default outside FIPS v2
-  from the release after 5.9.4 on. A GCM table or `AES_GCM_GMULT_NCT` fails the
+  in wolfSSL 5.9.6 or later. A GCM table or `AES_GCM_GMULT_NCT` fails the
   check unless `WOLFPSA_AES_FAST` is set, as does `GCM_INT_MUL` on a CPU whose
   multiply may not be constant time, such as RISC-V without Zkt. `GCM_SMALL`,
   `GCM_WORD32` and a build without a 64-bit type fail it with wolfSSL up to
   5.9.4, with FIPS builds other than FIPS dev, and with wolfSSL's cache
   resistance off (`WC_NO_CACHE_RESISTANT` or
-  `AES_GCM_GMULT_NO_CACHE_RESIST`). The wolfSSL 5.9.4 module always sets
-  `GCM_SMALL`, so there a build needs a settings file or `WOLFPSA_AES_FAST`. The
-  Arm symmetric assembly (`CONFIG_WOLFCRYPT_ARM_SYMMETRIC_ASM`, which
+  `AES_GCM_GMULT_NO_CACHE_RESIST`). The Arm symmetric assembly
+  (`CONFIG_WOLFCRYPT_ARM_SYMMETRIC_ASM`, which
   `CONFIG_WOLFCRYPT_ASM` turns on for AArch64, ARMv7-M, ARMv8-M mainline and
   32-bit Cortex-A/R) is not constant time either and needs `WOLFPSA_AES_FAST`.
   That one option waives both checks and cannot be combined with
@@ -105,7 +104,7 @@ config, wolfPSA's Kconfig turns both on; a settings file must set them itself:
   can avoid the waiver for the Arm assembly on AArch64 with NEON and
   `WOLFSSL_ARMASM_NEON_NO_TABLE_LOOKUP`, or on 32-bit Thumb-2 or
   `WOLFSSL_ARMASM_NO_HW_CRYPTO` with `WOLFSSL_AES_TOUCH_LINES` and no AES-GCM on
-  wolfSSL after 5.9.4. The wolfSSL module's own settings allow neither, since
+  wolfSSL 5.9.6 or later. The wolfSSL module's own settings allow neither, since
   they define `WOLFSSL_ARMASM_NO_NEON` and `HAVE_AESGCM`.
 - `WC_ALLOW_ECC_ZERO_HASH` when `HAVE_ECC` is on, because
   `psa_sign_hash()`/`psa_verify_hash()` must accept an all-zero digest.
