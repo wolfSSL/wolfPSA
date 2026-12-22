@@ -258,6 +258,36 @@ jobs:
           path: ~/.ccache
           key: ${{ env.CCACHE_KEY }}
 
+  # make MBEDTLS_COMPAT=1 mbedtls-compat-mongoose: mongoose's unit tests on
+  # its Mbed TLS backend, for the 4.x and 3.6 API, against mosquitto
+  mbedtls-compat-mongoose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Check out wolfPSA
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential curl mosquitto
+
+      # The package starts a broker on port 1883. Ubuntu's AppArmor profile
+      # limits mosquitto to files in /etc/mosquitto.
+      - name: Stop mosquitto and let it read the tests' certificates
+        run: |
+          sudo systemctl stop mosquitto
+          if [ -f /etc/apparmor.d/mosquitto ]; then
+            sudo apparmor_parser -R /etc/apparmor.d/mosquitto
+          fi
+
+      - name: Clone sibling wolfSSL
+        run: git clone --depth 1 https://github.com/wolfSSL/wolfssl ../wolfssl
+
+      - name: Build mongoose and run its unit tests
+        run: make -j"$(nproc)" MBEDTLS_COMPAT=1 ASAN=1 mbedtls-compat-mongoose
+
   # make MBEDTLS_COMPAT=1 mbedtls-compat-suite-ref: the same ssl suite on Mbed
   # TLS's own libraries, where every case must pass. No wolfSSL.
   mbedtls-compat-suite-ref:
