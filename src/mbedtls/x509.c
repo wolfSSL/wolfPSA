@@ -325,20 +325,22 @@ static const struct {
     byte tag;
     int type;
 } mbedExts[] = {
-    { MBED_OID("\x55\x1D\x13"), ASN_SEQUENCE | ASN_CONSTRUCTED,
+    { MBED_OID(MBEDTLS_OID_BASIC_CONSTRAINTS), ASN_SEQUENCE | ASN_CONSTRUCTED,
         MBEDTLS_X509_EXT_BASIC_CONSTRAINTS },
-    { MBED_OID("\x55\x1D\x0F"), ASN_BIT_STRING, MBEDTLS_X509_EXT_KEY_USAGE },
-    { MBED_OID("\x55\x1D\x25"), ASN_SEQUENCE | ASN_CONSTRUCTED,
+    { MBED_OID(MBEDTLS_OID_KEY_USAGE), ASN_BIT_STRING,
+        MBEDTLS_X509_EXT_KEY_USAGE },
+    { MBED_OID(MBEDTLS_OID_EXTENDED_KEY_USAGE), ASN_SEQUENCE | ASN_CONSTRUCTED,
         MBEDTLS_X509_EXT_EXTENDED_KEY_USAGE },
-    { MBED_OID("\x55\x1D\x11"), ASN_SEQUENCE | ASN_CONSTRUCTED,
+    { MBED_OID(MBEDTLS_OID_SUBJECT_ALT_NAME), ASN_SEQUENCE | ASN_CONSTRUCTED,
         MBEDTLS_X509_EXT_SUBJECT_ALT_NAME },
-    { MBED_OID("\x60\x86\x48\x01\x86\xF8\x42\x01\x01"), ASN_BIT_STRING,
+    { MBED_OID(MBEDTLS_OID_NS_CERT_TYPE), ASN_BIT_STRING,
         MBEDTLS_X509_EXT_NS_CERT_TYPE },
-    { MBED_OID("\x55\x1D\x20"), ASN_SEQUENCE | ASN_CONSTRUCTED,
-        MBEDTLS_X509_EXT_CERTIFICATE_POLICIES },
-    { MBED_OID("\x55\x1D\x0E"), ASN_OCTET_STRING,
+    { MBED_OID(MBEDTLS_OID_CERTIFICATE_POLICIES),
+        ASN_SEQUENCE | ASN_CONSTRUCTED, MBEDTLS_X509_EXT_CERTIFICATE_POLICIES },
+    { MBED_OID(MBEDTLS_OID_SUBJECT_KEY_IDENTIFIER), ASN_OCTET_STRING,
         MBEDTLS_X509_EXT_SUBJECT_KEY_IDENTIFIER },
-    { MBED_OID("\x55\x1D\x23"), ASN_SEQUENCE | ASN_CONSTRUCTED,
+    { MBED_OID(MBEDTLS_OID_AUTHORITY_KEY_IDENTIFIER),
+        ASN_SEQUENCE | ASN_CONSTRUCTED,
         MBEDTLS_X509_EXT_AUTHORITY_KEY_IDENTIFIER }
 };
 
@@ -2148,7 +2150,8 @@ int mbedtls_x509_crt_check_extended_key_usage(const mbedtls_x509_crt* crt,
     }
     for (cur = &crt->ext_key_usage; cur != NULL; cur = cur->next) {
         if (MbedOidIs(&cur->buf, (const byte*)usage_oid, (word32)usage_len) ||
-                MbedOidIs(&cur->buf, MBED_OID("\x55\x1D\x25\x00"))) {
+                MbedOidIs(&cur->buf,
+                    MBED_OID(MBEDTLS_OID_ANY_EXTENDED_KEY_USAGE))) {
             return 0;
         }
     }
@@ -2212,20 +2215,18 @@ const MbedSigAlg* MbedSigAlgFind(const mbedtls_x509_buf* oid)
 
 #if !defined(MBEDTLS_X509_REMOVE_INFO)
 static const MbedOidName mbedExtKeyUsages[] = {
-    { MBED_OID("\x2B\x06\x01\x05\x05\x07\x03\x01"),
-        "TLS Web Server Authentication" },
-    { MBED_OID("\x2B\x06\x01\x05\x05\x07\x03\x02"),
-        "TLS Web Client Authentication" },
-    { MBED_OID("\x2B\x06\x01\x05\x05\x07\x03\x03"), "Code Signing" },
-    { MBED_OID("\x2B\x06\x01\x05\x05\x07\x03\x04"), "E-mail Protection" },
-    { MBED_OID("\x2B\x06\x01\x05\x05\x07\x03\x08"), "Time Stamping" },
-    { MBED_OID("\x2B\x06\x01\x05\x05\x07\x03\x09"), "OCSP Signing" },
-    { MBED_OID("\x2B\x06\x01\x04\x01\x82\xE4\x25\x01"),
+    { MBED_OID(MBEDTLS_OID_SERVER_AUTH), "TLS Web Server Authentication" },
+    { MBED_OID(MBEDTLS_OID_CLIENT_AUTH), "TLS Web Client Authentication" },
+    { MBED_OID(MBEDTLS_OID_CODE_SIGNING), "Code Signing" },
+    { MBED_OID(MBEDTLS_OID_EMAIL_PROTECTION), "E-mail Protection" },
+    { MBED_OID(MBEDTLS_OID_TIME_STAMPING), "Time Stamping" },
+    { MBED_OID(MBEDTLS_OID_OCSP_SIGNING), "OCSP Signing" },
+    { MBED_OID(MBEDTLS_OID_WISUN_FAN),
         "Wi-SUN Alliance Field Area Network (FAN)" }
 };
 
 static const MbedOidName mbedPolicies[] = {
-    { MBED_OID("\x55\x1D\x20\x00"), "Any Policy" }
+    { MBED_OID(MBEDTLS_OID_ANY_POLICY), "Any Policy" }
 };
 
 typedef struct {

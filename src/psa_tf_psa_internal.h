@@ -67,6 +67,14 @@ WOLFSSL_LOCAL int wolfPSA_MbedPkWriteDer(const mbedtls_pk_context* ctx,
     int form, unsigned char* start, unsigned char* end);
 #endif /* MBEDTLS_PK_WRITE_C */
 
+#if defined(MBEDTLS_BASE64_C)
+/* As mbedtls_pem_write_buffer(), but der and buf must not overlap, and size
+ * must be 0 when buf is NULL */
+WOLFSSL_LOCAL int wolfPSA_MbedPemWrite(const char* begin, const char* end,
+    const unsigned char* der, size_t derLen, unsigned char* buf, size_t size,
+    size_t* olen);
+#endif /* MBEDTLS_BASE64_C */
+
 #if defined(MBEDTLS_FS_IO)
 /* Loads path with the errors of Mbed TLS's mbedtls_pk_load_file(). Free *buf
  * with wolfPSA_MbedFreeFile() whatever the result. */

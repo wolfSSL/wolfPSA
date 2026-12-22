@@ -19,12 +19,14 @@
  * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1335, USA
  */
 
-/* PEM decoding, without encrypted PEM. No MBEDTLS_PEM_WRITE_C yet. */
+/* PEM decoding, without encrypted PEM, and encoding */
 
 #ifndef MBEDTLS_PEM_H
 #define MBEDTLS_PEM_H
 
 #include "tf-psa-crypto/build_info.h"
+/* Mbed TLS's pem.h has the Base64 error codes too */
+#include "mbedtls/base64.h"
 #include "psa/crypto.h"
 
 #include <stddef.h>
@@ -62,6 +64,13 @@ static inline const unsigned char* mbedtls_pem_get_buffer(
     return ctx->buf;
 }
 #endif /* MBEDTLS_PEM_PARSE_C */
+
+#if defined(MBEDTLS_PEM_WRITE_C)
+/* *olen gets the length with the NUL, also when buf is NULL or too small */
+int mbedtls_pem_write_buffer(const char* header, const char* footer,
+    const unsigned char* der_data, size_t der_len, unsigned char* buf,
+    size_t buf_len, size_t* olen);
+#endif /* MBEDTLS_PEM_WRITE_C */
 
 #ifdef __cplusplus
     } /* extern "C" */

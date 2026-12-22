@@ -110,8 +110,7 @@ int mbedtls_pk_write_key_der(const mbedtls_pk_context* ctx,
     unsigned char* buf, size_t size);
 int mbedtls_pk_write_pubkey_der(const mbedtls_pk_context* ctx,
     unsigned char* buf, size_t size);
-/* Mbed TLS declares these under MBEDTLS_PEM_WRITE_C. wolfPSA leaves that
- * undefined, as it has no mbedtls_pem_write_buffer(), and uses Base64. */
+/* Not under MBEDTLS_PEM_WRITE_C, which needs MBEDTLS_COMPAT=1 */
 #if defined(MBEDTLS_BASE64_C)
 int mbedtls_pk_write_pubkey_pem(const mbedtls_pk_context* ctx,
     unsigned char* buf, size_t size);
