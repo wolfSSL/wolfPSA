@@ -30,7 +30,8 @@
 
 /* One-shot AES-CCM on wolfPSA's streaming CCM, with INVALID_DEVID. Returns 0,
  * BAD_FUNC_ARG, MEMORY_E, AES_CCM_AUTH_E (output zeroed), NOT_COMPILED_IN
- * when CCM is not built, or WC_FAILURE. */
+ * when CCM is not built, or WC_FAILURE. out may be the same as in, but must not
+ * overlap an input in any other way. */
 WOLFSSL_LOCAL WARN_UNUSED_RESULT
 int wolfPSA_AesCcmEncrypt(const byte* key, word32 keySz,
     const byte* nonce, word32 nonceSz, const byte* aad, word32 aadSz,

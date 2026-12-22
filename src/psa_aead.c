@@ -44,6 +44,7 @@
 #include "psa_aead_internal.h"
 #include "psa_size.h"
 #include "psa_output.h"
+#include "psa_overlap.h"
 
 static wolfpsa_aead_ctx_t* wolfpsa_aead_get_ctx(psa_aead_operation_t *operation)
 {
@@ -1436,6 +1437,7 @@ psa_status_t psa_aead_update(psa_aead_operation_t *operation,
 {
     wolfpsa_aead_ctx_t *ctx = wolfpsa_aead_get_ctx(operation);
     psa_status_t status;
+    int moved = 0;
 
     wolfpsa_clear_length(output_length);
     if (ctx == NULL) {
@@ -1509,8 +1511,18 @@ psa_status_t psa_aead_update(psa_aead_operation_t *operation,
         return status;
     }
 
+    /* The backends handle output == input, but not a partial overlap. */
+    if (input != output &&
+        wolfpsa_overlap(input, input_length, output, input_length)) {
+        XMEMMOVE(output, input, input_length);
+        input = output;
+        moved = 1;
+    }
     status = wolfpsa_aead_stream_update(ctx, input, input_length, output);
     if (status != PSA_SUCCESS) {
+        if (moved) {
+            wc_ForceZero(output, input_length);
+        }
         psa_aead_abort(operation);
         return status;
     }
@@ -2010,6 +2022,7 @@ psa_status_t psa_aead_verify(psa_aead_operation_t *operation,
                              size_t tag_length)
 {
     wolfpsa_aead_ctx_t *ctx = wolfpsa_aead_get_ctx(operation);
+    uint8_t tag_copy[PSA_AEAD_TAG_MAX_SIZE];
     psa_status_t status;
 
     wolfpsa_clear_length(plaintext_length);
@@ -2019,6 +2032,12 @@ psa_status_t psa_aead_verify(psa_aead_operation_t *operation,
 
     if (ctx->direction) {
         return PSA_ERROR_BAD_STATE;
+    }
+
+    /* Buffered plaintext is written before the tag is compared. */
+    if (tag != NULL && tag_length <= sizeof(tag_copy)) {
+        XMEMCPY(tag_copy, tag, tag_length);
+        tag = tag_copy;
     }
 
     status = wolfpsa_aead_decrypt_final(ctx, plaintext, plaintext_size,
@@ -2394,6 +2413,61 @@ static psa_status_t wolfpsa_ascon_oneshot_decrypt(
 }
 #endif /* HAVE_ASCON */
 
+#if defined(HAVE_XCHACHA) || defined(HAVE_ASCON)
+typedef psa_status_t (*wolfpsa_aead_oneshot_fn)(
+    psa_key_id_t key, psa_algorithm_t alg,
+    const uint8_t *nonce, size_t nonce_length,
+    const uint8_t *additional_data, size_t additional_data_length,
+    const uint8_t *input, size_t input_length,
+    uint8_t *output, size_t output_size, size_t *output_length);
+
+/* Runs a one-shot helper that works on the caller's buffers, through a
+ * temporary output when that would overwrite an input still in use. */
+static psa_status_t wolfpsa_aead_oneshot(
+    wolfpsa_aead_oneshot_fn oneshot, int encrypt,
+    psa_key_id_t key, psa_algorithm_t alg,
+    const uint8_t *nonce, size_t nonce_length,
+    const uint8_t *additional_data, size_t additional_data_length,
+    const uint8_t *input, size_t input_length,
+    uint8_t *output, size_t output_size, size_t *output_length)
+{
+    uint8_t *tmp;
+    size_t tmp_size = output_size;
+    psa_status_t status;
+
+    /* The caller's buffer may be far larger than the output. */
+    if (tmp_size > input_length &&
+        tmp_size - input_length > PSA_AEAD_TAG_MAX_SIZE) {
+        tmp_size = input_length + PSA_AEAD_TAG_MAX_SIZE;
+    }
+
+    /* Only encryption is safe with output == input. */
+    if (output_length == NULL ||
+        (!wolfpsa_overlap(output, tmp_size, nonce, nonce_length) &&
+         !wolfpsa_overlap(output, tmp_size, additional_data,
+                          additional_data_length) &&
+         ((encrypt && output == input) ||
+          !wolfpsa_overlap(output, tmp_size, input, input_length)))) {
+        return oneshot(key, alg, nonce, nonce_length, additional_data,
+                       additional_data_length, input, input_length, output,
+                       output_size, output_length);
+    }
+
+    tmp = (uint8_t *)XMALLOC(tmp_size, NULL, DYNAMIC_TYPE_TMP_BUFFER);
+    if (tmp == NULL) {
+        return PSA_ERROR_INSUFFICIENT_MEMORY;
+    }
+    status = oneshot(key, alg, nonce, nonce_length, additional_data,
+                     additional_data_length, input, input_length, tmp,
+                     tmp_size, output_length);
+    if (status == PSA_SUCCESS) {
+        XMEMCPY(output, tmp, *output_length);
+    }
+    wolfpsa_forcezero_free_key_data(tmp, tmp_size);
+    return status;
+}
+#endif /* HAVE_XCHACHA || HAVE_ASCON */
+
 /* WOLFPSA_AEAD_BORROW: one-shot GCM and CCM read the caller's buffers in place
  * instead of copying them. Only for callers whose inputs nobody else can change
  * during the call; the output must not overlap the AAD or partly the input. */
@@ -2403,23 +2477,13 @@ static int wolfpsa_aead_can_borrow(psa_algorithm_t alg,
                                    const uint8_t *output, size_t output_size)
 {
 #ifdef WOLFPSA_AEAD_BORROW
-    uintptr_t o = (uintptr_t)output;
-    uintptr_t a = (uintptr_t)aad;
-    uintptr_t i = (uintptr_t)input;
-
     if (!PSA_ALG_AEAD_EQUAL(alg, PSA_ALG_GCM) &&
         !PSA_ALG_AEAD_EQUAL(alg, PSA_ALG_CCM)) {
         return 0;
     }
-    if (output_size != 0 && aad_length != 0 &&
-        o < a + aad_length && a < o + output_size) {
-        return 0;
-    }
-    if (output_size != 0 && input_length != 0 && o != i &&
-        o < i + input_length && i < o + output_size) {
-        return 0;
-    }
-    return 1;
+    return !wolfpsa_overlap(output, output_size, aad, aad_length) &&
+           (output == input ||
+            !wolfpsa_overlap(output, output_size, input, input_length));
 #else
     (void)alg; (void)aad; (void)aad_length; (void)input; (void)input_length;
     (void)output; (void)output_size;
@@ -2512,14 +2576,16 @@ psa_status_t psa_aead_encrypt(psa_key_id_t key,
     /* One-shot-only algorithms: bypass the multipart state machine. */
 #ifdef HAVE_XCHACHA
     if (PSA_ALG_AEAD_EQUAL(alg, PSA_ALG_XCHACHA20_POLY1305)) {
-        return wolfpsa_xchacha_oneshot_encrypt(key, alg, nonce, nonce_length,
+        return wolfpsa_aead_oneshot(wolfpsa_xchacha_oneshot_encrypt, 1,
+            key, alg, nonce, nonce_length,
             additional_data, additional_data_length, plaintext, plaintext_length,
             ciphertext, ciphertext_size, ciphertext_length);
     }
 #endif /* HAVE_XCHACHA */
 #ifdef HAVE_ASCON
     if (PSA_ALG_AEAD_EQUAL(alg, PSA_ALG_ASCON_AEAD128)) {
-        return wolfpsa_ascon_oneshot_encrypt(key, alg, nonce, nonce_length,
+        return wolfpsa_aead_oneshot(wolfpsa_ascon_oneshot_encrypt, 1,
+            key, alg, nonce, nonce_length,
             additional_data, additional_data_length, plaintext, plaintext_length,
             ciphertext, ciphertext_size, ciphertext_length);
     }
@@ -2578,20 +2644,21 @@ psa_status_t psa_aead_decrypt(psa_key_id_t key,
     psa_status_t status;
     size_t tag_length;
     size_t ct_len;
-    uint8_t tag[PSA_AEAD_TAG_MAX_SIZE];
 
     wolfpsa_clear_length(plaintext_length);
     /* One-shot-only algorithms: bypass the multipart state machine. */
 #ifdef HAVE_XCHACHA
     if (PSA_ALG_AEAD_EQUAL(alg, PSA_ALG_XCHACHA20_POLY1305)) {
-        return wolfpsa_xchacha_oneshot_decrypt(key, alg, nonce, nonce_length,
+        return wolfpsa_aead_oneshot(wolfpsa_xchacha_oneshot_decrypt, 0,
+            key, alg, nonce, nonce_length,
             additional_data, additional_data_length, ciphertext, ciphertext_length,
             plaintext, plaintext_size, plaintext_length);
     }
 #endif /* HAVE_XCHACHA */
 #ifdef HAVE_ASCON
     if (PSA_ALG_AEAD_EQUAL(alg, PSA_ALG_ASCON_AEAD128)) {
-        return wolfpsa_ascon_oneshot_decrypt(key, alg, nonce, nonce_length,
+        return wolfpsa_aead_oneshot(wolfpsa_ascon_oneshot_decrypt, 0,
+            key, alg, nonce, nonce_length,
             additional_data, additional_data_length, ciphertext, ciphertext_length,
             plaintext, plaintext_size, plaintext_length);
     }
@@ -2603,14 +2670,12 @@ psa_status_t psa_aead_decrypt(psa_key_id_t key,
     }
 
     tag_length = wolfpsa_aead_tag_length(alg);
-    if (tag_length == 0 || tag_length > sizeof(tag) ||
+    if (tag_length == 0 || tag_length > PSA_AEAD_TAG_MAX_SIZE ||
         ciphertext_length < tag_length || ciphertext == NULL) {
         psa_aead_abort(&operation);
         return PSA_ERROR_INVALID_ARGUMENT;
     }
     ct_len = ciphertext_length - tag_length;
-    /* Plaintext written over a partly overlapping tag must not change it. */
-    XMEMCPY(tag, ciphertext + ct_len, tag_length);
 
     status = wolfpsa_aead_oneshot_feed(&operation, alg, nonce, nonce_length,
                                        additional_data, additional_data_length,
@@ -2621,7 +2686,8 @@ psa_status_t psa_aead_decrypt(psa_key_id_t key,
     }
 
     status = psa_aead_verify(&operation, plaintext, plaintext_size,
-                             plaintext_length, tag, tag_length);
+                             plaintext_length, ciphertext + ct_len,
+                             tag_length);
     return status;
 }
 

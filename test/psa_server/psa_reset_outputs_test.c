@@ -132,6 +132,8 @@ static void check_lengths(void)
                                     sizeof(out), &len));
     CHECK_LENGTH(len, psa_sign_message(MISSING_KEY, ecdsa, in, sizeof(in),
                                        out, sizeof(out), &len));
+    CHECK_LENGTH(len, psa_sign_hash(MISSING_KEY, ecdsa, in, sizeof(in), in,
+                                    sizeof(in), &len));
     CHECK_LENGTH(len, psa_asymmetric_encrypt(MISSING_KEY, rsa, in, sizeof(in),
                                              NULL, 0, out, sizeof(out),
                                              &len));

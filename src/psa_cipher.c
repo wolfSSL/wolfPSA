@@ -32,6 +32,7 @@
 #include "psa_trace.h"
 #include "psa_size.h"
 #include "psa_output.h"
+#include "psa_overlap.h"
 #include <wolfpsa/psa_engine.h>
 #include <wolfpsa/psa_key_storage.h>
 #include <wolfssl/wolfcrypt/aes.h>
@@ -666,59 +667,25 @@ psa_status_t psa_cipher_generate_iv(psa_cipher_operation_t *operation,
     return status;
 }
 
-psa_status_t psa_cipher_update(psa_cipher_operation_t *operation,
-                              const uint8_t *input,
-                              size_t input_length,
-                              uint8_t *output,
-                              size_t output_size,
-                              size_t *output_length)
+static int wolfpsa_cipher_is_block_mode(psa_algorithm_t alg)
+{
+    return alg == PSA_ALG_CBC_NO_PADDING || alg == PSA_ALG_CBC_PKCS7 ||
+           alg == PSA_ALG_ECB_NO_PADDING;
+}
+
+/* psa_cipher_update() has checked the arguments. */
+static psa_status_t wolfpsa_cipher_update(psa_cipher_operation_t *operation,
+                                          const uint8_t *input,
+                                          size_t input_length,
+                                          uint8_t *output,
+                                          size_t output_size,
+                                          size_t *output_length)
 {
     wolfpsa_cipher_ctx_t *ctx = wolfpsa_cipher_get_ctx(operation);
     int ret = 0;
     size_t output_len = 0;
 
-    if (output_length == NULL) {
-        return wolfpsa_cipher_fail(operation, PSA_ERROR_INVALID_ARGUMENT);
-    }
-    *output_length = 0;
-    if (ctx == NULL) {
-        return wolfpsa_cipher_fail(operation, PSA_ERROR_BAD_STATE);
-    }
-    if (input == NULL && input_length > 0) {
-        return wolfpsa_cipher_fail(operation, PSA_ERROR_INVALID_ARGUMENT);
-    }
-    if (output == NULL && output_size > 0) {
-        return wolfpsa_cipher_fail(operation, PSA_ERROR_INVALID_ARGUMENT);
-    }
-    if (wolfpsa_check_word32_length(input_length) != PSA_SUCCESS) {
-        return wolfpsa_cipher_fail(operation, PSA_ERROR_INVALID_ARGUMENT);
-    }
-
-    /* The block-cipher paths write completed blocks to the output before
-     * all of the input has been read (the partial-block assembly reads
-     * only the first bytes of the input, then the full-block pass reads
-     * the rest), so overlapping input and output ranges would corrupt
-     * unread input. The stream modes buffer nothing in the operation and
-     * read each input byte before writing the output byte, so in-place
-     * updates are safe there. Overlap is not supported in the block
-     * modes; reject it only for those. */
-    /* The range test runs on uintptr_t: comparing pointers into two
-     * different objects with < is undefined (C99 6.5.8p5), and forming
-     * output + output_size one past the end is undefined (6.5.6p8).
-     * The flat address comparison is what every target does anyway. */
-    if ((ctx->alg == PSA_ALG_CBC_NO_PADDING ||
-         ctx->alg == PSA_ALG_CBC_PKCS7 ||
-         ctx->alg == PSA_ALG_ECB_NO_PADDING) &&
-        input != NULL && output != NULL && input_length > 0 &&
-        output_size > 0 &&
-        (uintptr_t)input < (uintptr_t)output + output_size &&
-        (uintptr_t)output < (uintptr_t)input + input_length) {
-        return wolfpsa_cipher_fail(operation, PSA_ERROR_NOT_SUPPORTED);
-    }
-
-    if (input_length == 0) {
-        return PSA_SUCCESS;
-    }
+    (void)output_size;
 
 #ifdef WOLFPSA_CBC
     if (ctx->alg == PSA_ALG_CBC_NO_PADDING) {
@@ -952,15 +919,6 @@ pkcs7_dec_partial_done:
 #endif /* WOLFPSA_CBC */
     if (WOLFPSA_IS_CCM_STAR(ctx->alg)) {
 #ifdef WOLFSSL_AES_COUNTER
-        if (!ctx->iv_set) {
-            return wolfpsa_cipher_fail(operation, PSA_ERROR_BAD_STATE);
-        }
-        if (output_size < input_length) {
-            return wolfpsa_cipher_fail(operation, PSA_ERROR_BUFFER_TOO_SMALL);
-        }
-        if (input_length == 0) {
-            return PSA_SUCCESS;
-        }
         ret = wc_AesCtrEncrypt(&ctx->aes, output, input,
                                (word32)input_length);
         if (ret != 0) {
@@ -1114,12 +1072,6 @@ ecb_partial_done:
     }
     else if (ctx->alg == PSA_ALG_CTR) {
 #ifdef WOLFSSL_AES_COUNTER
-        if (!ctx->iv_set) {
-            return wolfpsa_cipher_fail(operation, PSA_ERROR_BAD_STATE);
-        }
-        if (output_size < input_length) {
-            return wolfpsa_cipher_fail(operation, PSA_ERROR_BUFFER_TOO_SMALL);
-        }
         ret = wc_AesCtrEncrypt(&ctx->aes, output, input,
                                (word32)input_length);
         if (ret != 0) {
@@ -1131,12 +1083,6 @@ ecb_partial_done:
     }
     else if (ctx->alg == PSA_ALG_CFB) {
 #ifdef WOLFSSL_AES_CFB
-        if (!ctx->iv_set) {
-            return wolfpsa_cipher_fail(operation, PSA_ERROR_BAD_STATE);
-        }
-        if (output_size < input_length) {
-            return wolfpsa_cipher_fail(operation, PSA_ERROR_BUFFER_TOO_SMALL);
-        }
         if (ctx->direction == AES_ENCRYPTION) {
             ret = wc_AesCfbEncrypt(&ctx->aes, output, input,
                                    (word32)input_length);
@@ -1154,12 +1100,6 @@ ecb_partial_done:
     }
     else if (ctx->alg == PSA_ALG_OFB) {
 #ifdef WOLFSSL_AES_OFB
-        if (!ctx->iv_set) {
-            return wolfpsa_cipher_fail(operation, PSA_ERROR_BAD_STATE);
-        }
-        if (output_size < input_length) {
-            return wolfpsa_cipher_fail(operation, PSA_ERROR_BUFFER_TOO_SMALL);
-        }
         if (ctx->direction == AES_ENCRYPTION) {
             ret = wc_AesOfbEncrypt(&ctx->aes, output, input,
                                    (word32)input_length);
@@ -1177,12 +1117,6 @@ ecb_partial_done:
     }
     else if (ctx->alg == PSA_ALG_STREAM_CIPHER) {
 #ifdef HAVE_CHACHA
-        if (!ctx->iv_set) {
-            return wolfpsa_cipher_fail(operation, PSA_ERROR_BAD_STATE);
-        }
-        if (output_size < input_length) {
-            return wolfpsa_cipher_fail(operation, PSA_ERROR_BUFFER_TOO_SMALL);
-        }
         ret = wc_Chacha_Process(&ctx->chacha, output, input,
                                 (word32)input_length);
         if (ret != 0) {
@@ -1198,6 +1132,75 @@ ecb_partial_done:
 
     *output_length = input_length;
     return PSA_SUCCESS;
+}
+
+psa_status_t psa_cipher_update(psa_cipher_operation_t *operation,
+                              const uint8_t *input,
+                              size_t input_length,
+                              uint8_t *output,
+                              size_t output_size,
+                              size_t *output_length)
+{
+    wolfpsa_cipher_ctx_t *ctx = wolfpsa_cipher_get_ctx(operation);
+    psa_status_t status;
+    int moved = 0;
+
+    if (output_length == NULL) {
+        return wolfpsa_cipher_fail(operation, PSA_ERROR_INVALID_ARGUMENT);
+    }
+    *output_length = 0;
+    if (ctx == NULL) {
+        return wolfpsa_cipher_fail(operation, PSA_ERROR_BAD_STATE);
+    }
+    if (input == NULL && input_length > 0) {
+        return wolfpsa_cipher_fail(operation, PSA_ERROR_INVALID_ARGUMENT);
+    }
+    if (output == NULL && output_size > 0) {
+        return wolfpsa_cipher_fail(operation, PSA_ERROR_INVALID_ARGUMENT);
+    }
+    if (wolfpsa_check_word32_length(input_length) != PSA_SUCCESS) {
+        return wolfpsa_cipher_fail(operation, PSA_ERROR_INVALID_ARGUMENT);
+    }
+
+    /* The block-cipher paths write completed blocks to the output before
+     * all of the input has been read (the partial-block assembly reads
+     * only the first bytes of the input, then the full-block pass reads
+     * the rest), so overlapping input and output ranges would corrupt
+     * unread input. The stream modes buffer nothing in the operation and
+     * read each input byte before writing the output byte, so in-place
+     * updates are safe there. Overlap is not supported in the block
+     * modes; reject it only for those. */
+    if (wolfpsa_cipher_is_block_mode(ctx->alg) &&
+        wolfpsa_overlap(input, input_length, output, output_size)) {
+        return wolfpsa_cipher_fail(operation, PSA_ERROR_NOT_SUPPORTED);
+    }
+
+    if (input_length == 0) {
+        return PSA_SUCCESS;
+    }
+
+    if (!wolfpsa_cipher_is_block_mode(ctx->alg)) {
+        if (!ctx->iv_set) {
+            return wolfpsa_cipher_fail(operation, PSA_ERROR_BAD_STATE);
+        }
+        if (output_size < input_length) {
+            return wolfpsa_cipher_fail(operation, PSA_ERROR_BUFFER_TOO_SMALL);
+        }
+        /* wolfCrypt handles output == input, but not a partial overlap. */
+        if (input != output &&
+            wolfpsa_overlap(input, input_length, output, input_length)) {
+            XMEMMOVE(output, input, input_length);
+            input = output;
+            moved = 1;
+        }
+    }
+
+    status = wolfpsa_cipher_update(operation, input, input_length, output,
+                                   output_size, output_length);
+    if (status != PSA_SUCCESS && moved) {
+        wc_ForceZero(output, input_length);
+    }
+    return status;
 }
 
 psa_status_t psa_cipher_finish(psa_cipher_operation_t *operation,
@@ -1352,8 +1355,7 @@ psa_status_t psa_cipher_abort(psa_cipher_operation_t *operation)
 }
 
 /* Encrypt prepends a generated IV and decrypt consumes one. Overlapping
- * input/output ranges are rejected, compared as uintptr_t because relational
- * tests across objects are undefined (C99 6.5.8p5). */
+ * input/output ranges are rejected. */
 static psa_status_t wolfpsa_cipher_oneshot(psa_key_id_t key,
                                            psa_algorithm_t alg,
                                            const uint8_t *input,
@@ -1384,10 +1386,7 @@ static psa_status_t wolfpsa_cipher_oneshot(psa_key_id_t key,
     if (direction == AES_DECRYPTION && input == NULL && input_length > 0) {
         return PSA_ERROR_INVALID_ARGUMENT;
     }
-    if (input != NULL && output != NULL && input_length > 0 &&
-        output_size > 0 &&
-        (uintptr_t)input < (uintptr_t)output + output_size &&
-        (uintptr_t)output < (uintptr_t)input + input_length) {
+    if (wolfpsa_overlap(input, input_length, output, output_size)) {
         return PSA_ERROR_NOT_SUPPORTED;
     }
 
