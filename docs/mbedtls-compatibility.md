@@ -289,8 +289,8 @@ Mbed TLS 3.6, with `WOLFPSA_MBEDTLS_3`:
 - `mbedtls_pk_ec` and `mbedtls_pk_rsa`, with `mbedtls_pk_get_type`, and
   `mbedtls_pk_setup` and `mbedtls_pk_info_from_type` for `MBEDTLS_PK_RSA`
   and `MBEDTLS_PK_ECKEY`
-- `mbedtls_pk_parse_key` and `mbedtls_pk_parse_keyfile` with `f_rng` and
-  `p_rng`
+- `mbedtls_pk_parse_key`, `mbedtls_pk_parse_keyfile` and
+  `mbedtls_pk_check_pair` with `f_rng` and `p_rng`
 - `mbedtls_ecp_gen_key` and `mbedtls_rsa_gen_key` on a context from
   `mbedtls_pk_setup`, and `mbedtls_rsa_get_len`
 - `mbedtls_pk_write_pubkey`, with `MBEDTLS_PK_WRITE_C`
@@ -340,6 +340,15 @@ TF-PSA-Crypto, in every build:
   `MBEDTLS_ERR_ASN1_BUF_TOO_SMALL`, and `MBEDTLS_MPI_MAX_SIZE` (1024, as
   Mbed TLS's default) and `MBEDTLS_ECP_MAX_BYTES` (1 without EC curves, as
   in Mbed TLS), which applications use to size the buffers.
+- `mbedtls_pk_check_pair`. RSA keys need what
+  `mbedtls_pk_write_pubkey_der` does, EC keys wolfCrypt's
+  `HAVE_ECC_MAKE_PUB`, off with `NO_ECC_MAKE_PUB` and hardware ECC such as
+  `WOLFSSL_ATECC608A`, and ML-DSA keys `WOLFSSL_MLDSA_CHECK_KEY`, on by
+  default. Without them, or with `WOLF_CRYPTO_CB_ONLY_ECC` or
+  `WOLF_CRYPTO_CB_ONLY_MLDSA` when no device does it, it returns
+  `MBEDTLS_ERR_PK_FEATURE_UNAVAILABLE`. EC and ML-DSA public keys are
+  checked against the private values. For RSA, as in TF-PSA-Crypto, only the
+  modulus and public exponent are compared.
 - `mbedtls_base64_*`: encode, decode
 - `mbedtls_md_*`: info_from_type, init, free, setup, clone, get_size,
   get_size_from_type, get_type, starts, update, finish, and `mbedtls_md`,
@@ -786,10 +795,17 @@ Mbed TLS 3.6:
   they work with the functions above, but have no fields such as `grp` or
   `N`, and an `mbedtls_ecp_keypair` or `mbedtls_rsa_context` cannot be
   declared on its own.
-- `mbedtls_pk_parse_key` and `mbedtls_pk_parse_keyfile` are macros for
-  inline functions that take 3.6's `f_rng` and `p_rng`, do not call
-  `f_rng`, and call the 4.x functions. Code that finds them by symbol name
-  gets the 4.x functions, and must call them without `f_rng` and `p_rng`.
+- `mbedtls_pk_parse_key`, `mbedtls_pk_parse_keyfile` and
+  `mbedtls_pk_check_pair` are macros for inline functions that take 3.6's
+  `f_rng` and `p_rng`, do not call `f_rng`, and call the 4.x functions.
+  Code that finds them by symbol name gets the 4.x functions, and must call
+  them without `f_rng` and `p_rng`.
+- `mbedtls_pk_check_pair` checks the keys as in 4.x. It takes a NULL
+  `f_rng`, where 3.6 returns `MBEDTLS_ERR_PK_BAD_INPUT_DATA`. `pub` must be
+  a public key: 3.6 also takes a key pair. Keys that do not match return
+  `MBEDTLS_ERR_PK_TYPE_MISMATCH`, where 3.6 returns
+  `MBEDTLS_ERR_ECP_BAD_INPUT_DATA` or `MBEDTLS_ERR_RSA_KEY_CHECK_FAILED`,
+  and RSA private keys are not checked as 3.6 checks them.
 - `mbedtls_ecp_gen_key` and `mbedtls_rsa_gen_key` do not call `f_rng`: the
   keys come from wolfCrypt's RNG, as for `psa_generate_key`. In builds that
   need `psa_crypto_init`, with memory tracking, crypto callbacks or hardware

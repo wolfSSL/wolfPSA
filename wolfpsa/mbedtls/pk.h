@@ -92,6 +92,11 @@ int mbedtls_pk_parse_public_key(mbedtls_pk_context* ctx,
     const unsigned char* key, size_t keylen);
 int mbedtls_pk_can_do_psa(const mbedtls_pk_context* pk, psa_algorithm_t alg,
     psa_key_usage_t usage);
+/* 0 when pub, a public key, is the public key of prv, a private key, else
+ * MBEDTLS_ERR_PK_TYPE_MISMATCH. PSA_ERROR_INVALID_ARGUMENT when either has
+ * no key, MBEDTLS_ERR_PK_FEATURE_UNAVAILABLE when the build cannot check. */
+int mbedtls_pk_check_pair(const mbedtls_pk_context* pub,
+    const mbedtls_pk_context* prv);
 #if defined(MBEDTLS_FS_IO)
 int mbedtls_pk_parse_keyfile(mbedtls_pk_context* ctx, const char* path,
     const char* password);
@@ -167,7 +172,7 @@ static inline mbedtls_rsa_context* wolfPSA_MbedPkRsa(
 #define mbedtls_pk_ec(pk)  wolfPSA_MbedPkEc(&(pk))
 #define mbedtls_pk_rsa(pk) wolfPSA_MbedPkRsa(&(pk))
 
-/* 3.6 takes an RNG; wolfCrypt parses keys without one */
+/* 3.6 takes an RNG, which wolfCrypt does not need here */
 static inline int wolfPSA_MbedPkParseKey(mbedtls_pk_context* ctx,
     const unsigned char* key, size_t keylen, const unsigned char* pwd,
     size_t pwdlen, mbedtls_f_rng_t* f_rng, void* p_rng)
@@ -177,6 +182,15 @@ static inline int wolfPSA_MbedPkParseKey(mbedtls_pk_context* ctx,
     return mbedtls_pk_parse_key(ctx, key, keylen, pwd, pwdlen);
 }
 #define mbedtls_pk_parse_key wolfPSA_MbedPkParseKey
+
+static inline int wolfPSA_MbedPkCheckPair(const mbedtls_pk_context* pub,
+    const mbedtls_pk_context* prv, mbedtls_f_rng_t* f_rng, void* p_rng)
+{
+    (void)f_rng;
+    (void)p_rng;
+    return mbedtls_pk_check_pair(pub, prv);
+}
+#define mbedtls_pk_check_pair wolfPSA_MbedPkCheckPair
 
 #if defined(MBEDTLS_FS_IO)
 static inline int wolfPSA_MbedPkParseKeyfile(mbedtls_pk_context* ctx,
