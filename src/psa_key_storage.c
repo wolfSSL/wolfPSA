@@ -56,7 +56,10 @@
 
 /* Key storage state */
 static int g_key_storage_initialized = 0;
-static psa_key_id_t g_next_key_id = PSA_KEY_ID_VENDOR_MIN;
+/* Older releases gave persistent keys stored without an id one from
+ * PSA_KEY_ID_VENDOR_MIN up. */
+#define WOLFPSA_VOLATILE_KEY_ID_MIN (PSA_KEY_ID_VENDOR_MIN + 0x01000000u)
+static psa_key_id_t g_next_key_id = WOLFPSA_VOLATILE_KEY_ID_MIN;
 
 typedef struct wolfpsa_volatile_key_node {
     psa_key_id_t id;
@@ -309,6 +312,14 @@ static size_t wolfpsa_ecc_length_from_bits(psa_ecc_family_t family,
         }
     }
     return 0;
+}
+
+static int wolfpsa_key_id_valid(const psa_key_attributes_t *attributes)
+{
+    psa_key_id_t id = psa_get_key_id(attributes);
+
+    return PSA_KEY_LIFETIME_IS_VOLATILE(attributes->lifetime) ||
+           (id >= PSA_KEY_ID_USER_MIN && id <= PSA_KEY_ID_USER_MAX);
 }
 
 static int wolfpsa_usage_flags_valid(psa_key_usage_t usage)
@@ -1048,6 +1059,20 @@ static psa_status_t psa_key_attributes_deserialize(
      sizeof(psa_key_lifetime_t))
 #define WOLFPSA_KEY_HEADER_LEN (WOLFPSA_KEY_ATTR_LEN + sizeof(size_t))
 
+/* A failed lookup counts as no record: volatile keys have to work without a
+ * usable store. */
+static int wolfpsa_key_record_exists(psa_key_id_t key_id)
+{
+    void* store = NULL;
+
+    if (wolfPSA_Store_Open(WOLFPSA_STORE_KEY, (unsigned long)key_id, 0, 1,
+                           &store) != 0) {
+        return 0;
+    }
+    wolfPSA_Store_Close(store);
+    return 1;
+}
+
 /* Open a persistent key record and read its header; on success the caller
  * owns *store and must close it. */
 static psa_status_t wolfpsa_open_key_record(psa_key_id_t key_id, void** store,
@@ -1239,9 +1264,8 @@ psa_status_t psa_import_key(
     /* Local storage is the only location this build implements. A key whose
      * lifetime names any other location (for example a secure element or
      * vendor location) must be rejected rather than silently written to
-     * plaintext local storage. This choke point also covers psa_generate_key,
-     * psa_copy_key and psa_key_derivation_output_key, which all store through
-     * psa_import_key. */
+     * plaintext local storage. This choke point also covers psa_copy_key and
+     * psa_key_derivation_output_key, which store through psa_import_key. */
     if (PSA_KEY_LIFETIME_GET_LOCATION(attr.lifetime) !=
         PSA_KEY_LOCATION_LOCAL_STORAGE) {
         wolfpsa_debug_import_reason("unsupported key lifetime location", &attr,
@@ -1257,6 +1281,11 @@ psa_status_t psa_import_key(
         wolfpsa_debug_import_reason("unsupported enrollment algorithm", &attr,
                                     data_length);
         return PSA_ERROR_NOT_SUPPORTED;
+    }
+    if (!wolfpsa_key_id_valid(&attr)) {
+        wolfpsa_debug_import_reason("persistent key id not in the user range",
+                                    &attr, data_length);
+        return PSA_ERROR_INVALID_ARGUMENT;
     }
     if (!wolfpsa_usage_flags_valid(psa_get_key_usage_flags(&attr))) {
         wolfpsa_debug_import_reason("invalid usage flags", &attr, data_length);
@@ -1587,27 +1616,23 @@ psa_status_t psa_import_key(
          * would reject the output of psa_get_key_attributes(), which reports
          * the id of volatile keys too, with PSA_ERROR_ALREADY_EXISTS. Only a
          * persistent key takes its id from the caller. */
-        psa_key_id_t attr_id = PSA_KEY_LIFETIME_IS_VOLATILE(attr.lifetime) ?
-                               PSA_KEY_ID_NULL :
-                               (psa_key_id_t)psa_get_key_id(&attr);
-        if (attr_id != PSA_KEY_ID_NULL) {
-            *key_id = attr_id;
+        if (!PSA_KEY_LIFETIME_IS_VOLATILE(attr.lifetime)) {
+            *key_id = psa_get_key_id(&attr);
         }
         else {
-            /* Auto-assign implementation key ids from the vendor range so
-             * they cannot collide with caller-specified persistent ids, which
-             * the PSA API reserves to the user range. A collision would let an
-             * auto-assigned volatile key shadow a persistent record on read and
-             * survive psa_destroy_key() on disk. Guard the counter so concurrent
-             * callers each get a distinct id. */
-            WOLFPSA_LOCK();
-            if (g_next_key_id < PSA_KEY_ID_VENDOR_MIN ||
-                g_next_key_id > PSA_KEY_ID_VENDOR_MAX) {
+            /* A volatile key with the id of a persistent one would hide it.
+             * The lock gives concurrent callers distinct ids. */
+            do {
+                WOLFPSA_LOCK();
+                if (g_next_key_id < WOLFPSA_VOLATILE_KEY_ID_MIN ||
+                    g_next_key_id > PSA_KEY_ID_VENDOR_MAX) {
+                    WOLFPSA_UNLOCK();
+                    *key_id = PSA_KEY_ID_NULL;
+                    return PSA_ERROR_INSUFFICIENT_STORAGE;
+                }
+                *key_id = g_next_key_id++;
                 WOLFPSA_UNLOCK();
-                return PSA_ERROR_INSUFFICIENT_STORAGE;
-            }
-            *key_id = g_next_key_id++;
-            WOLFPSA_UNLOCK();
+            } while (wolfpsa_key_record_exists(*key_id));
         }
     }
 
@@ -1752,7 +1777,13 @@ psa_status_t psa_generate_key(
         return PSA_ERROR_INVALID_ARGUMENT;
     }
 
-    if (!wolfpsa_usage_flags_valid(psa_get_key_usage_flags(attributes))) {
+    if (PSA_KEY_LIFETIME_GET_LOCATION(attributes->lifetime) !=
+        PSA_KEY_LOCATION_LOCAL_STORAGE) {
+        return PSA_ERROR_NOT_SUPPORTED;
+    }
+
+    if (!wolfpsa_key_id_valid(attributes) ||
+        !wolfpsa_usage_flags_valid(psa_get_key_usage_flags(attributes))) {
         return PSA_ERROR_INVALID_ARGUMENT;
     }
 

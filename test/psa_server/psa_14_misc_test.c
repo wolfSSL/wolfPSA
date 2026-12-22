@@ -567,7 +567,7 @@ static int test_unsupported_lifetime_location(void)
         return 1;
     }
 
-    /* Generate path (funnels through psa_import_key) */
+    /* Generate path */
     key = 0;
     st = psa_generate_key(&attrs, &key);
     if (st == PSA_SUCCESS) {

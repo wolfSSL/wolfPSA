@@ -287,6 +287,39 @@ static void test_set_capacity_reject_does_not_poison(void)
     }
 }
 
+/* A verify before all inputs are set fails, also for no bytes at all, and the
+ * operation then refuses the missing input. */
+static void test_early_verify_poisons(void)
+{
+    static const size_t lengths[] = { 16, 0 };
+    psa_key_derivation_operation_t op = psa_key_derivation_operation_init();
+    uint8_t expected[16] = { 0 };
+    size_t i;
+    int ret = 0;
+
+    for (i = 0; i < sizeof(lengths) / sizeof(lengths[0]); i++) {
+        if (setup_expand(&op) != 0) {
+            printf("FAIL early verify: setup\n");
+            failures++;
+            return;
+        }
+        ret |= expect_status("early verify",
+                             psa_key_derivation_verify_bytes(&op, expected,
+                                                             lengths[i]),
+                             PSA_ERROR_BAD_STATE);
+        ret |= expect_status("input after early verify",
+                             psa_key_derivation_input_bytes(
+                                 &op, PSA_KEY_DERIVATION_INPUT_INFO,
+                                 info, sizeof(info)),
+                             PSA_ERROR_BAD_STATE);
+        (void)psa_key_derivation_abort(&op);
+    }
+
+    if (ret == 0) {
+        printf("PASS early verify poisons the operation\n");
+    }
+}
+
 int main(void)
 {
     if (psa_crypto_init() != PSA_SUCCESS) {
@@ -299,6 +332,7 @@ int main(void)
     test_verify_mismatch_does_not_poison();
     test_bad_handle_does_not_poison();
     test_set_capacity_reject_does_not_poison();
+    test_early_verify_poisons();
 
     if (failures != 0) {
         printf("PSA KDF error state test: FAIL (%d)\n", failures);

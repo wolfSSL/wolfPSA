@@ -92,6 +92,7 @@ static int test_dir(const char *label, mode_t mode, psa_status_t expected)
     psa_set_key_type(&attrs, PSA_KEY_TYPE_RAW_DATA);
     psa_set_key_usage_flags(&attrs, PSA_KEY_USAGE_EXPORT);
     psa_set_key_lifetime(&attrs, PSA_KEY_LIFETIME_PERSISTENT);
+    psa_set_key_id(&attrs, PSA_KEY_ID_USER_MIN);
 
     st = psa_import_key(&attrs, key_data, sizeof(key_data), &key_id);
     if (st != expected) {
@@ -140,6 +141,7 @@ static int test_read_back_from_unsafe_dir(void)
     psa_set_key_type(&attrs, PSA_KEY_TYPE_RAW_DATA);
     psa_set_key_usage_flags(&attrs, PSA_KEY_USAGE_EXPORT);
     psa_set_key_lifetime(&attrs, PSA_KEY_LIFETIME_PERSISTENT);
+    psa_set_key_id(&attrs, PSA_KEY_ID_USER_MIN);
 
     /* Written while the directory is still the 0700 mkdtemp created. */
     st = psa_import_key(&attrs, key_data, sizeof(key_data), &key_id);
@@ -210,6 +212,7 @@ static int test_writable_parent_rejected(void)
     psa_set_key_type(&attrs, PSA_KEY_TYPE_RAW_DATA);
     psa_set_key_usage_flags(&attrs, PSA_KEY_USAGE_EXPORT);
     psa_set_key_lifetime(&attrs, PSA_KEY_LIFETIME_PERSISTENT);
+    psa_set_key_id(&attrs, PSA_KEY_ID_USER_MIN);
 
     st = psa_import_key(&attrs, key_data, sizeof(key_data), &key_id);
     if (st != PSA_ERROR_STORAGE_FAILURE) {
@@ -265,6 +268,7 @@ static int test_relative_path_checks_cwd(void)
     psa_set_key_type(&attrs, PSA_KEY_TYPE_RAW_DATA);
     psa_set_key_usage_flags(&attrs, PSA_KEY_USAGE_EXPORT);
     psa_set_key_lifetime(&attrs, PSA_KEY_LIFETIME_PERSISTENT);
+    psa_set_key_id(&attrs, PSA_KEY_ID_USER_MIN);
 
     /* The store directory itself is private; the cwd holding it is not. */
     if (setenv("WOLFPSA_TOKEN_PATH", ".store", 1) != 0) {
@@ -339,6 +343,7 @@ static int test_grandparent_on_read_path(void)
     psa_set_key_type(&attrs, PSA_KEY_TYPE_RAW_DATA);
     psa_set_key_usage_flags(&attrs, PSA_KEY_USAGE_EXPORT);
     psa_set_key_lifetime(&attrs, PSA_KEY_LIFETIME_PERSISTENT);
+    psa_set_key_id(&attrs, PSA_KEY_ID_USER_MIN);
 
     st = psa_import_key(&attrs, key_data, sizeof(key_data), &key_id);
     if (st != PSA_SUCCESS) {
@@ -406,6 +411,7 @@ static int test_created_then_refused_is_removed(void)
     psa_set_key_type(&attrs, PSA_KEY_TYPE_RAW_DATA);
     psa_set_key_usage_flags(&attrs, PSA_KEY_USAGE_EXPORT);
     psa_set_key_lifetime(&attrs, PSA_KEY_LIFETIME_PERSISTENT);
+    psa_set_key_id(&attrs, PSA_KEY_ID_USER_MIN);
 
     st = psa_import_key(&attrs, key_data, sizeof(key_data), &key_id);
     if (st != PSA_ERROR_STORAGE_FAILURE) {
@@ -475,6 +481,7 @@ static int test_symlink_holder_must_be_private(void)
     psa_set_key_type(&attrs, PSA_KEY_TYPE_RAW_DATA);
     psa_set_key_usage_flags(&attrs, PSA_KEY_USAGE_EXPORT);
     psa_set_key_lifetime(&attrs, PSA_KEY_LIFETIME_PERSISTENT);
+    psa_set_key_id(&attrs, PSA_KEY_ID_USER_MIN);
 
     st = psa_import_key(&attrs, key_data, sizeof(key_data), &key_id);
     if (st != PSA_ERROR_STORAGE_FAILURE) {
@@ -527,6 +534,7 @@ static int test_existing_store_dir_is_kept(void)
     psa_set_key_type(&attrs, PSA_KEY_TYPE_RAW_DATA);
     psa_set_key_usage_flags(&attrs, PSA_KEY_USAGE_EXPORT);
     psa_set_key_lifetime(&attrs, PSA_KEY_LIFETIME_PERSISTENT);
+    psa_set_key_id(&attrs, PSA_KEY_ID_USER_MIN);
 
     st = psa_import_key(&attrs, key_data, sizeof(key_data), &key_id);
     if (st != PSA_ERROR_STORAGE_FAILURE) {
