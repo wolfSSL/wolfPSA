@@ -73,6 +73,8 @@ psa_status_t wolfpsa_mlkem_decapsulate(size_t bits, const uint8_t *seed,
         uint8_t *shared_secret);
 
 /* psa_lms_xmss.c -- verify only, raw public keys */
+psa_status_t wolfpsa_hss_verify(const uint8_t *pub, size_t pub_len,
+        const uint8_t *msg, size_t msg_len, const uint8_t *sig, size_t sig_len);
 psa_status_t wolfpsa_lms_verify(const uint8_t *pub, size_t pub_len,
         const uint8_t *msg, size_t msg_len, const uint8_t *sig, size_t sig_len);
 psa_status_t wolfpsa_xmss_verify(const uint8_t *pub, size_t pub_len,

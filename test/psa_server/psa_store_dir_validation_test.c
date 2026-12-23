@@ -496,6 +496,136 @@ out:
     return ok ? 0 : 1;
 }
 
+/* The store directory is itself a symlink to a private directory: import and
+ * read return STORAGE_FAILURE, also when the path ends in "/" or "/.". */
+static int test_symlink_store_rejected(void)
+{
+    static const char* const ends[] = { "", "/", "/.", "/.//" };
+    char top[] = "/tmp/wolfpsa_store_leaf_XXXXXX";
+    char real_store[sizeof(top) + 16];
+    char link_path[sizeof(top) + 16];
+    char token[sizeof(top) + 24];
+    psa_key_attributes_t attrs = psa_key_attributes_init();
+    static const uint8_t key_data[16] = { 0x42 };
+    psa_key_id_t stored_id = PSA_KEY_ID_NULL;
+    psa_key_id_t key_id = PSA_KEY_ID_NULL;
+    psa_key_attributes_t read_attrs = psa_key_attributes_init();
+    psa_status_t st;
+    size_t i;
+    int ok = 0;
+
+    token_save();
+    if (mkdtemp(top) == NULL) {
+        printf("FAIL symlink-store: mkdtemp failed\n");
+        return 1;
+    }
+    (void)snprintf(real_store, sizeof(real_store), "%s/real", top);
+    (void)snprintf(link_path, sizeof(link_path), "%s/link", top);
+    if (mkdir(real_store, 0700) != 0 || symlink(real_store, link_path) != 0) {
+        printf("FAIL symlink-store: setup failed\n");
+        goto out;
+    }
+
+    psa_set_key_type(&attrs, PSA_KEY_TYPE_RAW_DATA);
+    psa_set_key_usage_flags(&attrs, PSA_KEY_USAGE_EXPORT);
+    psa_set_key_lifetime(&attrs, PSA_KEY_LIFETIME_PERSISTENT);
+    psa_set_key_id(&attrs, PSA_KEY_ID_USER_MIN);
+
+    /* The directory itself is accepted with a trailing slash. */
+    (void)snprintf(token, sizeof(token), "%s/", real_store);
+    if (setenv("WOLFPSA_TOKEN_PATH", token, 1) != 0 ||
+        psa_import_key(&attrs, key_data, sizeof(key_data), &stored_id) !=
+            PSA_SUCCESS) {
+        printf("FAIL symlink-store: directory with a trailing slash\n");
+        goto out;
+    }
+
+    ok = 1;
+    for (i = 0; i < sizeof(ends) / sizeof(ends[0]); i++) {
+        (void)snprintf(token, sizeof(token), "%s%s", link_path, ends[i]);
+        if (setenv("WOLFPSA_TOKEN_PATH", token, 1) != 0) {
+            printf("FAIL symlink-store: setenv failed\n");
+            ok = 0;
+            break;
+        }
+        st = psa_import_key(&attrs, key_data, sizeof(key_data), &key_id);
+        if (st != PSA_ERROR_STORAGE_FAILURE) {
+            printf("FAIL symlink-store: \"link%s\" status=%d expected=%d\n",
+                   ends[i], (int)st, (int)PSA_ERROR_STORAGE_FAILURE);
+            (void)psa_destroy_key(key_id);
+            ok = 0;
+        }
+        st = psa_get_key_attributes(stored_id, &read_attrs);
+        if (st != PSA_ERROR_STORAGE_FAILURE) {
+            printf("FAIL symlink-store: read \"link%s\" status=%d "
+                   "expected=%d\n", ends[i], (int)st,
+                   (int)PSA_ERROR_STORAGE_FAILURE);
+            ok = 0;
+        }
+        psa_reset_key_attributes(&read_attrs);
+    }
+
+    if (setenv("WOLFPSA_TOKEN_PATH", real_store, 1) != 0 ||
+        psa_destroy_key(stored_id) != PSA_SUCCESS) {
+        printf("FAIL symlink-store: destroy failed\n");
+        ok = 0;
+    }
+
+out:
+    (void)unlink(link_path);
+    (void)rmdir(real_store);
+    (void)rmdir(top);
+    token_restore();
+    return ok ? 0 : 1;
+}
+
+/* "sub/.." is the parent of a private directory. Others can write to that
+ * parent, so the import returns STORAGE_FAILURE. */
+static int test_dotdot_store_rejected(void)
+{
+    char top[] = "/tmp/wolfpsa_store_dotdot_XXXXXX";
+    char sub[sizeof(top) + 8];
+    char token[sizeof(top) + 16];
+    psa_key_attributes_t attrs = psa_key_attributes_init();
+    static const uint8_t key_data[16] = { 0x42 };
+    psa_key_id_t key_id = PSA_KEY_ID_NULL;
+    psa_status_t st;
+    int ok = 0;
+
+    token_save();
+    if (mkdtemp(top) == NULL) {
+        printf("FAIL dotdot-store: mkdtemp failed\n");
+        return 1;
+    }
+    (void)snprintf(sub, sizeof(sub), "%s/sub", top);
+    (void)snprintf(token, sizeof(token), "%s/sub/..", top);
+    if (mkdir(sub, 0700) != 0 || chmod(top, 01777) != 0 ||
+        setenv("WOLFPSA_TOKEN_PATH", token, 1) != 0) {
+        printf("FAIL dotdot-store: setup failed\n");
+        goto out;
+    }
+
+    psa_set_key_type(&attrs, PSA_KEY_TYPE_RAW_DATA);
+    psa_set_key_usage_flags(&attrs, PSA_KEY_USAGE_EXPORT);
+    psa_set_key_lifetime(&attrs, PSA_KEY_LIFETIME_PERSISTENT);
+    psa_set_key_id(&attrs, PSA_KEY_ID_USER_MIN);
+    st = psa_import_key(&attrs, key_data, sizeof(key_data), &key_id);
+    if (st != PSA_ERROR_STORAGE_FAILURE) {
+        printf("FAIL dotdot-store: import status=%d expected=%d\n", (int)st,
+               (int)PSA_ERROR_STORAGE_FAILURE);
+        (void)psa_destroy_key(key_id);
+        goto out;
+    }
+    ok = 1;
+
+out:
+    (void)chmod(top, 0700);
+    (void)rmdir(sub);
+    (void)rmdir(top);
+    token_restore();
+    return ok ? 0 : 1;
+}
+
 /* A store directory that already existed must never be removed, however the
  * check comes out: the rollback is only for one this call created. */
 static int test_existing_store_dir_is_kept(void)
@@ -576,6 +706,8 @@ int main(void)
     ret |= test_grandparent_on_read_path();
     ret |= test_created_then_refused_is_removed();
     ret |= test_symlink_holder_must_be_private();
+    ret |= test_symlink_store_rejected();
+    ret |= test_dotdot_store_rejected();
     ret |= test_existing_store_dir_is_kept();
 
     if (ret != 0) {

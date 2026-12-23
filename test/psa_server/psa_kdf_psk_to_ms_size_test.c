@@ -109,6 +109,12 @@ static int test_accepts_max_psk(void)
                                                         psk,
                                                         sizeof(psk)),
                          PSA_SUCCESS);
+    ret |= expect_status("set label",
+                         psa_key_derivation_input_bytes(&op,
+                                                        PSA_KEY_DERIVATION_INPUT_LABEL,
+                                                        (const uint8_t *)"master secret",
+                                                        13),
+                         PSA_SUCCESS);
     ret |= expect_status("output 48-byte master secret",
                          psa_key_derivation_output_bytes(&op, ms,
                                                          sizeof(ms)),
@@ -123,12 +129,10 @@ static int test_rejects_oversized_other_secret(void)
 {
     psa_key_derivation_operation_t op = psa_key_derivation_operation_init();
     static uint8_t other[65536];
-    uint8_t psk[16];
     uint8_t seed[32];
     int ret = 0;
 
     memset(other, 0x55, sizeof(other));
-    memset(psk, 0x66, sizeof(psk));
     memset(seed, 0x77, sizeof(seed));
 
     ret |= expect_status("setup", setup_psk_op(&op), PSA_SUCCESS);
@@ -137,12 +141,6 @@ static int test_rejects_oversized_other_secret(void)
                                                         PSA_KEY_DERIVATION_INPUT_SEED,
                                                         seed,
                                                         sizeof(seed)),
-                         PSA_SUCCESS);
-    ret |= expect_status("set psk",
-                         psa_key_derivation_input_bytes(&op,
-                                                        PSA_KEY_DERIVATION_INPUT_SECRET,
-                                                        psk,
-                                                        sizeof(psk)),
                          PSA_SUCCESS);
     ret |= expect_status("set 65536-byte other secret",
                          psa_key_derivation_input_bytes(&op,

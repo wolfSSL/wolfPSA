@@ -136,6 +136,18 @@ int main(void)
         (void)psa_destroy_key(k);
     }
     check(st == PSA_ERROR_NOT_SUPPORTED, "PSA refuses CCM");
+    psa_set_key_algorithm(&attr,
+        PSA_ALG_AEAD_WITH_AT_LEAST_THIS_LENGTH_TAG(PSA_ALG_CCM, 4));
+    st = psa_import_key(&attr, key, sizeof(key), &k);
+    check(st == PSA_SUCCESS, "import of an AES key with a CCM policy");
+    if (st == PSA_SUCCESS) {
+        st = psa_check_key_usage(k,
+                                 PSA_ALG_AEAD_WITH_SHORTENED_TAG(PSA_ALG_CCM,
+                                                                 5),
+                                 PSA_KEY_USAGE_ENCRYPT);
+        (void)psa_destroy_key(k);
+    }
+    check(st == PSA_ERROR_INVALID_ARGUMENT, "usage query: 5-byte CCM tag");
     check(wolfPSA_AesCcmEncrypt(key, sizeof(key), nonce, sizeof(nonce), NULL,
                                 0, pt, sizeof(pt), ct, tag, sizeof(tag)) ==
           NOT_COMPILED_IN, "wolfPSA_AesCcmEncrypt reports NOT_COMPILED_IN");

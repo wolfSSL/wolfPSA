@@ -216,20 +216,39 @@ static psa_status_t wolfpsa_aead_check_lengths(psa_algorithm_t alg,
     return PSA_SUCCESS;
 }
 
-#ifdef WOLFPSA_GCM
 static psa_status_t wolfpsa_aead_gcm_check_tag_size(size_t tag_length)
 {
     if (tag_length != 4 && tag_length != 8 &&
-        (tag_length < 12 || tag_length > WC_AES_BLOCK_SIZE)) {
+        (tag_length < 12 || tag_length > 16)) {
         return PSA_ERROR_INVALID_ARGUMENT;
     }
+#ifdef WOLFPSA_GCM
     /* Valid for PSA, but below the minimum wolfCrypt was built with. */
     if (tag_length < WOLFSSL_MIN_AUTH_TAG_SZ) {
         return PSA_ERROR_NOT_SUPPORTED;
     }
+#endif
     return PSA_SUCCESS;
 }
-#endif
+
+/* Whether AEAD alg can have the tag length it asks for */
+psa_status_t wolfpsa_aead_check_tag_length(psa_algorithm_t alg)
+{
+    size_t tag_length = wolfpsa_aead_tag_length(alg);
+
+    if (tag_length == 0) {
+        return PSA_ERROR_INVALID_ARGUMENT;
+    }
+    if (PSA_ALG_AEAD_EQUAL(alg, PSA_ALG_CCM)) {
+        return (tag_length >= 4 && tag_length <= 16 && tag_length % 2 == 0) ?
+               PSA_SUCCESS : PSA_ERROR_INVALID_ARGUMENT;
+    }
+    if (PSA_ALG_AEAD_EQUAL(alg, PSA_ALG_GCM)) {
+        return wolfpsa_aead_gcm_check_tag_size(tag_length);
+    }
+    /* The other algorithms only have their full 16-byte tag. */
+    return (tag_length == 16) ? PSA_SUCCESS : PSA_ERROR_NOT_SUPPORTED;
+}
 
 /* Whether permitted algorithm key_alg allows AEAD alg and its tag length */
 static int wolfpsa_aead_alg_permitted(psa_algorithm_t key_alg,
@@ -250,8 +269,8 @@ static int wolfpsa_aead_alg_permitted(psa_algorithm_t key_alg,
 }
 
 /* Whether the permitted or enrollment algorithm allows AEAD alg */
-static int wolfpsa_aead_key_permits_alg(const psa_key_attributes_t *attributes,
-                                        psa_algorithm_t alg)
+int wolfpsa_aead_key_permits_alg(const psa_key_attributes_t *attributes,
+                                 psa_algorithm_t alg)
 {
     return wolfpsa_aead_alg_permitted(psa_get_key_algorithm(attributes), alg) ||
            wolfpsa_aead_alg_permitted(
@@ -420,35 +439,12 @@ static psa_status_t wolfpsa_aead_setup(psa_aead_operation_t *operation,
     }
     ctx->direction = (usage == PSA_KEY_USAGE_ENCRYPT) ? 1 : 0;
     ctx->multipart = multipart;
-#ifdef WOLFPSA_CCM
-    if (PSA_ALG_AEAD_EQUAL(alg, PSA_ALG_CCM) &&
-        wc_AesCcmCheckTagSize((int)ctx->tag_length) != 0) {
+    status = wolfpsa_aead_check_tag_length(alg);
+    if (status != PSA_SUCCESS) {
         wolfpsa_forcezero_free_key_data(key_data, key_data_length);
         XFREE(ctx, NULL, DYNAMIC_TYPE_TMP_BUFFER);
-        return PSA_ERROR_INVALID_ARGUMENT;
+        return status;
     }
-#endif
-#ifdef WOLFPSA_GCM
-    if (PSA_ALG_AEAD_EQUAL(alg, PSA_ALG_GCM)) {
-        status = wolfpsa_aead_gcm_check_tag_size(ctx->tag_length);
-        if (status != PSA_SUCCESS) {
-            wolfpsa_forcezero_free_key_data(key_data, key_data_length);
-            XFREE(ctx, NULL, DYNAMIC_TYPE_TMP_BUFFER);
-            return status;
-        }
-    }
-#endif
-#if defined(WOLFPSA_CHACHAPOLY)
-    /* ChaCha20-Poly1305 has no truncated-tag interface; only the native
-     * 16-byte tag is supported. Reject shortened-tag variants here rather than
-     * accepting them and failing the encrypt/decrypt roundtrip later. */
-    if (PSA_ALG_AEAD_EQUAL(alg, PSA_ALG_CHACHA20_POLY1305) &&
-        ctx->tag_length != CHACHA20_POLY1305_AEAD_AUTHTAG_SIZE) {
-        wolfpsa_forcezero_free_key_data(key_data, key_data_length);
-        XFREE(ctx, NULL, DYNAMIC_TYPE_TMP_BUFFER);
-        return PSA_ERROR_NOT_SUPPORTED;
-    }
-#endif
 
     ctx->key = (uint8_t *)XMALLOC(key_data_length, NULL,
                                   DYNAMIC_TYPE_TMP_BUFFER);
@@ -2112,7 +2108,8 @@ static psa_status_t wolfpsa_xchacha_oneshot_encrypt(
 
     ret = wc_XChaCha20Poly1305_Encrypt(
         ciphertext, ciphertext_size,
-        plaintext, plaintext_length,
+        wolfpsa_aead_nonnull_data(plaintext, plaintext_length),
+        plaintext_length,
         additional_data, additional_data_length,
         nonce, nonce_length,
         key_data, key_data_length);
@@ -2144,6 +2141,7 @@ static psa_status_t wolfpsa_xchacha_oneshot_decrypt(
     psa_key_usage_t key_usage;
     int ret;
     size_t pt_len;
+    uint8_t empty_out = 0;
 
     /* Only the native 16-byte tag is supported. A shortened-tag or
      * at-least-this-length variant differs from the base algorithm and must be
@@ -2187,10 +2185,10 @@ static psa_status_t wolfpsa_xchacha_oneshot_decrypt(
         return PSA_ERROR_NOT_PERMITTED;
     }
 
-    /* wc_XChaCha20Poly1305_Decrypt expects src = ciphertext || tag and
-     * dst_space must accommodate pt_len output bytes. */
+    /* wc_XChaCha20Poly1305_Decrypt expects src = ciphertext || tag and a
+     * non-NULL dst with room for pt_len bytes. */
     ret = wc_XChaCha20Poly1305_Decrypt(
-        plaintext, plaintext_size,
+        (pt_len == 0) ? &empty_out : plaintext, pt_len,
         ciphertext, ciphertext_length,
         additional_data, additional_data_length,
         nonce, nonce_length,
@@ -2396,6 +2394,9 @@ static psa_status_t wolfpsa_ascon_oneshot_decrypt(
         /* Tag is at ciphertext + ct_len. */
         ret = wc_AsconAEAD128_DecryptFinal(&ascon, ciphertext + ct_len);
     }
+    if (ret != 0 && ct_len > 0 && plaintext != NULL) {
+        wc_ForceZero(plaintext, ct_len);
+    }
 
     wc_AsconAEAD128_Clear(&ascon);
     wc_ForceZero(&ascon, sizeof(ascon));
@@ -2573,6 +2574,9 @@ psa_status_t psa_aead_encrypt(psa_key_id_t key,
     size_t out_len = 0;
 
     wolfpsa_clear_length(ciphertext_length);
+    if (ciphertext_length == NULL) {
+        return PSA_ERROR_INVALID_ARGUMENT;
+    }
     /* One-shot-only algorithms: bypass the multipart state machine. */
 #ifdef HAVE_XCHACHA
     if (PSA_ALG_AEAD_EQUAL(alg, PSA_ALG_XCHACHA20_POLY1305)) {
@@ -2646,6 +2650,9 @@ psa_status_t psa_aead_decrypt(psa_key_id_t key,
     size_t ct_len;
 
     wolfpsa_clear_length(plaintext_length);
+    if (plaintext_length == NULL) {
+        return PSA_ERROR_INVALID_ARGUMENT;
+    }
     /* One-shot-only algorithms: bypass the multipart state machine. */
 #ifdef HAVE_XCHACHA
     if (PSA_ALG_AEAD_EQUAL(alg, PSA_ALG_XCHACHA20_POLY1305)) {

@@ -105,6 +105,16 @@ WOLFSSL_LOCAL int wolfpsa_sign_alg_permitted(psa_algorithm_t key_alg,
 
 WOLFSSL_LOCAL int wolfpsa_key_permits_alg(
     const psa_key_attributes_t* attributes, psa_algorithm_t alg);
+WOLFSSL_LOCAL int wolfpsa_mac_key_permits_alg(
+    const psa_key_attributes_t* attributes, psa_algorithm_t alg);
+WOLFSSL_LOCAL psa_status_t wolfpsa_mac_check_length(
+    const psa_key_attributes_t* attributes, psa_algorithm_t alg);
+WOLFSSL_LOCAL int wolfpsa_aead_key_permits_alg(
+    const psa_key_attributes_t* attributes, psa_algorithm_t alg);
+WOLFSSL_LOCAL psa_status_t wolfpsa_aead_check_tag_length(psa_algorithm_t alg);
+WOLFSSL_LOCAL int wolfpsa_asymmetric_key_permits_alg(
+    const psa_key_attributes_t* attributes, psa_algorithm_t alg,
+    psa_key_usage_t usage);
 
 #ifdef __cplusplus
 }

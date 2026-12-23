@@ -101,6 +101,21 @@ static int mldsa_psa_hash_to_wc(psa_algorithm_t hash_alg)
     }
 }
 
+static psa_status_t mldsa_check_hash(psa_algorithm_t alg, size_t hash_length,
+                                     int *wc_hash)
+{
+    psa_algorithm_t hash_alg = PSA_ALG_GET_HASH(alg);
+
+    *wc_hash = mldsa_psa_hash_to_wc(hash_alg);
+    if (*wc_hash == WC_HASH_TYPE_NONE) {
+        return PSA_ERROR_NOT_SUPPORTED;
+    }
+    if (hash_length != PSA_HASH_LENGTH(hash_alg)) {
+        return PSA_ERROR_INVALID_ARGUMENT;
+    }
+    return PSA_SUCCESS;
+}
+
 /* Initialise key and set params from bits.  Key must be freed by caller via
  * wc_MlDsaKey_Free() even when this function fails after wc_MlDsaKey_Init. */
 static psa_status_t mldsa_key_init(wc_MlDsaKey *key, size_t bits)
@@ -357,7 +372,6 @@ psa_status_t wolfpsa_mldsa_sign(size_t bits, const uint8_t *key_data,
     }
     else {
         /* input is a pre-computed hash digest. */
-        psa_algorithm_t hash_alg;
         int wc_hash;
 
         /* PSA_ALG_IS_HASH_ML_DSA matches both the hedged and the
@@ -365,11 +379,10 @@ psa_status_t wolfpsa_mldsa_sign(size_t bits, const uint8_t *key_data,
          * bit); test the hedged predicate first so the deterministic
          * branch below stays reachable. */
         if (PSA_ALG_IS_HEDGED_HASH_ML_DSA(alg)) {
-            hash_alg = PSA_ALG_GET_HASH(alg);
-            wc_hash  = mldsa_psa_hash_to_wc(hash_alg);
-            if (wc_hash == WC_HASH_TYPE_NONE) {
+            status = mldsa_check_hash(alg, input_length, &wc_hash);
+            if (status != PSA_SUCCESS) {
                 wc_MlDsaKey_Free(&key);
-                return PSA_ERROR_NOT_SUPPORTED;
+                return status;
             }
             ret = wc_InitRng_ex(&rng, NULL, wolfPSA_GetDefaultDevID());
             if (ret != 0) {
@@ -384,11 +397,10 @@ psa_status_t wolfpsa_mldsa_sign(size_t bits, const uint8_t *key_data,
                                           wc_hash, &rng);
         }
         else if (PSA_ALG_IS_DETERMINISTIC_HASH_ML_DSA(alg)) {
-            hash_alg = PSA_ALG_GET_HASH(alg);
-            wc_hash  = mldsa_psa_hash_to_wc(hash_alg);
-            if (wc_hash == WC_HASH_TYPE_NONE) {
+            status = mldsa_check_hash(alg, input_length, &wc_hash);
+            if (status != PSA_SUCCESS) {
                 wc_MlDsaKey_Free(&key);
-                return PSA_ERROR_NOT_SUPPORTED;
+                return status;
             }
             ret = wc_MlDsaKey_SignCtxHashWithSeed(&key, ctx, ctx_len,
                                                   signature, &sig_len,
@@ -492,6 +504,16 @@ psa_status_t wolfpsa_mldsa_verify(size_t bits, psa_key_type_t key_type,
         return PSA_ERROR_INVALID_ARGUMENT;
     }
 
+    ret = wc_MlDsaKey_SigSize(&key);
+    if (ret < 0) {
+        wc_MlDsaKey_Free(&key);
+        return wc_error_to_psa_status(ret);
+    }
+    if (signature_length != (size_t)ret) {
+        wc_MlDsaKey_Free(&key);
+        return PSA_ERROR_INVALID_SIGNATURE;
+    }
+
     if (input_is_hash == 0) {
         /* Verify over the raw message. */
         if (alg == PSA_ALG_ML_DSA || alg == PSA_ALG_DETERMINISTIC_ML_DSA) {
@@ -515,16 +537,14 @@ psa_status_t wolfpsa_mldsa_verify(size_t bits, psa_key_type_t key_type,
     }
     else {
         /* Verify over a pre-computed hash digest. */
-        psa_algorithm_t hash_alg;
         int wc_hash;
 
         if (PSA_ALG_IS_HASH_ML_DSA(alg) ||
             PSA_ALG_IS_DETERMINISTIC_HASH_ML_DSA(alg)) {
-            hash_alg = PSA_ALG_GET_HASH(alg);
-            wc_hash  = mldsa_psa_hash_to_wc(hash_alg);
-            if (wc_hash == WC_HASH_TYPE_NONE) {
+            status = mldsa_check_hash(alg, input_length, &wc_hash);
+            if (status != PSA_SUCCESS) {
                 wc_MlDsaKey_Free(&key);
-                return PSA_ERROR_NOT_SUPPORTED;
+                return status;
             }
             ret = wc_MlDsaKey_VerifyCtxHash(&key,
                                             (const byte*)signature,

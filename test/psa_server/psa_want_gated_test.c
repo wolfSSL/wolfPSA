@@ -85,6 +85,12 @@ static void test_gcm_refused(void)
     check(st == PSA_ERROR_NOT_SUPPORTED, "multipart GCM is not supported");
     (void)psa_aead_abort(&op);
     (void)psa_destroy_key(k);
+
+    k = aes_key(PSA_ALG_AEAD_WITH_AT_LEAST_THIS_LENGTH_TAG(PSA_ALG_GCM, 8));
+    st = psa_check_key_usage(k, PSA_ALG_AEAD_WITH_SHORTENED_TAG(PSA_ALG_GCM, 9),
+                             PSA_KEY_USAGE_ENCRYPT);
+    check(st == PSA_ERROR_INVALID_ARGUMENT, "usage query: 9-byte GCM tag");
+    (void)psa_destroy_key(k);
 }
 
 static void test_ccm_kept(void)

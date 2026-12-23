@@ -267,6 +267,7 @@ UNIT_TESTS := psa_api_test \
 	psa_14_misc_test \
 	psa_xof_input_wrap_test \
 	psa_pbkdf2_cmac_test \
+	psa_input_checks_test \
 	psa_kdf_input_key_test \
 	psa_ecc_verify_curve_test \
 	psa_ecc_ecdh_curve_test \

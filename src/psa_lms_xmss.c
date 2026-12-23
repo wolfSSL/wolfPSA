@@ -38,8 +38,10 @@
 #ifdef WOLFSSL_HAVE_LMS
 #include <wolfssl/wolfcrypt/wc_lms.h>
 
+#define WOLFPSA_HSS_COUNT_LEN 4u
+
 /*
- * Verify an LMS/HSS signature.
+ * Verify an HSS signature.
  *
  * pub     - raw HSS public key blob (RFC 8554 §6.1: u32str(L) || pub[0])
  * pub_len - byte length of pub
@@ -56,7 +58,7 @@
  * signature, other negative values = internal/argument error.  There is
  * no separate *res out-parameter in the current wc_lms.h API.
  */
-psa_status_t wolfpsa_lms_verify(const uint8_t *pub, size_t pub_len,
+psa_status_t wolfpsa_hss_verify(const uint8_t *pub, size_t pub_len,
         const uint8_t *msg, size_t msg_len, const uint8_t *sig, size_t sig_len)
 {
     int     ret;
@@ -86,7 +88,9 @@ psa_status_t wolfpsa_lms_verify(const uint8_t *pub, size_t pub_len,
 
     wc_LmsKey_Free(&key);
 
-    if (ret == WC_NO_ERR_TRACE(SIG_VERIFY_E) || ret == -1) {
+    /* BUFFER_E: the signature length does not fit the parameter set. */
+    if (ret == WC_NO_ERR_TRACE(SIG_VERIFY_E) || ret == -1 ||
+        ret == WC_NO_ERR_TRACE(BUFFER_E)) {
         return PSA_ERROR_INVALID_SIGNATURE;
     }
     if (ret != 0) {
@@ -94,6 +98,37 @@ psa_status_t wolfpsa_lms_verify(const uint8_t *pub, size_t pub_len,
     }
 
     return PSA_SUCCESS;
+}
+
+/* wolfCrypt only takes the HSS format, which is an LMS key behind a level count
+ * of 1 and an LMS signature behind a signed-key count of 0. */
+psa_status_t wolfpsa_lms_verify(const uint8_t *pub, size_t pub_len,
+        const uint8_t *msg, size_t msg_len, const uint8_t *sig, size_t sig_len)
+{
+    uint8_t hss_pub[HSS_MAX_PUBLIC_KEY_LEN] = { 0, 0, 0, 1 };
+    uint8_t *hss_sig;
+    psa_status_t status;
+
+    if (pub_len > sizeof(hss_pub) - WOLFPSA_HSS_COUNT_LEN) {
+        return PSA_ERROR_INVALID_ARGUMENT;
+    }
+    if (sig_len > HSS_MAX_SIG_LEN - WOLFPSA_HSS_COUNT_LEN) {
+        return PSA_ERROR_INVALID_SIGNATURE;
+    }
+    hss_sig = (uint8_t *)XMALLOC(WOLFPSA_HSS_COUNT_LEN + sig_len, NULL,
+                                 DYNAMIC_TYPE_TMP_BUFFER);
+    if (hss_sig == NULL) {
+        return PSA_ERROR_INSUFFICIENT_MEMORY;
+    }
+    XMEMCPY(hss_pub + WOLFPSA_HSS_COUNT_LEN, pub, pub_len);
+    XMEMSET(hss_sig, 0, WOLFPSA_HSS_COUNT_LEN);
+    XMEMCPY(hss_sig + WOLFPSA_HSS_COUNT_LEN, sig, sig_len);
+
+    status = wolfpsa_hss_verify(hss_pub, WOLFPSA_HSS_COUNT_LEN + pub_len, msg,
+                                msg_len, hss_sig,
+                                WOLFPSA_HSS_COUNT_LEN + sig_len);
+    XFREE(hss_sig, NULL, DYNAMIC_TYPE_TMP_BUFFER);
+    return status;
 }
 
 #endif /* WOLFSSL_HAVE_LMS */
@@ -172,7 +207,8 @@ psa_status_t wolfpsa_xmss_verify(const uint8_t *pub, size_t pub_len,
 
     wc_XmssKey_Free(&key);
 
-    if (ret == WC_NO_ERR_TRACE(SIG_VERIFY_E) || ret == -1) {
+    if (ret == WC_NO_ERR_TRACE(SIG_VERIFY_E) || ret == -1 ||
+        ret == WC_NO_ERR_TRACE(BUFFER_E)) {
         return PSA_ERROR_INVALID_SIGNATURE;
     }
     if (ret != 0) {

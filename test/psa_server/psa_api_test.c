@@ -6960,6 +6960,48 @@ static int test_mac_setup_truncated_too_short(void)
     return TEST_OK;
 }
 
+/* A 3-byte MAC returns NOT_SUPPORTED, a 4-byte one is the start of the HMAC. */
+static int test_mac_minimum_length(void)
+{
+    static const uint8_t key[16] = { 1, 2, 3 };
+    psa_algorithm_t hmac = PSA_ALG_HMAC(PSA_ALG_SHA_256);
+    psa_key_attributes_t attrs = psa_key_attributes_init();
+    psa_key_id_t key_id = 0;
+    uint8_t full[32];
+    uint8_t mac[32];
+    size_t len = 0;
+    psa_status_t st;
+    int ret = TEST_OK;
+
+    psa_set_key_type(&attrs, PSA_KEY_TYPE_HMAC);
+    psa_set_key_usage_flags(&attrs, PSA_KEY_USAGE_SIGN_MESSAGE);
+    psa_set_key_algorithm(&attrs, PSA_ALG_AT_LEAST_THIS_LENGTH_MAC(hmac, 1));
+    st = psa_import_key(&attrs, key, sizeof(key), &key_id);
+    if (check_status(st, "psa_import_key(HMAC minimum)") != TEST_OK) {
+        return TEST_FAIL;
+    }
+
+    st = psa_mac_compute(key_id, PSA_ALG_TRUNCATED_MAC(hmac, 3), key,
+                         sizeof(key), mac, sizeof(mac), &len);
+    if (check_true(st == PSA_ERROR_NOT_SUPPORTED, "3-byte MAC") != TEST_OK) {
+        ret = TEST_FAIL;
+    }
+    st = psa_mac_compute(key_id, hmac, key, sizeof(key), full, sizeof(full),
+                         &len);
+    if (check_status(st, "full MAC") != TEST_OK) {
+        ret = TEST_FAIL;
+    }
+    st = psa_mac_compute(key_id, PSA_ALG_TRUNCATED_MAC(hmac, 4), key,
+                         sizeof(key), mac, sizeof(mac), &len);
+    if (check_status(st, "4-byte MAC") != TEST_OK ||
+        check_true(len == 4 && memcmp(mac, full, 4) == 0,
+                   "4-byte MAC value") != TEST_OK) {
+        ret = TEST_FAIL;
+    }
+    (void)psa_destroy_key(key_id);
+    return ret;
+}
+
 static int test_export_key_no_export_flag(void)
 {
     static const uint8_t key[16] = {
@@ -7466,6 +7508,7 @@ static int test_kdf_verify_key_policy(void)
 
     psa_set_key_type(&attrs, PSA_KEY_TYPE_RAW_DATA);
     psa_set_key_usage_flags(&attrs, PSA_KEY_USAGE_VERIFY_DERIVATION);
+    psa_set_key_algorithm(&attrs, PSA_ALG_HKDF(PSA_ALG_SHA_256));
     st = psa_import_key(&attrs, hkdf_expected, sizeof(hkdf_expected), &hkdf_verify_key);
     if (check_status(st, "psa_import_key(HKDF verify key)") != TEST_OK) {
         goto cleanup;
@@ -7528,6 +7571,7 @@ static int test_kdf_verify_key_policy(void)
     psa_reset_key_attributes(&attrs);
     psa_set_key_type(&attrs, PSA_KEY_TYPE_RAW_DATA);
     psa_set_key_usage_flags(&attrs, PSA_KEY_USAGE_VERIFY_DERIVATION);
+    psa_set_key_algorithm(&attrs, PSA_ALG_HKDF(PSA_ALG_SHA_256));
     st = psa_import_key(&attrs, hkdf_bad_expected, sizeof(hkdf_bad_expected), &hkdf_mismatch_key);
     if (check_status(st, "psa_import_key(HKDF verify_key mismatch key)") != TEST_OK) {
         goto cleanup;
@@ -7561,6 +7605,7 @@ static int test_kdf_verify_key_policy(void)
     psa_reset_key_attributes(&attrs);
     psa_set_key_type(&attrs, PSA_KEY_TYPE_RAW_DATA);
     psa_set_key_usage_flags(&attrs, PSA_KEY_USAGE_EXPORT);
+    psa_set_key_algorithm(&attrs, PSA_ALG_HKDF(PSA_ALG_SHA_256));
     st = psa_import_key(&attrs, hkdf_expected, sizeof(hkdf_expected), &hkdf_no_usage_key);
     if (check_status(st, "psa_import_key(HKDF no verify usage key)") != TEST_OK) {
         goto cleanup;
@@ -7655,6 +7700,7 @@ static int test_kdf_verify_key_policy(void)
     psa_reset_key_attributes(&attrs);
     psa_set_key_type(&attrs, PSA_KEY_TYPE_PASSWORD_HASH);
     psa_set_key_usage_flags(&attrs, PSA_KEY_USAGE_VERIFY_DERIVATION);
+    psa_set_key_algorithm(&attrs, PSA_ALG_PBKDF2_HMAC(PSA_ALG_SHA_256));
     st = psa_import_key(&attrs, pbkdf2_expected, sizeof(pbkdf2_expected), &pbkdf2_verify_key);
     if (check_status(st, "psa_import_key(PBKDF2 verify key)") != TEST_OK) {
         goto cleanup;
@@ -8048,6 +8094,12 @@ static int test_kdf_tls12_psk_to_ms_rfc4279_order(void)
         (void)psa_key_derivation_abort(&op);
         return TEST_FAIL;
     }
+    st = psa_key_derivation_input_bytes(&op, PSA_KEY_DERIVATION_INPUT_LABEL,
+                                        (const uint8_t*)"master secret", 13);
+    if (check_status(st, "psa_key_derivation_input_bytes(LABEL)") != TEST_OK) {
+        (void)psa_key_derivation_abort(&op);
+        return TEST_FAIL;
+    }
     st = psa_key_derivation_output_bytes(&op, output, sizeof(output));
     if (check_status(st, "psa_key_derivation_output_bytes(TLS12_PSK_TO_MS)") != TEST_OK) {
         (void)psa_key_derivation_abort(&op);
@@ -8108,6 +8160,12 @@ static int test_kdf_tls12_psk_to_ms_plain_psk_optional_other_secret(void)
     st = psa_key_derivation_input_bytes(&op, PSA_KEY_DERIVATION_INPUT_SECRET,
                                         psk, sizeof(psk));
     if (check_status(st, "psa_key_derivation_input_bytes(SECRET plain PSK)") != TEST_OK) {
+        (void)psa_key_derivation_abort(&op);
+        return TEST_FAIL;
+    }
+    st = psa_key_derivation_input_bytes(&op, PSA_KEY_DERIVATION_INPUT_LABEL,
+                                        (const uint8_t*)"master secret", 13);
+    if (check_status(st, "psa_key_derivation_input_bytes(LABEL plain PSK)") != TEST_OK) {
         (void)psa_key_derivation_abort(&op);
         return TEST_FAIL;
     }
@@ -9421,6 +9479,12 @@ int main(int argc, char** argv)
     if (only == NULL || strcmp(only, "mac_setup_truncated_too_short") == 0) {
         if (run_named_test("mac_setup_truncated_too_short",
                            test_mac_setup_truncated_too_short) == TEST_FAIL) {
+            return TEST_FAIL;
+        }
+    }
+    if (only == NULL || strcmp(only, "mac_minimum_length") == 0) {
+        if (run_named_test("mac_minimum_length",
+                           test_mac_minimum_length) == TEST_FAIL) {
             return TEST_FAIL;
         }
     }

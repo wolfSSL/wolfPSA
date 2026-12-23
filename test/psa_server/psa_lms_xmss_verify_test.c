@@ -1082,6 +1082,73 @@ static int test_xmss_generate_key_fails(void)
     return 0;
 }
 
+/* The HSS vector has one level, so it holds an LMS key and signature after
+ * the leading 32-bit level counts. */
+static int test_lms_verify_message(void)
+{
+    static uint8_t long_sig[70000];
+    static uint8_t bad_sig[sizeof(hss_sig) - 4];
+    uint8_t bad_msg[sizeof(hss_msg)];
+    psa_key_id_t key_id = PSA_KEY_ID_NULL;
+    int ret;
+
+    if (import_pq_pubkey("lms import", PSA_KEY_TYPE_LMS_PUBLIC_KEY, PSA_ALG_LMS,
+                         0, hss_pub + 4, sizeof(hss_pub) - 4, &key_id) != 0) {
+        return 1;
+    }
+    ret = expect_status("lms verify_message ok",
+                        psa_verify_message(key_id, PSA_ALG_LMS, hss_msg,
+                                           sizeof(hss_msg), hss_sig + 4,
+                                           sizeof(hss_sig) - 4), PSA_SUCCESS);
+    memcpy(bad_sig, hss_sig + 4, sizeof(bad_sig));
+    bad_sig[sizeof(bad_sig) / 2] ^= 1;
+    ret |= expect_status("lms verify changed sig",
+                         psa_verify_message(key_id, PSA_ALG_LMS, hss_msg,
+                                            sizeof(hss_msg), bad_sig,
+                                            sizeof(bad_sig)),
+                         PSA_ERROR_INVALID_SIGNATURE);
+    memcpy(bad_msg, hss_msg, sizeof(bad_msg));
+    bad_msg[0] ^= 1;
+    ret |= expect_status("lms verify changed message",
+                         psa_verify_message(key_id, PSA_ALG_LMS, bad_msg,
+                                            sizeof(bad_msg), hss_sig + 4,
+                                            sizeof(hss_sig) - 4),
+                         PSA_ERROR_INVALID_SIGNATURE);
+    ret |= expect_status("lms verify short sig",
+                         psa_verify_message(key_id, PSA_ALG_LMS, hss_msg,
+                                            sizeof(hss_msg), hss_sig + 4,
+                                            sizeof(hss_sig) - 5),
+                         PSA_ERROR_INVALID_SIGNATURE);
+    ret |= expect_status("lms verify oversized sig",
+                         psa_verify_message(key_id, PSA_ALG_LMS, hss_msg,
+                                            sizeof(hss_msg), long_sig,
+                                            sizeof(long_sig)),
+                         PSA_ERROR_INVALID_SIGNATURE);
+    (void)psa_destroy_key(key_id);
+    return ret;
+}
+
+/* sig_len does not fit the parameter set: INVALID_SIGNATURE */
+static int test_wrong_sig_length(const char *label, psa_key_type_t type,
+                                 psa_algorithm_t alg, const uint8_t *pub,
+                                 size_t pub_len, const uint8_t *sig,
+                                 size_t sig_len)
+{
+    static const uint8_t msg[4] = { 0 };
+    psa_key_id_t key_id = PSA_KEY_ID_NULL;
+    int ret;
+
+    if (import_pq_pubkey(label, type, alg, 0, pub, pub_len, &key_id) != 0) {
+        return 1;
+    }
+    ret = expect_status(label,
+                        psa_verify_message(key_id, alg, msg, sizeof(msg), sig,
+                                           sig_len),
+                        PSA_ERROR_INVALID_SIGNATURE);
+    (void)psa_destroy_key(key_id);
+    return ret;
+}
+
 /* -------------------------------------------------------------------------
  * main
  * -------------------------------------------------------------------------*/
@@ -1092,6 +1159,22 @@ int main(void)
 
     st = psa_crypto_init();
     if (expect_status("psa_crypto_init", st, PSA_SUCCESS) != 0) {
+        return 1;
+    }
+
+    if (test_lms_verify_message() != 0) {
+        return 1;
+    }
+
+    if (test_wrong_sig_length("hss short sig", PSA_KEY_TYPE_HSS_PUBLIC_KEY,
+                              PSA_ALG_HSS, hss_pub, sizeof(hss_pub), hss_sig,
+                              sizeof(hss_sig) - 1) != 0) {
+        return 1;
+    }
+
+    if (test_wrong_sig_length("xmss short sig", PSA_KEY_TYPE_XMSS_PUBLIC_KEY,
+                              PSA_ALG_XMSS, xmss_pub, sizeof(xmss_pub),
+                              xmss_sig, sizeof(xmss_sig) - 1) != 0) {
         return 1;
     }
 

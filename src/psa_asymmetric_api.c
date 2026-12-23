@@ -230,7 +230,9 @@ int wolfpsa_sign_alg_permitted(psa_algorithm_t key_alg,
         PSA_ALG_SIGN_GET_HASH(key_alg) == PSA_ALG_ANY_HASH &&
         PSA_ALG_SIGN_GET_HASH(alg) != PSA_ALG_ANY_HASH &&
         (key_alg & ~PSA_ALG_HASH_MASK) == (alg & ~PSA_ALG_HASH_MASK)) {
-        return 1;
+        /* ANY_HASH does not cover ECDSA_ANY, but it does cover raw RSA. */
+        return PSA_ALG_SIGN_GET_HASH(alg) != PSA_ALG_NONE ||
+               alg == PSA_ALG_RSA_PKCS1V15_SIGN_RAW;
     }
     /* PSA 1.4 ECDSA verify-equivalence: for verify usages, ECDSA and
      * DETERMINISTIC_ECDSA with the same hash are interchangeable.
@@ -283,6 +285,17 @@ static int wolfpsa_asymmetric_alg_permitted(psa_algorithm_t key_alg,
     return wolfpsa_sign_alg_permitted(key_alg, alg, usage);
 }
 
+/* Whether the permitted or enrollment algorithm allows alg for usage */
+int wolfpsa_asymmetric_key_permits_alg(const psa_key_attributes_t *attributes,
+                                       psa_algorithm_t alg,
+                                       psa_key_usage_t usage)
+{
+    return wolfpsa_asymmetric_alg_permitted(psa_get_key_algorithm(attributes),
+                                            alg, usage) ||
+           wolfpsa_asymmetric_alg_permitted(
+               psa_get_key_enrollment_algorithm(attributes), alg, usage);
+}
+
 static psa_status_t wolfpsa_asymmetric_check_key(psa_key_id_t key,
                                                  psa_key_usage_t usage,
                                                  psa_algorithm_t alg,
@@ -317,10 +330,7 @@ static psa_status_t wolfpsa_asymmetric_check_key(psa_key_id_t key,
         return status;
     }
 #endif
-    if (!wolfpsa_asymmetric_alg_permitted(psa_get_key_algorithm(attributes),
-                                          alg, usage) &&
-        !wolfpsa_asymmetric_alg_permitted(
-            psa_get_key_enrollment_algorithm(attributes), alg, usage)) {
+    if (!wolfpsa_asymmetric_key_permits_alg(attributes, alg, usage)) {
         wolfpsa_forcezero_free_key_data(*key_data, *key_data_length);
         *key_data = NULL;
         *key_data_length = 0;
@@ -345,11 +355,10 @@ static psa_status_t wolfpsa_check_context(psa_algorithm_t alg,
                                           const uint8_t *context,
                                           size_t context_length)
 {
-    (void)context;
     (void)key_type;
     (void)key_bits;
 
-    if (context_length > 255) {
+    if (context_length > 255 || (context == NULL && context_length != 0)) {
         return PSA_ERROR_INVALID_ARGUMENT;
     }
     if (context_length == 0) {
@@ -422,7 +431,8 @@ psa_status_t psa_asymmetric_encrypt(psa_key_id_t key,
         /* A NULL output pointer is only an error when the caller declared a
          * nonzero capacity; (NULL, 0) must reach the required-size check in
          * the backend worker. */
-        if (output == NULL && output_size != 0) {
+        if (!PSA_ALG_IS_ASYMMETRIC_ENCRYPTION(alg) ||
+            (output == NULL && output_size != 0)) {
             wolfpsa_forcezero_free_key_data(key_data, key_data_length);
             return PSA_ERROR_INVALID_ARGUMENT;
         }
@@ -492,7 +502,8 @@ psa_status_t psa_asymmetric_decrypt(psa_key_id_t key,
         /* A NULL output pointer is only an error when the caller declared a
          * nonzero capacity; (NULL, 0) must reach the required-size check in
          * the backend worker. */
-        if (output == NULL && output_size != 0) {
+        if (!PSA_ALG_IS_ASYMMETRIC_ENCRYPTION(alg) ||
+            (output == NULL && output_size != 0)) {
             wolfpsa_forcezero_free_key_data(key_data, key_data_length);
             return PSA_ERROR_INVALID_ARGUMENT;
         }
@@ -966,8 +977,7 @@ psa_status_t psa_verify_hash_with_context(psa_key_id_t key,
                                       signature, signature_length);
 }
 
-/* The digest a message signature covers; RSA PKCS#1 v1.5 raw takes the
- * input as is. */
+/* The digest a message signature covers */
 static psa_status_t wolfpsa_message_hash(psa_algorithm_t alg,
                                          const uint8_t *input,
                                          size_t input_length,
@@ -976,17 +986,6 @@ static psa_status_t wolfpsa_message_hash(psa_algorithm_t alg,
 {
     psa_algorithm_t hash_alg = PSA_ALG_SIGN_GET_HASH(alg);
 
-    if (alg == PSA_ALG_RSA_PKCS1V15_SIGN_RAW) {
-        if (input_length > WOLFPSA_HASH_MAX_SIZE) {
-            return PSA_ERROR_INVALID_ARGUMENT;
-        }
-        /* memcpy's pointers are declared nonnull, so (NULL, 0) skips it */
-        if (input_length > 0) {
-            XMEMCPY(hash, input, input_length);
-        }
-        *hash_length = input_length;
-        return PSA_SUCCESS;
-    }
     if (hash_alg == 0) {
         return PSA_ERROR_NOT_SUPPORTED;
     }
@@ -1009,6 +1008,7 @@ static psa_status_t wolfpsa_sign_message_worker(psa_key_id_t key,
     psa_key_attributes_t attributes;
     uint8_t *key_data = NULL;
     size_t key_data_length = 0;
+    static const uint8_t empty = 0;
     uint8_t hash[WOLFPSA_HASH_MAX_SIZE];
     size_t hash_length = 0;
     size_t sig_size;
@@ -1018,10 +1018,11 @@ static psa_status_t wolfpsa_sign_message_worker(psa_key_id_t key,
     if (signature_length == NULL) {
         return PSA_ERROR_INVALID_ARGUMENT;
     }
-    /* The CTF suite (test_c052) requires a NULL input pointer to be
-     * rejected even when input_length is zero. */
-    if (input == NULL) {
+    if (!PSA_ALG_IS_SIGN_MESSAGE(alg) || (input == NULL && input_length != 0)) {
         return PSA_ERROR_INVALID_ARGUMENT;
+    }
+    if (input == NULL) {
+        input = &empty;
     }
     if (signature == NULL && signature_size != 0) {
         return PSA_ERROR_INVALID_ARGUMENT;
@@ -1232,12 +1233,16 @@ static psa_status_t wolfpsa_verify_message_worker(psa_key_id_t key,
     psa_key_attributes_t attributes;
     uint8_t *key_data = NULL;
     size_t key_data_length = 0;
+    static const uint8_t empty = 0;
     uint8_t hash[WOLFPSA_HASH_MAX_SIZE];
     size_t hash_length = 0;
     psa_status_t status;
 
-    if (input == NULL && input_length != 0) {
+    if (!PSA_ALG_IS_SIGN_MESSAGE(alg) || (input == NULL && input_length != 0)) {
         return PSA_ERROR_INVALID_ARGUMENT;
+    }
+    if (input == NULL) {
+        input = &empty;
     }
     if (signature == NULL && signature_length != 0) {
         return PSA_ERROR_INVALID_ARGUMENT;
@@ -1331,7 +1336,7 @@ static psa_status_t wolfpsa_verify_message_worker(psa_key_id_t key,
             wolfpsa_forcezero_free_key_data(key_data, key_data_length);
             return PSA_ERROR_INVALID_ARGUMENT;
         }
-        status = wolfpsa_lms_verify(key_data, key_data_length,
+        status = wolfpsa_hss_verify(key_data, key_data_length,
                                     input, input_length,
                                     signature, signature_length);
         wolfpsa_forcezero_free_key_data(key_data, key_data_length);

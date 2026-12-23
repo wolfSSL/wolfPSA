@@ -153,6 +153,29 @@ static psa_status_t derive(psa_key_id_t key, psa_algorithm_t alg)
     return status;
 }
 
+/* The random key is not the output, so INVALID_SIGNATURE means permitted. */
+static psa_status_t verify_derived(psa_key_id_t key, psa_algorithm_t alg)
+{
+    static const uint8_t secret[32] = {0};
+    psa_key_derivation_operation_t op = PSA_KEY_DERIVATION_OPERATION_INIT;
+    psa_status_t status;
+
+    status = psa_key_derivation_setup(&op, alg);
+    if (status == PSA_SUCCESS) {
+        status = psa_key_derivation_input_bytes(
+            &op, PSA_KEY_DERIVATION_INPUT_SECRET, secret, sizeof(secret));
+    }
+    if (status == PSA_SUCCESS) {
+        status = psa_key_derivation_input_bytes(
+            &op, PSA_KEY_DERIVATION_INPUT_INFO, NULL, 0);
+    }
+    if (status == PSA_SUCCESS) {
+        status = psa_key_derivation_verify_key(&op, key);
+    }
+    psa_key_derivation_abort(&op);
+    return (status == PSA_ERROR_INVALID_SIGNATURE) ? PSA_SUCCESS : status;
+}
+
 /* Wrap the key with itself, then unwrap it */
 static psa_status_t wrap(psa_key_id_t key, psa_algorithm_t alg)
 {
@@ -239,6 +262,10 @@ static void check_operations(void)
         { "KDF", PSA_KEY_TYPE_DERIVE, 256, PSA_KEY_USAGE_DERIVE,
           PSA_ALG_HKDF(PSA_ALG_SHA_256), PSA_ALG_HKDF(PSA_ALG_SHA_384),
           PSA_ALG_HKDF(PSA_ALG_SHA_512), derive },
+        { "KDF expected key", PSA_KEY_TYPE_RAW_DATA, 256,
+          PSA_KEY_USAGE_VERIFY_DERIVATION, PSA_ALG_HKDF(PSA_ALG_SHA_256),
+          PSA_ALG_HKDF(PSA_ALG_SHA_384), PSA_ALG_HKDF(PSA_ALG_SHA_512),
+          verify_derived },
     };
     psa_key_id_t key;
     psa_algorithm_t use_alg;

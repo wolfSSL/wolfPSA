@@ -547,6 +547,15 @@ static int wolfPSA_StoreDirOfName(const char* name, char* dirPath,
         return WOLFPSA_STORE_IO_ERROR;
     }
 
+#if !defined(_WIN32) && !defined(_MSC_VER)
+    /* lstat() follows a symbolic link whose path ends in "/" or "/." */
+    while (dirLen > 1 && (name[dirLen - 1] == '/' ||
+           (dirLen > 2 && name[dirLen - 1] == '.' &&
+            name[dirLen - 2] == '/'))) {
+        dirLen--;
+    }
+#endif
+
     XMEMCPY(dirPath, name, dirLen);
     dirPath[dirLen] = '\0';
 
@@ -712,6 +721,9 @@ int wolfPSA_Store_Read(void* store, unsigned char* buffer, int len)
 
     if (ctx != NULL && ctx->file != XBADFILE && ctx->file != NULL) {
         ret = (int)XFREAD(buffer, 1, len, ctx->file);
+        if (ret < len && ferror(ctx->file)) {
+            ret = WOLFPSA_STORE_IO_ERROR;
+        }
     }
 
     return ret;

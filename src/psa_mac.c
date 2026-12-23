@@ -190,6 +190,30 @@ static int wolfpsa_mac_alg_permitted(const psa_key_attributes_t *attributes,
     return req_length == min_length;
 }
 
+/* Whether the permitted or enrollment algorithm allows MAC alg */
+int wolfpsa_mac_key_permits_alg(const psa_key_attributes_t *attributes,
+                                psa_algorithm_t alg)
+{
+    return wolfpsa_mac_alg_permitted(attributes,
+                                     psa_get_key_algorithm(attributes), alg) ||
+           wolfpsa_mac_alg_permitted(
+               attributes, psa_get_key_enrollment_algorithm(attributes), alg);
+}
+
+/* Whether MAC alg can have the length it asks for */
+psa_status_t wolfpsa_mac_check_length(const psa_key_attributes_t *attributes,
+                                      psa_algorithm_t alg)
+{
+    size_t length = PSA_MAC_LENGTH(attributes->type, attributes->bits, alg);
+    size_t full_length = PSA_MAC_LENGTH(attributes->type, attributes->bits,
+                                        PSA_ALG_FULL_LENGTH_MAC(alg));
+
+    if (length == 0 || length > full_length) {
+        return PSA_ERROR_INVALID_ARGUMENT;
+    }
+    return (length < 4u) ? PSA_ERROR_NOT_SUPPORTED : PSA_SUCCESS;
+}
+
 static psa_status_t wolfpsa_mac_check_key(psa_key_id_t key,
                                           psa_key_usage_t usage,
                                           psa_algorithm_t alg,
@@ -242,11 +266,7 @@ static psa_status_t wolfpsa_mac_check_key(psa_key_id_t key,
         return PSA_ERROR_NOT_PERMITTED;
     }
 
-    if (!wolfpsa_mac_alg_permitted(attributes,
-                                   psa_get_key_algorithm(attributes), alg) &&
-        !wolfpsa_mac_alg_permitted(attributes,
-                                   psa_get_key_enrollment_algorithm(attributes),
-                                   alg)) {
+    if (!wolfpsa_mac_key_permits_alg(attributes, alg)) {
         wolfpsa_forcezero_free_key_data(*key_data, *key_data_length);
         *key_data = NULL;
         *key_data_length = 0;
@@ -266,7 +286,6 @@ static psa_status_t wolfpsa_mac_setup(psa_mac_operation_t *operation,
     uint8_t *key_data = NULL;
     size_t key_data_length = 0;
     wolfpsa_mac_ctx_t *ctx = NULL;
-    size_t trunc_len;
     int hash_type;
     int ret = NOT_COMPILED_IN;
 
@@ -351,19 +370,8 @@ static psa_status_t wolfpsa_mac_setup(psa_mac_operation_t *operation,
     }
 #endif
 
-    if (status == PSA_SUCCESS &&
-        (ctx->mac_length == 0 || ctx->full_length == 0 ||
-         ctx->mac_length > ctx->full_length)) {
-        status = PSA_ERROR_INVALID_ARGUMENT;
-    }
-    if (status == PSA_SUCCESS && (alg & PSA_ALG_MAC_TRUNCATION_MASK) != 0) {
-        trunc_len = PSA_MAC_TRUNCATED_LENGTH(alg);
-        if (trunc_len > ctx->full_length) {
-            status = PSA_ERROR_INVALID_ARGUMENT;
-        }
-        else if (trunc_len < 4u) {
-            status = PSA_ERROR_NOT_SUPPORTED;
-        }
+    if (status == PSA_SUCCESS) {
+        status = wolfpsa_mac_check_length(&attributes, alg);
     }
     if (status == PSA_SUCCESS && ret != 0) {
         status = wc_error_to_psa_status(ret);
