@@ -119,9 +119,9 @@ TLS:
 
 - `mbedtls_ssl_config_*`: init, free, defaults
 - `mbedtls_ssl_conf_*`: authmode, ca_chain, own_cert, min_tls_version,
-  max_tls_version, ciphersuites, cert_profile, dbg, verify, read_timeout,
-  endpoint, transport, get_endpoint, set_user_data_p, set_user_data_n,
-  get_user_data_p, get_user_data_n
+  max_tls_version, ciphersuites, groups, cert_profile, dbg, verify,
+  read_timeout, endpoint, transport, get_endpoint, set_user_data_p,
+  set_user_data_n, get_user_data_p, get_user_data_n
 - `mbedtls_ssl_*`: init, free, setup, context_get_config, session_reset,
   set_bio, set_timer_cb, set_verify, set_hostname, set_session, get_session,
   handshake, is_handshake_over, get_verify_result, get_ciphersuite,
@@ -375,8 +375,8 @@ TLS:
   Until then, `mbedtls_ssl_config_defaults` returns
   `MBEDTLS_ERR_SSL_FEATURE_UNAVAILABLE` for `MBEDTLS_SSL_TRANSPORT_DATAGRAM`.
 - A config without `mbedtls_ssl_config_defaults`
-- Groups and signature algorithms (`mbedtls_ssl_conf_groups`,
-  `mbedtls_ssl_conf_sig_algs`)
+- Signature algorithms (`mbedtls_ssl_conf_sig_algs`) and
+  `mbedtls_ssl_get_supported_group_list`
 - The server name callback (`mbedtls_ssl_conf_sni`) and the
   `mbedtls_ssl_set_hs_*` functions
 - TLS 1.3 early data
@@ -427,6 +427,19 @@ TLS:
   valid while the config is in use. Without them, a server's setup fails
   with `MBEDTLS_ERR_SSL_BAD_CONFIG`, unless it has a PSK or the PSK
   callback.
+- `mbedtls_ssl_setup`, `mbedtls_ssl_session_reset` and the handshake return
+  `MBEDTLS_ERR_SSL_BAD_CONFIG` for a `mbedtls_ssl_conf_groups` list with no
+  group the build has. Mbed TLS fails in the handshake. They also return it
+  for a list with more groups the build has than `WOLFSSL_MAX_GROUP_COUNT`,
+  36 with ML-KEM and 10 without, where Mbed TLS has no limit. Repeats count
+  toward it. NULL is the default list, and the list can have wolfSSL's ML-KEM
+  hybrid groups, such as 0x11EC for X25519MLKEM768, which a list without them
+  turns off.
+- In TLS 1.2, a server takes a group of both lists by its size, not by the
+  order of its list. When there is none, it returns
+  `MBEDTLS_ERR_SSL_HANDSHAKE_FAILURE`, as Mbed TLS does, but sends no alert.
+  A client takes any group the build has from the server, also one it did
+  not offer.
 - A second `mbedtls_ssl_conf_own_cert` replaces the first. Mbed TLS keeps
   both and picks one for each handshake.
 - A host name that wolfSSL does not take as a DNS name, such as `my_host`,

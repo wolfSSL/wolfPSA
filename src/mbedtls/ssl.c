@@ -154,6 +154,11 @@ static int MbedSslCallErr(const mbedtls_ssl_context* ssl, int ret)
         /* A peer without RFC 5746, refused as LEGACY_BREAK_HANDSHAKE does */
         { WC_NO_ERR_TRACE(SECURE_RENEGOTIATION_E),
             MBEDTLS_ERR_SSL_HANDSHAKE_FAILURE },
+        /* No group in common, TLS 1.2 and TLS 1.3 */
+        { WC_NO_ERR_TRACE(ECC_CURVE_ERROR),
+            MBEDTLS_ERR_SSL_HANDSHAKE_FAILURE },
+        { WC_NO_ERR_TRACE(KEY_SHARE_ERROR),
+            MBEDTLS_ERR_SSL_HANDSHAKE_FAILURE },
         /* A server without a certificate, see MbedCertSetupCb() */
         { WC_NO_ERR_TRACE(CLIENT_CERT_CB_ERROR),
             MBEDTLS_ERR_SSL_HANDSHAKE_FAILURE },
@@ -1428,6 +1433,7 @@ int mbedtls_ssl_config_defaults(mbedtls_ssl_config* conf,
     conf->max_tls_version = MBEDTLS_SSL_VERSION_TLS1_2;
 #endif /* MBEDTLS_SSL_PROTO_TLS1_3 */
     conf->ciphersuites = NULL;
+    conf->group_list = NULL;
     conf->session_tickets = MBEDTLS_SSL_SESSION_TICKETS_ENABLED;
     /* As in Mbed TLS 4.x. The 3.6 API turns it off. */
     conf->signal_tickets = 1;
@@ -1586,6 +1592,17 @@ void mbedtls_ssl_conf_ciphersuites(mbedtls_ssl_config* conf,
 
     if (conf != NULL) {
         conf->ciphersuites = ciphersuites;
+        conf->changes++;
+    }
+}
+
+/* Not copied: the list must stay valid while conf is in use */
+void mbedtls_ssl_conf_groups(mbedtls_ssl_config* conf, const uint16_t* groups)
+{
+    WOLFSSL_ENTER("mbedtls_ssl_conf_groups");
+
+    if (conf != NULL) {
+        conf->group_list = groups;
         conf->changes++;
     }
 }
@@ -2208,6 +2225,37 @@ static int MbedSetSuites(WOLFSSL* ssl, const mbedtls_ssl_config* conf)
         MBEDTLS_ERR_SSL_BAD_INPUT_DATA);
 }
 
+/* Leaves out groups the build lacks, which wolfSSL fails on */
+static int MbedSetGroups(WOLFSSL* ssl, const mbedtls_ssl_config* conf)
+{
+#ifdef HAVE_SUPPORTED_CURVES
+    const uint16_t* id = conf->group_list;
+    int groups[WOLFSSL_MAX_GROUP_COUNT];
+    int count = 0;
+
+    if (id == NULL) {
+        return 0;
+    }
+    for (; *id != MBEDTLS_SSL_IANA_TLS_GROUP_NONE; id++) {
+        if (TLSX_IsGroupSupported(*id, ssl->options.side)) {
+            if (count == WOLFSSL_MAX_GROUP_COUNT) {
+                return MBEDTLS_ERR_SSL_BAD_CONFIG;
+            }
+            groups[count++] = *id;
+        }
+    }
+    if (count == 0) {
+        return MBEDTLS_ERR_SSL_BAD_CONFIG;
+    }
+    return MbedRet(wolfSSL_set_groups(ssl, groups, count),
+        MBEDTLS_ERR_SSL_BAD_CONFIG);
+#else
+    (void)ssl;
+    return (conf->group_list == NULL) ? 0 :
+        MBEDTLS_ERR_SSL_FEATURE_UNAVAILABLE;
+#endif /* HAVE_SUPPORTED_CURVES */
+}
+
 /* A server uses the max fragment length its client asks for */
 static int MbedSetMaxFrag(WOLFSSL* ssl, const mbedtls_ssl_config* conf)
 {
@@ -2409,6 +2457,9 @@ static int MbedSslNew(mbedtls_ssl_context* ssl)
     }
     if (ret == 0) {
         ret = MbedSetSuites(ssl->ssl, ssl->conf);
+    }
+    if (ret == 0) {
+        ret = MbedSetGroups(ssl->ssl, ssl->conf);
     }
     if (ret == 0) {
         ret = MbedSetHostname(ssl->ssl, ssl->hostname);
