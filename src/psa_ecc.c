@@ -54,6 +54,8 @@ static int wolfpsa_ecdsa_hash_length_ok(psa_algorithm_t alg, size_t hash_length)
     return hash_alg == 0 || hash_length == PSA_HASH_LENGTH(hash_alg);
 }
 
+/* Kept out of direct NO_ASN builds, which leave out ecc.c */
+#if !defined(WOLFPSA_ECC_SP_DIRECT) || !defined(NO_ASN)
 /* Uses the key's RNG if it has one, else a temporary one */
 int wolfPSA_EccMakePub(ecc_key* key)
 {
@@ -74,6 +76,7 @@ int wolfPSA_EccMakePub(ecc_key* key)
     return wc_ecc_make_pub_ex(key, NULL, NULL);
 #endif /* ECC_TIMING_RESISTANT && !WC_NO_RNG */
 }
+#endif /* !WOLFPSA_ECC_SP_DIRECT || !NO_ASN */
 
 #ifdef WOLFPSA_ECC_SP_DIRECT
 #include <wolfpsa/psa_p256.h>

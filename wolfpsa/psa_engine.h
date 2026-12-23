@@ -46,9 +46,6 @@
 #ifndef NO_AES
 #include <wolfssl/wolfcrypt/aes.h>
 #endif
-#ifdef HAVE_ECC
-#include <wolfssl/wolfcrypt/ecc.h>
-#endif
 
 #include <limits.h>
 
@@ -67,8 +64,9 @@ extern "C" {
 WOLFSSL_LOCAL psa_status_t wc_error_to_psa_status(int ret);
 
 #ifdef HAVE_ECC
+struct ecc_key;
 /* Computes the public point of an ECC private key, blinded when possible */
-WOLFSSL_LOCAL int wolfPSA_EccMakePub(ecc_key* key);
+WOLFSSL_LOCAL int wolfPSA_EccMakePub(struct ecc_key* key);
 #endif /* HAVE_ECC */
 
 /* Undoes psa_crypto_init(), for mbedtls_psa_crypto_free() */
