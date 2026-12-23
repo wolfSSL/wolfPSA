@@ -228,7 +228,7 @@ int wolfPSA_P256_Generate(WC_RNG* rng, byte* d, byte* pub)
         ret = sp_ecc_make_key_256(rng, &k, &p, NULL);
     }
     if (ret == 0) {
-        ret = mp_to_unsigned_bin_len(&k, d, WOLFPSA_P256_SCALAR_LEN);
+        ret = mp_to_unsigned_bin_len_ct(&k, d, WOLFPSA_P256_SCALAR_LEN);
     }
     if (ret == 0) {
         ret = p256_point_write(&p, pub);

@@ -12,7 +12,9 @@ jobs:
   # and Brainpool-P256 paths get real coverage. libwolfpsa.so exports
   # only the psa_* API and keeps its wolfCrypt objects local, so the
   # curve operations run on the variant wolfCrypt compiled into the
-  # library itself; the sibling wolfSSL only provides the link.
+  # library itself; the sibling wolfSSL only provides the link. It also
+  # enables WOLFSSL_ECC_BLIND_K, where key generation has to store the
+  # unblinded private key.
   test-ecc-curve-families:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -30,7 +32,7 @@ jobs:
       - name: Clone sibling wolfSSL
         run: git clone --depth 1 --branch ${{ matrix.wolfssl-ref }} https://github.com/wolfSSL/wolfssl ../wolfssl
 
-      - name: Build variant user_settings (Koblitz + Brainpool)
+      - name: Build variant user_settings (Koblitz, Brainpool, blinded k)
         run: |
           mkdir -p build-ecc-var
           cp user_settings.h build-ecc-var/baseline_user_settings.h
@@ -40,6 +42,7 @@ jobs:
           #define WOLFSSL_CUSTOM_CURVES
           #define HAVE_ECC_KOBLITZ
           #define HAVE_ECC_BRAINPOOL
+          #define WOLFSSL_ECC_BLIND_K
           #include "baseline_user_settings.h"
           EOF
 

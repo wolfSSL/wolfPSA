@@ -564,13 +564,17 @@ static int exercise_keywrap(void)
 }
 #endif /* !NO_AES && HAVE_AES_KEYWRAP */
 
-#ifdef HAVE_CURVE448
-/* X448 keygen plus agreement, so the curve448 crypto callbacks wolfCrypt
- * gained are actually exercised rather than assumed. */
-static int exercise_x448(void)
+#if defined(HAVE_ECC_DHE) || defined(HAVE_CURVE448)
+/* RNG dispatches of the last agreement in exercise_ecdh() */
+static int agreement_rng_seen;
+
+/* Keygen plus agreement, so the key agreement callbacks and the RNG of the
+ * agreement are exercised rather than assumed. */
+static int exercise_ecdh(const char *label, psa_ecc_family_t family,
+                         size_t bits)
 {
-    uint8_t peer[56];
-    uint8_t secret[56];
+    uint8_t peer[PSA_EXPORT_PUBLIC_KEY_MAX_SIZE];
+    uint8_t secret[PSA_RAW_KEY_AGREEMENT_OUTPUT_MAX_SIZE];
     size_t peer_len = 0;
     size_t secret_len = 0;
     psa_key_attributes_t attr = psa_key_attributes_init();
@@ -578,33 +582,48 @@ static int exercise_x448(void)
     psa_status_t st;
     int ret = 0;
 
-    psa_set_key_type(&attr,
-                     PSA_KEY_TYPE_ECC_KEY_PAIR(PSA_ECC_FAMILY_MONTGOMERY));
-    psa_set_key_bits(&attr, 448);
+    psa_set_key_type(&attr, PSA_KEY_TYPE_ECC_KEY_PAIR(family));
+    psa_set_key_bits(&attr, bits);
     psa_set_key_usage_flags(&attr, PSA_KEY_USAGE_DERIVE |
                                    PSA_KEY_USAGE_EXPORT);
     psa_set_key_algorithm(&attr, PSA_ALG_ECDH);
 
     st = psa_generate_key(&attr, &key);
-    if (st != PSA_SUCCESS)
-        return fail("x448 generate", st);
-
-    st = psa_export_public_key(key, peer, sizeof(peer), &peer_len);
-    if (st != PSA_SUCCESS) {
-        ret = fail("x448 export public", st);
+    if (st == PSA_SUCCESS) {
+        st = psa_export_public_key(key, peer, sizeof(peer), &peer_len);
     }
+    if (st == PSA_SUCCESS) {
+        int rng_before = seen[WC_ALGO_TYPE_RNG] + seen[WC_ALGO_TYPE_SEED];
 
-    if (ret == 0) {
         st = psa_raw_key_agreement(PSA_ALG_ECDH, key, peer, peer_len,
                                    secret, sizeof(secret), &secret_len);
-        if (st != PSA_SUCCESS)
-            ret = fail("psa_raw_key_agreement x448", st);
+        agreement_rng_seen = seen[WC_ALGO_TYPE_RNG] +
+                             seen[WC_ALGO_TYPE_SEED] - rng_before;
+    }
+    if (st != PSA_SUCCESS) {
+        ret = fail(label, st);
     }
 
     psa_destroy_key(key);
     return ret;
 }
-#endif /* HAVE_CURVE448 */
+#endif /* HAVE_ECC_DHE || HAVE_CURVE448 */
+
+#if defined(HAVE_ECC_DHE) && defined(ECC_TIMING_RESISTANT)
+/* The blinding RNG of a Weierstrass ECDH uses the selected device, like every
+ * other RNG wolfPSA sets up. Called with a device selected. */
+static int check_ecdh_rng_on_device(void)
+{
+    if (exercise_ecdh("ecdh p256", PSA_ECC_FAMILY_SECP_R1, 256) != 0) {
+        return 1;
+    }
+    if (agreement_rng_seen == 0) {
+        printf("FAIL ECDH blinding RNG did not reach the device\n");
+        return 1;
+    }
+    return 0;
+}
+#endif /* HAVE_ECC_DHE && ECC_TIMING_RESISTANT */
 
 #ifndef NO_RSA
 static int exercise_rsa(void)
@@ -810,8 +829,11 @@ static int exercise_all(void)
 #ifdef HAVE_ED25519
     ret |= exercise_eddsa();
 #endif
+#ifdef HAVE_ECC_DHE
+    ret |= exercise_ecdh("ecdh p256", PSA_ECC_FAMILY_SECP_R1, 256);
+#endif
 #ifdef HAVE_CURVE448
-    ret |= exercise_x448();
+    ret |= exercise_ecdh("ecdh x448", PSA_ECC_FAMILY_MONTGOMERY, 448);
 #endif
 #ifndef NO_RSA
     ret |= exercise_rsa();
@@ -1043,6 +1065,13 @@ int main(void)
         ret = check_kdf_dispatch();
     }
     reset_counts(TEST_DEVID);
+
+#if defined(HAVE_ECC_DHE) && defined(ECC_TIMING_RESISTANT)
+    if (ret == 0) {
+        ret = check_ecdh_rng_on_device();
+    }
+    reset_counts(TEST_DEVID);
+#endif /* HAVE_ECC_DHE && ECC_TIMING_RESISTANT */
 
 #if defined(HAVE_AESGCM) && defined(PSA_WANT_ALG_GCM)
     if (ret == 0) {

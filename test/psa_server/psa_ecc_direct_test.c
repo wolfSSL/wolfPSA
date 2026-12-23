@@ -342,7 +342,8 @@ static void test_ecdh(void)
     memcpy(bad, peer_pub, sizeof(bad));
     bad[64] ^= 1;
     check(psa_raw_key_agreement(PSA_ALG_ECDH, a, bad, sizeof(bad), z,
-                                sizeof(z), &len) != PSA_SUCCESS,
+                                sizeof(z), &len) ==
+              PSA_ERROR_INVALID_ARGUMENT,
           "ECDH with a peer off the curve refused");
     point_x0(bad, NULL);
     check(psa_raw_key_agreement(PSA_ALG_ECDH, a, bad, sizeof(bad), z,
@@ -350,12 +351,14 @@ static void test_ecdh(void)
           "ECDH with the peer (0, y0) agrees");
     point_x0(bad, k_p);
     check(psa_raw_key_agreement(PSA_ALG_ECDH, a, bad, sizeof(bad), z,
-                                sizeof(z), &len) != PSA_SUCCESS,
+                                sizeof(z), &len) ==
+              PSA_ERROR_INVALID_ARGUMENT,
           "ECDH with (0, y0) written as x = p refused");
     memset(bad, 0, sizeof(bad));
     bad[0] = 0x04;
     check(psa_raw_key_agreement(PSA_ALG_ECDH, a, bad, sizeof(bad), z,
-                                sizeof(z), &len) != PSA_SUCCESS,
+                                sizeof(z), &len) ==
+              PSA_ERROR_INVALID_ARGUMENT,
           "ECDH with the peer (0, 0) refused");
     check(psa_raw_key_agreement(PSA_ALG_ECDH, a, peer_pub, sizeof(peer_pub),
                                 z, 31, &len) == PSA_ERROR_BUFFER_TOO_SMALL,

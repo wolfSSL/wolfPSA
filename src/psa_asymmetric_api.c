@@ -1663,7 +1663,8 @@ psa_status_t wolfpsa_key_agreement_secret(psa_algorithm_t alg,
     ret = wolfPSA_P256_Ecdh(key_data, peer_key, output);
     wolfpsa_forcezero_free_key_data(key_data, key_data_length);
     if (ret != 0) {
-        return wc_error_to_psa_status(ret);
+        /* Apart from memory, only the peer point or the key data can fail */
+        return wolfpsa_key_data_status(ret);
     }
     *output_length = WOLFPSA_P256_SCALAR_LEN;
     return PSA_SUCCESS;
@@ -1681,7 +1682,7 @@ psa_status_t wolfpsa_key_agreement_secret(psa_algorithm_t alg,
     }
 
 #if defined(ECC_TIMING_RESISTANT) && !defined(WC_NO_RNG)
-    ret = wc_InitRng(&rng);
+    ret = wc_InitRng_ex(&rng, NULL, wolfPSA_GetDefaultDevID());
     if (ret != 0) {
         wc_ecc_free(&pub);
         wc_ecc_free(&priv);
@@ -1701,14 +1702,20 @@ psa_status_t wolfpsa_key_agreement_secret(psa_algorithm_t alg,
     }
 #endif
     if (ret == 0) {
-        ret = wc_ecc_make_pub_ex(&priv, NULL, NULL);
+        ret = wolfPSA_EccMakePub(&priv);
     }
-    if (ret == 0) {
+    if (ret != 0) {
+        status = wc_error_to_psa_status(ret);
+    }
+    else {
         /* Pin the peer point to the local key's curve: a point that is
          * not on this curve must fail, not be reinterpreted on the
          * default curve for the coordinate size. */
         ret = wc_ecc_import_x963_ex(peer_key, (word32)peer_key_length,
                                     &pub, curve_id);
+        if (ret != 0) {
+            status = wolfpsa_key_data_status(ret);
+        }
     }
     if (ret != 0) {
 #if defined(ECC_TIMING_RESISTANT) && !defined(WC_NO_RNG)
@@ -1717,7 +1724,7 @@ psa_status_t wolfpsa_key_agreement_secret(psa_algorithm_t alg,
         wc_ecc_free(&pub);
         wc_ecc_free(&priv);
         wolfpsa_forcezero_free_key_data(key_data, key_data_length);
-        return wc_error_to_psa_status(ret);
+        return status;
     }
 
     out_len = (word32)output_size;
