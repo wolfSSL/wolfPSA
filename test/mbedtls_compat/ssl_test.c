@@ -650,9 +650,23 @@ static int HostAfterHandshake(void)
     return ok;
 }
 
+/* mbedtls_x509_crt_verify of the certificates of certs, with its CAs and
+ * CRLs, gives flags, the client's verify result in a handshake */
+static int StandaloneSame(const Certs* certs, const char* host,
+    uint32_t flags, int (*f_vrfy)(void*, mbedtls_x509_crt*, int, uint32_t*),
+    void* p_vrfy)
+{
+    uint32_t got = 0;
+    const int ret = mbedtls_x509_crt_verify(certs->own, certs->ca, certs->crl,
+        host, &got, f_vrfy, p_vrfy);
+
+    return ret == ((flags == 0) ? 0 : MBEDTLS_ERR_X509_CERT_VERIFY_FAILED) &&
+        got == flags;
+}
+
 /* A client that verifies with the CAs of certs, and a server that sends the
  * certificates of certs. flags is the client's verify result. */
-static int ClientVerify(const Certs* certs, const char* host, int want,
+static int ClientHandshake(const Certs* certs, const char* host, int want,
     uint32_t flags)
 {
     int s;
@@ -666,6 +680,14 @@ static int ClientVerify(const Certs* certs, const char* host, int want,
     PeerFree(&cli);
     PeerFree(&srv);
     return ok;
+}
+
+/* ClientHandshake(), and a verify without a handshake gives the same */
+static int ClientVerify(const Certs* certs, const char* host, int want,
+    uint32_t flags)
+{
+    return ClientHandshake(certs, host, want, flags) &&
+        StandaloneSame(certs, host, flags, NULL, NULL);
 }
 
 static int VerifyChain(void)
@@ -740,20 +762,24 @@ static int SingleLabel(void)
         const char* host;
         int want;
         uint32_t flags;
+        uint32_t alone; /* without a handshake */
     } hosts[] = {
-        { "garbage", 0, 0 },
-        { "GARBAGE", 0, 0 },
-        /* Mbed TLS compares the trailing dot too */
-        { "garbage.", 0, 0 },
+        { "garbage", 0, 0, 0 },
+        { "GARBAGE", 0, 0, 0 },
+        /* Mbed TLS compares the trailing dot too, and so does the verify
+         * without a handshake */
+        { "garbage.", 0, 0, MBEDTLS_X509_BADCERT_CN_MISMATCH },
         { "router", MBEDTLS_ERR_X509_CERT_VERIFY_FAILED,
+            MBEDTLS_X509_BADCERT_CN_MISMATCH,
             MBEDTLS_X509_BADCERT_CN_MISMATCH }
     };
     size_t i;
     int ok = 1;
 
     for (i = 0; ok && i < sizeof(hosts) / sizeof(hosts[0]); i++) {
-        ok = ClientVerify(&singleLabelCerts, hosts[i].host, hosts[i].want,
-            hosts[i].flags);
+        ok = ClientHandshake(&singleLabelCerts, hosts[i].host, hosts[i].want,
+            hosts[i].flags) && StandaloneSame(&singleLabelCerts,
+                hosts[i].host, hosts[i].alone, NULL, NULL);
     }
     return ok;
 }
@@ -1037,6 +1063,23 @@ static void VerifyInit(Verify* v)
 {
     memset(v, 0, sizeof(*v));
     v->same = 1;
+}
+
+/* StandaloneSame(), and the verify callback runs as it did in a handshake,
+ * which tls has */
+static int StandaloneCalls(const Certs* certs, uint32_t flags,
+    const Verify* tls)
+{
+    Verify v = *tls;
+
+    v.calls = 0;
+    v.same = 1;
+    memset(v.depth, 0, sizeof(v.depth));
+    memset(v.flags, 0, sizeof(v.flags));
+    return StandaloneSame(certs, NULL, flags, VerifyCb, &v) &&
+        v.calls == tls->calls && v.same == tls->same &&
+        memcmp(v.depth, tls->depth, sizeof(v.depth)) == 0 &&
+        memcmp(v.flags, tls->flags, sizeof(v.flags)) == 0;
 }
 
 /* The callback ran n times, from depth n - 1 down to 0 */
@@ -7658,7 +7701,8 @@ static int CrlChain(const char* rootCrl, int int2BadSig, int depth,
         VerifyPeers(MBEDTLS_SSL_VERIFY_REQUIRED, &certs, NULL, &v) &&
         Handshake(&s) ==
             ((flag == 0) ? 0 : MBEDTLS_ERR_X509_CERT_VERIFY_FAILED) &&
-        TopDown(&v, 4) && mbedtls_ssl_get_verify_result(&cli.ssl) == flag;
+        TopDown(&v, 4) && mbedtls_ssl_get_verify_result(&cli.ssl) == flag &&
+        StandaloneCalls(&certs, flag, &v);
     for (i = 0; ok && i < 4; i++) {
         ok = v.flags[i] == ((i == 3 - depth) ? flag : 0);
     }
@@ -7779,7 +7823,8 @@ static int VerifyPath(mbedtls_x509_crt* cas, int caAt, mbedtls_x509_crl* crls,
     ok = mbedtls_pk_parse_keyfile(&ownKey, keyFile, NULL) == 0 &&
         VerifyPeers(MBEDTLS_SSL_VERIFY_REQUIRED, &certs, NULL, &v) &&
         Handshake(&s) == want && TopDown(&v, calls) && v.same &&
-        mbedtls_ssl_get_verify_result(&cli.ssl) == flags;
+        mbedtls_ssl_get_verify_result(&cli.ssl) == flags &&
+        StandaloneCalls(&certs, flags, &v);
     PeerFree(&cli);
     PeerFree(&srv);
     mbedtls_pk_free(&ownKey);

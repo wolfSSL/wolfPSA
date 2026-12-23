@@ -147,8 +147,8 @@ typedef struct mbedtls_x509_crt {
 /* The bit of an MBEDTLS_MD_*, MBEDTLS_PK_* or MBEDTLS_ECP_DP_* id */
 #define MBEDTLS_X509_ID_FLAG(id) (UINT32_C(1) << ((id) - 1))
 
-/* As in Mbed TLS, with ML-DSA as allowed_pks id 24. Ed25519 and Ed448 keys
- * and signatures pass any profile. */
+/* As in Mbed TLS. Add MBEDTLS_X509_ID_FLAG(24) to allowed_pks for ML-DSA.
+ * Ed25519 and Ed448 are always allowed. */
 typedef struct mbedtls_x509_crt_profile {
     uint32_t allowed_mds;
     uint32_t allowed_pks;
@@ -179,6 +179,14 @@ int mbedtls_x509_crt_check_key_usage(const mbedtls_x509_crt* crt,
     unsigned int usage);
 int mbedtls_x509_crt_check_extended_key_usage(const mbedtls_x509_crt* crt,
     const char* usage_oid, size_t usage_len);
+int mbedtls_x509_crt_verify(mbedtls_x509_crt* crt,
+    mbedtls_x509_crt* trust_ca, mbedtls_x509_crl* ca_crl, const char* cn,
+    uint32_t* flags, int (*f_vrfy)(void*, mbedtls_x509_crt*, int, uint32_t*),
+    void* p_vrfy);
+int mbedtls_x509_crt_verify_with_profile(mbedtls_x509_crt* crt,
+    mbedtls_x509_crt* trust_ca, mbedtls_x509_crl* ca_crl,
+    const mbedtls_x509_crt_profile* profile, const char* cn, uint32_t* flags,
+    int (*f_vrfy)(void*, mbedtls_x509_crt*, int, uint32_t*), void* p_vrfy);
 #if defined(MBEDTLS_X509_CRL_PARSE_C)
 int mbedtls_x509_crt_is_revoked(const mbedtls_x509_crt* crt,
     const mbedtls_x509_crl* crl);

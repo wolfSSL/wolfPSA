@@ -2010,29 +2010,18 @@ void mbedtls_ssl_free(mbedtls_ssl_context* ssl)
 static int MbedIpText(const char* host, char* text, size_t sz)
 {
     byte ip[16];
+    const size_t ipLen = mbedtls_x509_crt_parse_cn_inet_pton(host, ip);
     int len = 0;
+    int i;
 
-    (void)host;
-    (void)text;
-    (void)sz;
-    (void)ip;
-#ifdef AF_INET
-    if (XINET_PTON(AF_INET, host, ip) == 1) {
+    if (ipLen == 4) {
         len = XSNPRINTF(text, sz, "%u.%u.%u.%u", (unsigned)ip[0],
             (unsigned)ip[1], (unsigned)ip[2], (unsigned)ip[3]);
     }
-#endif /* AF_INET */
-#ifdef AF_INET6
-    if (len == 0 && XINET_PTON(AF_INET6, host, ip) == 1) {
-        int i;
-
-        for (i = 0; i < 8; i++) {
-            len += XSNPRINTF(text + len, sz - (size_t)len, "%02X%02X%s",
-                (unsigned)ip[2 * i], (unsigned)ip[2 * i + 1],
-                (i < 7) ? ":" : "");
-        }
+    for (i = 0; ipLen == 16 && i < 8; i++) {
+        len += XSNPRINTF(text + len, sz - (size_t)len, "%02X%02X%s",
+            (unsigned)ip[2 * i], (unsigned)ip[2 * i + 1], (i < 7) ? ":" : "");
     }
-#endif /* AF_INET6 */
     return len;
 }
 

@@ -36,6 +36,7 @@
 #include <wolfssl/wolfcrypt/asn.h>
 #include <wolfssl/wolfcrypt/error-crypt.h>
 #include <wolfssl/wolfcrypt/logging.h>
+#include <wolfssl/wolfio.h>
 #include <wolfpsa/psa_engine.h>
 #include <mbedtls/ecp.h>
 #include <mbedtls/oid.h>
@@ -1148,6 +1149,20 @@ static int MbedSigParse(unsigned char* der, word32* idx, word32 end,
     return 0;
 }
 
+/* Whether the len bytes at a and b differ only in letter case */
+static int MbedCaseSame(const byte* a, const byte* b, size_t len)
+{
+    size_t i;
+    int same = 1;
+
+    for (i = 0; same && i < len; i++) {
+        /* 0x20 apart, and a letter */
+        same = a[i] == b[i] || ((a[i] ^ b[i]) == 0x20 &&
+            (a[i] | 0x20) >= 'a' && (a[i] | 0x20) <= 'z');
+    }
+    return same;
+}
+
 /* As Mbed TLS: the same, or UTF8String or PrintableString values that differ
  * only in letter case */
 static int MbedValueSame(const mbedtls_x509_buf* a, const mbedtls_x509_buf* b)
@@ -1155,7 +1170,6 @@ static int MbedValueSame(const mbedtls_x509_buf* a, const mbedtls_x509_buf* b)
     static const byte text[] = {
         MBEDTLS_ASN1_UTF8_STRING, MBEDTLS_ASN1_PRINTABLE_STRING
     };
-    size_t i;
     int same;
 
     if (a->len != b->len) {
@@ -1164,11 +1178,7 @@ static int MbedValueSame(const mbedtls_x509_buf* a, const mbedtls_x509_buf* b)
     same = a->tag == b->tag && XMEMCMP(a->p, b->p, a->len) == 0;
     if (!same && MbedByteIn((byte)a->tag, text, sizeof(text)) &&
             MbedByteIn((byte)b->tag, text, sizeof(text))) {
-        for (i = 0, same = 1; same && i < a->len; i++) {
-            /* 0x20 apart, and a letter */
-            same = a->p[i] == b->p[i] || ((a->p[i] ^ b->p[i]) == 0x20 &&
-                (a->p[i] | 0x20) >= 'a' && (a->p[i] | 0x20) <= 'z');
-        }
+        same = MbedCaseSame(a->p, b->p, a->len);
     }
     return same;
 }
@@ -1251,34 +1261,53 @@ static int MbedMaySign(const mbedtls_x509_crt* crt, int fromList)
             MBEDTLS_X509_KU_KEY_CERT_SIGN) == 0);
 }
 
-/* Finds crt's issuer by name and key, else by name in the chain sent */
-static int MbedIssuerFind(const mbedtls_x509_crt* crt, mbedtls_x509_crt* list,
-    const byte* loaded, int count, mbedtls_x509_crt** issuer, int* pos,
-    int* good)
+/* As Mbed TLS: BADCERT_EXPIRED and BADCERT_FUTURE */
+static uint32_t MbedDateFlags(const mbedtls_x509_crt* crt)
 {
+    return (mbedtls_x509_time_is_past(&crt->valid_to) ?
+        MBEDTLS_X509_BADCERT_EXPIRED : 0) |
+        (mbedtls_x509_time_is_future(&crt->valid_from) ?
+        MBEDTLS_X509_BADCERT_FUTURE : 0);
+}
+
+/* Finds crt's issuer in count certificates of list by name, CA bits and path
+ * length, pathCnt below it. From the CA list it needs the key, and in the
+ * chain sent the first by name is kept if none signed it. As Mbed TLS, one
+ * in date is preferred. */
+static int MbedIssuerFind(const mbedtls_x509_crt* crt, mbedtls_x509_crt* list,
+    const byte* loaded, int count, int fromList, int pathCnt,
+    mbedtls_x509_crt** issuer, int* pos, int* good)
+{
+    int best = -1;
+    int rank;
+    int sig = 0;
     int i;
     int ret = 0;
 
     *issuer = NULL;
     *good = 0;
-    for (i = 0; ret == 0 && !*good && list != NULL && i < count;
+    for (i = 0; ret == 0 && best < 3 && list != NULL && i < count;
             list = list->next, i++) {
-        /* loaded is NULL for the chain sent */
+        /* max_pathlen is one more than pathLenConstraint, 0 for none */
         if ((loaded != NULL && !loaded[i]) ||
                 !MbedNameSame(&crt->issuer, &list->subject) ||
-                !MbedMaySign(list, loaded != NULL)) {
+                !MbedMaySign(list, fromList) ||
+                (list->max_pathlen > 0 && list->max_pathlen < 1 + pathCnt)) {
             continue;
         }
-        ret = MbedSigned(&crt->raw, &crt->tbs, list, good);
-        if (*good || (loaded == NULL && *issuer == NULL)) {
+        ret = MbedSigned(&crt->raw, &crt->tbs, list, &sig);
+        rank = sig * 2 + (MbedDateFlags(list) == 0);
+        if ((sig || !fromList) && rank > best) {
+            best = rank;
             *issuer = list;
             *pos = i;
+            *good = sig;
         }
     }
     return ret;
 }
 
-/* As Mbed TLS: whether crt is self-issued and a CA loaded from the list */
+/* As Mbed TLS: whether crt is self-issued and a CA in cas that may be used */
 static int MbedLocallyTrusted(const mbedtls_x509_crt* crt,
     const mbedtls_x509_crt* cas, const byte* loaded, int count)
 {
@@ -1288,7 +1317,7 @@ static int MbedLocallyTrusted(const mbedtls_x509_crt* crt,
         return 0;
     }
     for (i = 0; cas != NULL && i < count; cas = cas->next, i++) {
-        if (loaded[i] && cas->raw.len == crt->raw.len &&
+        if ((loaded == NULL || loaded[i]) && cas->raw.len == crt->raw.len &&
                 XMEMCMP(cas->raw.p, crt->raw.p, crt->raw.len) == 0) {
             return 1;
         }
@@ -1296,50 +1325,63 @@ static int MbedLocallyTrusted(const mbedtls_x509_crt* crt,
     return 0;
 }
 
-/* A certificate of a path, and its position in the chain */
+/* A certificate of a path, its position in the chain, and whether the next
+ * one up signed it */
 typedef struct {
     mbedtls_x509_crt* crt;
     int at;
+    int good;
 } MbedPathCert;
 
-/* Finds the path from chain's first certificate to a CA marked in loaded, by
- * name and signature. Each issuer needs the CA bit and, with key usage,
- * keyCertSign, but v1 and v2 issuers in cas need neither. path has room for
- * chainLen. *ca is NULL for none, and also when the first is self-issued and
- * loaded in cas, with or without the CA bit. */
-static int MbedCertPath(mbedtls_x509_crt* chain, int chainLen,
-    mbedtls_x509_crt* cas, const byte* loaded, int caCount,
-    MbedPathCert* path, int* len, mbedtls_x509_crt** ca, int* trusted)
+/* Finds the path from the first certificate of the chain to a CA of cas, by
+ * name and signature, as Mbed TLS does. Each issuer needs the CA bit and,
+ * with key usage, keyCertSign, but v1 and v2 issuers in cas need neither.
+ * path has room for chainLen. *ca is NULL for none, and also when the first
+ * is self-issued and in cas, with or without the CA bit. *anchored is set
+ * for both. */
+static int MbedCertPath(const MbedVerifyArgs* args, MbedPathCert* path,
+    int* len, mbedtls_x509_crt** ca, int* anchored)
 {
-    mbedtls_x509_crt* crt = chain;
+    mbedtls_x509_crt* crt = args->chain;
     mbedtls_x509_crt* issuer;
     int at = 0;
     int pos = 0;
-    int good;
-    int signedAll = 1;
+    int good = 0;
+    int selfCnt = 0;
     int ret = 0;
 
     *ca = NULL;
     *len = 0;
-    *trusted = MbedLocallyTrusted(chain, cas, loaded, caCount);
+    *anchored = MbedLocallyTrusted(crt, args->cas, args->loaded,
+        args->caCount);
     while (ret == 0 && crt != NULL) {
         path[*len].crt = crt;
         path[*len].at = at;
+        path[*len].good = 1;
         (*len)++;
         issuer = NULL;
-        if (!*trusted) {
-            ret = MbedIssuerFind(crt, cas, loaded, caCount, ca, &pos, &good);
-            *trusted = *ca != NULL;
+        if (!*anchored) {
+            ret = MbedIssuerFind(crt, args->cas, args->loaded, args->caCount,
+                1, *len - 1 - selfCnt, ca, &pos, &good);
+            *anchored = *ca != NULL;
         }
-        if (ret == 0 && !*trusted) {
-            ret = MbedIssuerFind(crt, crt->next, NULL, chainLen - at - 1,
-                &issuer, &pos, &good);
-            signedAll &= issuer == NULL || good;
+        if (ret == 0 && !*anchored) {
+            ret = MbedIssuerFind(crt, crt->next, NULL, args->chainLen - at - 1,
+                0, *len - 1 - selfCnt, &issuer, &pos, &good);
+            path[*len - 1].good = issuer == NULL || good;
             at += pos + 1;
+        }
+        /* As Mbed TLS: self-issued intermediates do not count for path
+         * length, and at most MBEDTLS_X509_MAX_INTERMEDIATE_CA of the chain */
+        if (*len > 1 && MbedNameSame(&crt->issuer, &crt->subject)) {
+            selfCnt++;
+        }
+        if (ret == 0 && issuer != NULL &&
+                *len > MBEDTLS_X509_MAX_INTERMEDIATE_CA) {
+            ret = MBEDTLS_ERR_X509_FATAL_ERROR;
         }
         crt = issuer;
     }
-    *trusted = *trusted && signedAll;
     return ret;
 }
 
@@ -2047,6 +2089,135 @@ static int MbedCrlFlags(const mbedtls_x509_crt* crt,
 }
 #endif /* MBEDTLS_X509_CRL_PARSE_C */
 
+/* As Mbed TLS: an IPv6 address if cn has a colon, else IPv4 */
+size_t mbedtls_x509_crt_parse_cn_inet_pton(const char* cn, void* dst)
+{
+    const int v6 = XSTRSTR(cn, ":") != NULL;
+    size_t len = 0;
+
+    (void)v6;
+    (void)dst;
+#ifdef AF_INET
+    if (!v6 && XINET_PTON(AF_INET, cn, dst) == 1) {
+        len = 4;
+    }
+#endif /* AF_INET */
+#ifdef AF_INET6
+    if (v6 && XINET_PTON(AF_INET6, cn, dst) == 1) {
+        len = 16;
+    }
+#endif /* AF_INET6 */
+    return len;
+}
+
+/* Whether the len bytes at s are letters, digits, bytes of extra and, with
+ * high, those from 0x80. Not when len is 0. */
+static int MbedCharsIn(const char* s, size_t len, const char* extra, int high)
+{
+    size_t i;
+    int in = len > 0;
+
+    for (i = 0; in && i < len; i++) {
+        const byte c = (byte)s[i];
+
+        in = ((c | 0x20) >= 'a' && (c | 0x20) <= 'z') ||
+            (c >= '0' && c <= '9') || (high && c >= 0x80) ||
+            MbedByteIn(c, (const byte*)extra, XSTRLEN(extra));
+    }
+    return in;
+}
+
+/* As Mbed TLS: whether the DNS name is cn, of len bytes, but for letter
+ * case, or "*." and all of cn after its first label */
+static int MbedDnsSame(const mbedtls_x509_buf* name, const char* cn,
+    size_t len)
+{
+    const char* dot = XSTRSTR(cn, ".");
+
+    if (name->len == len && MbedCaseSame(name->p, (const byte*)cn, len)) {
+        return 1;
+    }
+    return name->len >= 3 && name->p[0] == '*' && name->p[1] == '.' &&
+        dot != NULL && dot != cn && (size_t)(cn + len - dot) == name->len - 1 &&
+        MbedCaseSame(name->p + 1, (const byte*)dot, name->len - 1);
+}
+
+/* As Mbed TLS: whether a SAN of type matches cn, of len bytes: DNS names by
+ * MbedDnsSame(), IP addresses and URIs exactly */
+static int MbedSanSame(const mbedtls_x509_sequence* san, int type,
+    const char* cn, size_t len)
+{
+    for (; san != NULL; san = san->next) {
+        if ((san->buf.tag & MBEDTLS_ASN1_TAG_VALUE_MASK) != type) {
+            continue;
+        }
+        if ((type == MBEDTLS_X509_SAN_DNS_NAME) ?
+                MbedDnsSame(&san->buf, cn, len) :
+                (san->buf.len == len && XMEMCMP(san->buf.p, cn, len) == 0)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* As Mbed TLS: CN_MISMATCH unless cn, as an IP address, URI or DNS name,
+ * matches a SAN of its type or, without SANs, a CN of the subject */
+static uint32_t MbedNameFlags(const mbedtls_x509_crt* crt, const char* cn)
+{
+    uint32_t ip[4];
+    const char* colon = XSTRSTR(cn, ":");
+    const size_t ipLen = mbedtls_x509_crt_parse_cn_inet_pton(cn, ip);
+    const mbedtls_x509_name* name;
+    size_t len = XSTRLEN(cn);
+    int type = MBEDTLS_X509_SAN_NONE;
+    int same = 0;
+
+    if (ipLen != 0) {
+        type = MBEDTLS_X509_SAN_IP_ADDRESS;
+    }
+    else if (colon != NULL && MbedCharsIn(cn, (size_t)(colon - cn), "+-.",
+            0)) {
+        type = MBEDTLS_X509_SAN_UNIFORM_RESOURCE_IDENTIFIER;
+    }
+    else if (MbedCharsIn(cn, len, "-.", 0)) {
+        type = MBEDTLS_X509_SAN_DNS_NAME;
+    }
+
+    if (crt->ext_types & MBEDTLS_X509_EXT_SUBJECT_ALT_NAME) {
+        if (type == MBEDTLS_X509_SAN_IP_ADDRESS) {
+            cn = (const char*)ip;
+            len = ipLen;
+        }
+        same = MbedSanSame(&crt->subject_alt_names, type, cn, len);
+    }
+    else if (type == MBEDTLS_X509_SAN_DNS_NAME ||
+            type == MBEDTLS_X509_SAN_NONE) {
+        for (name = &crt->subject; !same && name != NULL; name = name->next) {
+            same = MbedOidIs(&name->oid, MBED_OID(MBEDTLS_OID_AT_CN)) &&
+                ((MbedCharsIn(cn, len, "-._", 1) &&
+                MbedDnsSame(&name->val, cn, len)) ||
+                (name->val.len == len && XMEMCMP(name->val.p, cn, len) == 0));
+        }
+    }
+    return same ? 0 : MBEDTLS_X509_BADCERT_CN_MISMATCH;
+}
+
+/* The flags Mbed TLS finds itself for a certificate of the path: dates, the
+ * signature and, for the first, the name */
+static uint32_t MbedOwnFlags(const MbedVerifyArgs* args,
+    const MbedPathCert* cert, int depth)
+{
+    uint32_t flags = MbedDateFlags(cert->crt);
+
+    if (!cert->good) {
+        flags |= MBEDTLS_X509_BADCERT_NOT_TRUSTED;
+    }
+    if (depth == 0 && args->cn != NULL) {
+        flags |= MbedNameFlags(cert->crt, args->cn);
+    }
+    return flags;
+}
+
 int MbedCrtVerify(const MbedVerifyArgs* args, uint32_t* flags)
 {
     const uint32_t* found = args->found;
@@ -2056,7 +2227,8 @@ int MbedCrtVerify(const MbedVerifyArgs* args, uint32_t* flags)
     mbedtls_x509_crt* crt;
     uint32_t pathFlags = 0;
     uint32_t crtFlags = 0;
-    int trusted = 0;
+    int anchored = 0;
+    int signedAll = 1;
     int untrusted;
     int len = 0;
     int depth;
@@ -2066,27 +2238,31 @@ int MbedCrtVerify(const MbedVerifyArgs* args, uint32_t* flags)
     path = (MbedPathCert*)XMALLOC((size_t)args->chainLen * sizeof(*path),
         NULL, DYNAMIC_TYPE_TMP_BUFFER);
     ret = (path == NULL) ? MBEDTLS_ERR_X509_ALLOC_FAILED :
-        MbedCertPath(args->chain, args->chainLen, args->cas, args->loaded,
-            args->caCount, path, &len, &ca, &trusted);
+        MbedCertPath(args, path, &len, &ca, &anchored);
     for (i = 0; ret == 0 && i < len; i++) {
-        pathFlags |= found[path[i].at];
+        pathFlags |= (found != NULL) ? found[path[i].at] : 0;
+        signedAll &= path[i].good;
     }
     /* wolfSSL also trusts CAs kept from earlier handshakes, Mbed TLS does not.
-     * Nothing to add if the path is already flagged as not trusted. */
-    untrusted = !trusted &&
-        (pathFlags & MBEDTLS_X509_BADCERT_NOT_TRUSTED) == 0;
-    if (ret == 0 && ca != NULL && args->f_vrfy != NULL) {
-        ret = args->f_vrfy(args->p_vrfy, ca, len, &crtFlags);
+     * Nothing to add if wolfSSL already flagged the path as not trusted. */
+    untrusted = (found == NULL) ? !anchored : (!(anchored && signedAll) &&
+        (pathFlags & MBEDTLS_X509_BADCERT_NOT_TRUSTED) == 0);
+    if (ret == 0 && ca != NULL) {
+        crtFlags = MbedDateFlags(ca);
+        if (args->f_vrfy != NULL) {
+            ret = args->f_vrfy(args->p_vrfy, ca, len, &crtFlags);
+        }
     }
     *flags = crtFlags;
 
     for (depth = len - 1, parent = ca; ret == 0 && depth >= 0; depth--) {
         crt = path[depth].crt;
+        crtFlags = (found != NULL) ? found[path[depth].at] :
+            MbedOwnFlags(args, &path[depth], depth);
         /* As Mbed TLS: the signature of each one and the key that made it,
          * and the first one's own key */
-        crtFlags = found[path[depth].at] |
-            MbedSigFlags(args->profile, &crt->raw, &crt->tbs,
-                MBEDTLS_X509_BADCERT_BAD_MD, MBEDTLS_X509_BADCERT_BAD_PK) |
+        crtFlags |= MbedSigFlags(args->profile, &crt->raw, &crt->tbs,
+            MBEDTLS_X509_BADCERT_BAD_MD, MBEDTLS_X509_BADCERT_BAD_PK) |
             (MbedKeyFlags(args->profile, parent) &
                 MBEDTLS_X509_BADCERT_BAD_KEY);
         if (depth == 0) {
@@ -2111,6 +2287,58 @@ int MbedCrtVerify(const MbedVerifyArgs* args, uint32_t* flags)
     /* As in Mbed TLS, so it does not read as a failed verify */
     return (ret == MBEDTLS_ERR_X509_CERT_VERIFY_FAILED) ?
         MBEDTLS_ERR_X509_FATAL_ERROR : ret;
+}
+
+int mbedtls_x509_crt_verify_with_profile(mbedtls_x509_crt* crt,
+    mbedtls_x509_crt* trust_ca, mbedtls_x509_crl* ca_crl,
+    const mbedtls_x509_crt_profile* profile, const char* cn, uint32_t* flags,
+    int (*f_vrfy)(void*, mbedtls_x509_crt*, int, uint32_t*), void* p_vrfy)
+{
+    const mbedtls_x509_crt* cur;
+    MbedVerifyArgs args;
+    int ret = 0;
+
+    WOLFSSL_ENTER("mbedtls_x509_crt_verify_with_profile");
+
+    if (flags == NULL) {
+        return MBEDTLS_ERR_X509_BAD_INPUT_DATA;
+    }
+    XMEMSET(&args, 0, sizeof(args));
+    args.chain = crt;
+    args.cas = trust_ca;
+    args.crls = ca_crl;
+    args.profile = profile;
+    args.cn = cn;
+    args.f_vrfy = f_vrfy;
+    args.p_vrfy = p_vrfy;
+    for (cur = crt; cur != NULL; cur = cur->next) {
+        args.chainLen++;
+    }
+    for (cur = trust_ca; cur != NULL; cur = cur->next) {
+        args.caCount++;
+    }
+    if (profile == NULL || crt == NULL || crt->raw.p == NULL) {
+        ret = MBEDTLS_ERR_X509_BAD_INPUT_DATA;
+    }
+    if (ret == 0) {
+        ret = MbedCrtVerify(&args, flags);
+    }
+    if (ret != 0) {
+        *flags = (uint32_t)-1;
+    }
+    else if (*flags != 0) {
+        ret = MBEDTLS_ERR_X509_CERT_VERIFY_FAILED;
+    }
+    return ret;
+}
+
+int mbedtls_x509_crt_verify(mbedtls_x509_crt* crt,
+    mbedtls_x509_crt* trust_ca, mbedtls_x509_crl* ca_crl, const char* cn,
+    uint32_t* flags, int (*f_vrfy)(void*, mbedtls_x509_crt*, int, uint32_t*),
+    void* p_vrfy)
+{
+    return mbedtls_x509_crt_verify_with_profile(crt, trust_ca, ca_crl,
+        &mbedtls_x509_crt_profile_default, cn, flags, f_vrfy, p_vrfy);
 }
 
 /* Moves p and n past what XSNPRINTF wrote, as MBEDTLS_X509_SAFE_SNPRINTF */

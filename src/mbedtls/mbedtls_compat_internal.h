@@ -100,20 +100,22 @@ typedef struct {
     struct mbedtls_x509_crt* chain; /* the first one is verified */
     int chainLen;
     struct mbedtls_x509_crt* cas;
-    const byte* loaded; /* per CA of cas, whether it may be used */
-    int caCount; /* of loaded */
+    const byte* loaded; /* per CA of cas, whether it may be used, or NULL */
+    int caCount;
     const struct mbedtls_x509_crl* crls;
     const struct mbedtls_x509_crt_profile* profile;
     const uint32_t* found; /* flags already found, per certificate of chain */
+    const char* cn; /* the name to check when found is NULL, or NULL */
     int (*f_vrfy)(void*, struct mbedtls_x509_crt*, int, uint32_t*);
     void* p_vrfy;
 } MbedVerifyArgs;
 
 /* As Mbed TLS: finds the path from the first certificate of chain to a CA in
  * cas, and calls f_vrfy for each certificate on it from the top down, the CA
- * from cas first. To the flags found it adds the profile's for the
- * signatures and keys, those of the CRLs, and NOT_TRUSTED at the top of a
- * path to no CA. Sets *flags to the flags of all. */
+ * from cas first. To the flags found, or without them its own for the dates,
+ * signatures and cn, it adds the profile's for the signatures and keys,
+ * those of the CRLs, and NOT_TRUSTED at the top of a path to no CA. Sets
+ * *flags to the flags of all. */
 WOLFSSL_LOCAL int MbedCrtVerify(const MbedVerifyArgs* args, uint32_t* flags);
 
 /* Not in the public headers, as in Mbed TLS: applications declare them */
