@@ -438,8 +438,8 @@ TLS:
 - In TLS 1.2, a server takes a group of both lists by its size, not by the
   order of its list. When there is none, it returns
   `MBEDTLS_ERR_SSL_HANDSHAKE_FAILURE`, as Mbed TLS does, but sends no alert.
-  A client takes any group the build has from the server, also one it did
-  not offer.
+  A client returns `MBEDTLS_ERR_SSL_ILLEGAL_PARAMETER` for a server's group
+  not in its list, as Mbed TLS does, and also sends no alert.
 - A second `mbedtls_ssl_conf_own_cert` replaces the first. Mbed TLS keeps
   both and picks one for each handshake.
 - A host name that wolfSSL does not take as a DNS name, such as `my_host`,

@@ -586,17 +586,22 @@ static int HostRefused(void)
     return ok;
 }
 
-static int PipeHas(const Pipe* p, const char* s)
+/* The offset of s in p, -1 when it has none */
+static int PipeFind(const Pipe* p, const void* s, size_t len)
 {
-    size_t len = strlen(s);
     size_t i;
 
     for (i = 0; i + len <= p->len; i++) {
         if (memcmp(p->buf + i, s, len) == 0) {
-            return 1;
+            return (int)i;
         }
     }
-    return 0;
+    return -1;
+}
+
+static int PipeHas(const Pipe* p, const char* s)
+{
+    return PipeFind(p, s, strlen(s)) >= 0;
 }
 
 /* RFC 6066 has no IP addresses in server_name */
@@ -3916,6 +3921,13 @@ static const uint16_t groups384Then256[] = { P384, P256, GROUPS_END };
 static const uint16_t groupsUnknown[] = {
     MBEDTLS_SSL_IANA_TLS_GROUP_FFDHE2048, 0xFFFF, P384, GROUPS_END
 };
+/* TLS 1.3: the client's default key share is not P-384 */
+#ifdef WOLFSSL_KEY_SHARE_DEFAULT_GROUP
+    #define DEFAULT_SHARE_NOT_P384 \
+        (WOLFSSL_KEY_SHARE_DEFAULT_GROUP != WOLFSSL_ECC_SECP384R1)
+#else
+    #define DEFAULT_SHARE_NOT_P384 1
+#endif /* WOLFSSL_KEY_SHARE_DEFAULT_GROUP */
 
 /* The group each pair of lists gives, NULL for none in common */
 static const struct {
@@ -3925,7 +3937,7 @@ static const struct {
     int retry; /* TLS 1.3: the client's first key share is not it */
 } groupCases[] = {
     { groupsP384, NULL, "SECP384R1", 0 },
-    { NULL, groupsP384, "SECP384R1", 1 },
+    { NULL, groupsP384, "SECP384R1", DEFAULT_SHARE_NOT_P384 },
     { groupsP256, groupsP384, NULL, 0 },
     { groups384Then256, groupsP384, "SECP384R1", 0 },
     { groups384Then256, groupsP256, "SECP256R1", 1 },
@@ -3986,6 +3998,37 @@ static int Groups(mbedtls_ssl_protocol_version version)
 static int GroupsTls12(void)
 {
     return Groups(MBEDTLS_SSL_VERSION_TLS1_2);
+}
+
+/* The server takes P-256 from a ClientHello changed to offer it. The client
+ * sends nothing more. */
+static int GroupNotOffered(void)
+{
+    /* supported_groups with P-384 only */
+    static const unsigned char offer[] = {
+        0x00, 0x0a, 0x00, 0x04, 0x00, 0x02, 0x00, (unsigned char)P384
+    };
+    int at = -1;
+    int ok = PeersVersion(MBEDTLS_SSL_VERSION_TLS1_2);
+
+    if (ok) {
+        mbedtls_ssl_conf_groups(&cli.conf, groupsP384);
+        ok = mbedtls_ssl_handshake(&cli.ssl) == MBEDTLS_ERR_SSL_WANT_READ;
+    }
+    if (ok) {
+        at = PipeFind(&toServer, offer, sizeof(offer));
+        ok = at >= 0;
+    }
+    if (ok) {
+        toServer.buf[at + sizeof(offer) - 1] = (unsigned char)P256;
+        ok = mbedtls_ssl_handshake(&srv.ssl) == MBEDTLS_ERR_SSL_WANT_READ &&
+            mbedtls_ssl_handshake(&cli.ssl) ==
+                MBEDTLS_ERR_SSL_ILLEGAL_PARAMETER &&
+            toServer.len == 0;
+    }
+    PeerFree(&cli);
+    PeerFree(&srv);
+    return ok;
 }
 #endif /* MBEDTLS_SSL_PROTO_TLS1_2 */
 
@@ -9322,6 +9365,7 @@ static const struct {
 #if defined(PSA_WANT_ECC_SECP_R1_256) && defined(PSA_WANT_ECC_SECP_R1_384)
 #ifdef MBEDTLS_SSL_PROTO_TLS1_2
     { "groups, TLS 1.2", GroupsTls12 },
+    { "group the client did not offer, TLS 1.2", GroupNotOffered },
 #endif /* MBEDTLS_SSL_PROTO_TLS1_2 */
 #ifdef MBEDTLS_SSL_PROTO_TLS1_3
     { "groups, TLS 1.3", GroupsTls13 },

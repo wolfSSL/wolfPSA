@@ -334,6 +334,42 @@ static int MbedHelloTooLong(const WOLFSSL* ssl, const byte* buf, int sz)
     return HANDSHAKE_HEADER_SZ + len > MBEDTLS_SSL_OUT_CONTENT_LEN;
 }
 
+/* As in Mbed TLS, a TLS 1.2 client with a group list refuses a server's
+ * ECDHE group not in it. wolfSSL takes any group the build has. */
+static int MbedGroupRefused(const mbedtls_ssl_context* s)
+{
+    int refused = 0;
+#if defined(MBEDTLS_SSL_CLI_C) && defined(MBEDTLS_SSL_PROTO_TLS1_2) && \
+    defined(HAVE_SUPPORTED_CURVES)
+    WOLFSSL* ssl = s->ssl;
+    word16 group = 0;
+
+#ifdef HAVE_ECC
+    group = GetCurveByOID((int)ssl->ecdhCurveOID);
+#endif /* HAVE_ECC */
+#ifdef HAVE_CURVE25519
+    if (ssl->ecdhCurveOID == ECC_X25519_OID) {
+        group = WOLFSSL_ECC_X25519;
+    }
+#endif /* HAVE_CURVE25519 */
+#ifdef HAVE_CURVE448
+    if (ssl->ecdhCurveOID == ECC_X448_OID) {
+        group = WOLFSSL_ECC_X448;
+    }
+#endif /* HAVE_CURVE448 */
+    refused = s->conf->group_list != NULL &&
+        ssl->options.side == WOLFSSL_CLIENT_END &&
+        ssl->options.serverState == SERVER_HELLODONE_COMPLETE &&
+        (ssl->specs.kea == ecc_diffie_hellman_kea ||
+         ssl->specs.kea == ecdhe_psk_kea) &&
+        !TLSX_SupportedCurve_IsSupported(ssl, group);
+#endif /* MBEDTLS_SSL_CLI_C && MBEDTLS_SSL_PROTO_TLS1_2 &&
+        * HAVE_SUPPORTED_CURVES */
+
+    (void)s;
+    return refused;
+}
+
 /* Drops a server's session not yet cached */
 static void MbedCacheDrop(mbedtls_ssl_context* ssl)
 {
@@ -397,6 +433,9 @@ static int MbedSendCb(WOLFSSL* ssl, char* buf, int sz, void* ctx)
     /* As in Mbed TLS, none of it is sent */
     if (MbedHelloTooLong(ssl, (const byte*)buf, sz)) {
         ret = MBEDTLS_ERR_SSL_BUFFER_TOO_SMALL;
+    }
+    else if (MbedGroupRefused(s)) {
+        ret = MBEDTLS_ERR_SSL_ILLEGAL_PARAMETER;
     }
     else if (s->f_send != NULL) {
         ret = s->f_send(s->p_bio, (const unsigned char*)buf, (size_t)sz);
