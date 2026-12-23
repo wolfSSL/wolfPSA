@@ -1937,6 +1937,43 @@ static int InetPtonCase(const char* name, char* line)
     return fails;
 }
 
+/* IPv6 forms not in Mbed TLS's cases. "::" may be one group, as inet_pton()
+ * allows. */
+static int InetPtonForms(void)
+{
+    static const struct {
+        const char* text;
+        const char* hex; /* empty when not an address */
+    } forms[] = {
+        { "1::", "00010000000000000000000000000000" },
+        { "ABCD::1", "ABCD0000000000000000000000000001" },
+        { "1:2:3:4:5:6::7", "00010002000300040005000600000007" },
+        { "1:2:3:4:5:6:1.2.3.4", "00010002000300040005000601020304" },
+        { "::1.2.3.4", "00000000000000000000000001020304" },
+        { "1:2:3:4:5:6:7::8", "" },
+        { "1:2:3:4:5:6::1.2.3.4", "" },
+        { "1::2::3", "" }
+    };
+    unsigned char want[16];
+    uint32_t addr[4];
+    size_t len;
+    size_t i;
+    int fails = 0;
+
+    for (i = 0; i < sizeof(forms) / sizeof(forms[0]); i++) {
+        len = mbedtls_x509_crt_parse_cn_inet_pton(forms[i].text, addr);
+        if (len != FromHex(forms[i].hex, want, sizeof(want)) ||
+                memcmp(want, addr, len) != 0) {
+            printf("FAIL: inet_pton of %s\n", forms[i].text);
+            fails++;
+        }
+    }
+    if (fails == 0) {
+        printf("PASS: inet_pton forms\n");
+    }
+    return fails;
+}
+
 /* wolfSSL's chains for path length, in place of those Mbed TLS's cases
  * have with CA:TRUE as 01 */
 static int PathLength(void)
@@ -2100,7 +2137,7 @@ static int VerifyData(void)
         NULL);
     fails += DataCases("mbedtls_x509_crt_verify_max:", VerifyMaxCase, NULL);
     fails += DataCases("x509_crt_parse_cn_inet_pton:", InetPtonCase, NULL);
-    return fails + PathLength() + VerifyApi();
+    return fails + InetPtonForms() + PathLength() + VerifyApi();
 }
 
 /* Subject alternative names not in Mbed TLS's x509_cert_info cases */

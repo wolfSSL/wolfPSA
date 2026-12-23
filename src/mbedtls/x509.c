@@ -36,7 +36,11 @@
 #include <wolfssl/wolfcrypt/asn.h>
 #include <wolfssl/wolfcrypt/error-crypt.h>
 #include <wolfssl/wolfcrypt/logging.h>
-#include <wolfssl/wolfio.h>
+#include <wolfssl/wolfcrypt/misc.h>
+#ifndef NO_INLINE
+    #define WOLFSSL_MISC_INCLUDED
+    #include <wolfcrypt/src/misc.c>
+#endif /* !NO_INLINE */
 #include <wolfpsa/psa_engine.h>
 #include <mbedtls/ecp.h>
 #include <mbedtls/oid.h>
@@ -1336,9 +1340,9 @@ typedef struct {
 /* Finds the path from the first certificate of the chain to a CA of cas, by
  * name and signature, as Mbed TLS does. Each issuer needs the CA bit and,
  * with key usage, keyCertSign, but v1 and v2 issuers in cas need neither.
- * path has room for chainLen. *ca is NULL for none, and also when the first
- * is self-issued and in cas, with or without the CA bit. *anchored is set
- * for both. */
+ * path has room for chainLen, or MBEDTLS_X509_MAX_INTERMEDIATE_CA + 1 if
+ * fewer. *ca is NULL for none, and also when the first is self-issued and in
+ * cas, with or without the CA bit. *anchored is set for both. */
 static int MbedCertPath(const MbedVerifyArgs* args, MbedPathCert* path,
     int* len, mbedtls_x509_crt** ca, int* anchored)
 {
@@ -2089,25 +2093,92 @@ static int MbedCrlFlags(const mbedtls_x509_crt* crt,
 }
 #endif /* MBEDTLS_X509_CRL_PARSE_C */
 
+/* As inet_pton(): whether cn is an IPv4 address, four decimal numbers without
+ * leading zeros, and its bytes at dst */
+static int MbedIpv4Parse(const char* cn, byte* dst)
+{
+    int digits;
+    int octet;
+    int i;
+
+    for (i = 0; i < 4; i++) {
+        if (i > 0 && *cn++ != '.') {
+            return 0;
+        }
+        octet = 0;
+        for (digits = 0; digits < 3 && cn[digits] >= '0' &&
+                cn[digits] <= '9'; digits++) {
+            octet = octet * 10 + (cn[digits] - '0');
+        }
+        if (digits == 0 || (digits > 1 && cn[0] == '0') || octet > 255) {
+            return 0;
+        }
+        dst[i] = (byte)octet;
+        cn += digits;
+    }
+    return *cn == '\0';
+}
+
+/* As inet_pton(): whether cn is an IPv6 address, with at most one "::" and
+ * perhaps an IPv4 address last, and its bytes at dst */
+static int MbedIpv6Parse(const char* cn, byte* dst)
+{
+    byte addr[16];
+    const char* start;
+    int gap = -1;
+    int len = 0;
+    int group;
+    int d;
+
+    /* A leading colon only in "::", the second one read as the gap */
+    if (*cn == ':' && *++cn != ':') {
+        return 0;
+    }
+    while (*cn != '\0') {
+        start = cn;
+        group = 0;
+        while (cn - start < 4 && (d = HexCharToByte(*cn)) >= 0) {
+            group = (group << 4) | d;
+            cn++;
+        }
+        if (*cn == '.' && len <= 12 && MbedIpv4Parse(start, addr + len)) {
+            len += 4;
+            break;
+        }
+        if (cn == start && *cn == ':' && gap < 0) {
+            gap = len;
+            cn++;
+            continue;
+        }
+        if (cn == start || len == 16 || (*cn != ':' && *cn != '\0') ||
+                (*cn == ':' && cn[1] == '\0')) {
+            return 0;
+        }
+        addr[len++] = (byte)(group >> 8);
+        addr[len++] = (byte)group;
+        if (*cn == ':') {
+            cn++;
+        }
+    }
+    /* Eight groups without "::", fewer with it */
+    if ((gap < 0) != (len == 16)) {
+        return 0;
+    }
+    if (gap >= 0) {
+        XMEMMOVE(addr + 16 - (len - gap), addr + gap, (size_t)(len - gap));
+        XMEMSET(addr + gap, 0, (size_t)(16 - len));
+    }
+    XMEMCPY(dst, addr, sizeof(addr));
+    return 1;
+}
+
 /* As Mbed TLS: an IPv6 address if cn has a colon, else IPv4 */
 size_t mbedtls_x509_crt_parse_cn_inet_pton(const char* cn, void* dst)
 {
-    const int v6 = XSTRSTR(cn, ":") != NULL;
-    size_t len = 0;
-
-    (void)v6;
-    (void)dst;
-#ifdef AF_INET
-    if (!v6 && XINET_PTON(AF_INET, cn, dst) == 1) {
-        len = 4;
+    if (XSTRSTR(cn, ":") != NULL) {
+        return MbedIpv6Parse(cn, (byte*)dst) ? 16 : 0;
     }
-#endif /* AF_INET */
-#ifdef AF_INET6
-    if (v6 && XINET_PTON(AF_INET6, cn, dst) == 1) {
-        len = 16;
-    }
-#endif /* AF_INET6 */
-    return len;
+    return MbedIpv4Parse(cn, (byte*)dst) ? 4 : 0;
 }
 
 /* Whether the len bytes at s are letters, digits, bytes of extra and, with
@@ -2235,8 +2306,9 @@ int MbedCrtVerify(const MbedVerifyArgs* args, uint32_t* flags)
     int i;
     int ret;
 
-    path = (MbedPathCert*)XMALLOC((size_t)args->chainLen * sizeof(*path),
-        NULL, DYNAMIC_TYPE_TMP_BUFFER);
+    path = (MbedPathCert*)XMALLOC(min((word32)args->chainLen,
+        MBEDTLS_X509_MAX_INTERMEDIATE_CA + 1) * sizeof(*path), NULL,
+        DYNAMIC_TYPE_TMP_BUFFER);
     ret = (path == NULL) ? MBEDTLS_ERR_X509_ALLOC_FAILED :
         MbedCertPath(args, path, &len, &ca, &anchored);
     for (i = 0; ret == 0 && i < len; i++) {

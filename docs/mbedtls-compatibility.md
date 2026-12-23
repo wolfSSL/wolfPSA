@@ -713,9 +713,6 @@ X.509:
 - wolfSSL parses some certificates differently. For example, it rejects a
   pathlen above `WOLFSSL_MAX_PATH_LEN` and a BOOLEAN true other than `FF`,
   as in Mbed TLS's `dir4` test certificates, and accepts spaces in PEM.
-- `mbedtls_x509_crt_parse_cn_inet_pton` uses the system's `inet_pton`. In
-  builds without sockets, it returns 0, so a name that is an IP address is
-  checked as a DNS name. Mbed TLS then has a parser of its own.
 
 Other:
 

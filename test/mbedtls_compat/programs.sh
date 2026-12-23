@@ -96,8 +96,8 @@ cat "$WOLFSSL_PATH/certs/test/expired/expired-ca.pem" \
     "$WOLFSSL_PATH/certs/ca-cert.pem" > "$BUNDLE"
 
 # name|program|arguments|server options|wrapper|expected exit code|
-# expected output
-while IFS='|' read -r name prog args sopts wrap expect want; do
+# expected output|output not expected
+while IFS='|' read -r name prog args sopts wrap expect want reject; do
     [ -z "$name" ] && continue
     if [ -n "$wrap" ] && ! command -v "${wrap%% *}" >/dev/null; then
         echo "SKIP: $name: ${wrap%% *} not found"
@@ -110,7 +110,8 @@ while IFS='|' read -r name prog args sopts wrap expect want; do
     rc=$?
     if [ $rc -eq "$expect" ] &&
             ! echo "$out" | grep -q -e "not defined" -e "$SANITIZER" &&
-            echo "$out" | grep -qF -- "$want"; then
+            echo "$out" | grep -qF -- "$want" &&
+            { [ -z "$reject" ] || ! echo "$out" | grep -qF -- "$reject"; }; then
         echo "PASS: $name"
     else
         echo "FAIL: $name: exit $rc: $out"
@@ -138,7 +139,7 @@ IPv6 address host, VERIFY_FAILED|$C|-S ::1 $LO|$TLS13||1|$GOT -9984
 load_roots|$X/load_roots|iterations=10 $ROOTS|||0|10 iterations ->
 crl_app|$X/crl_app|filename=$DATA/crl.pem|||0|serial number: 03 revocation
 crl_app, INVALID_FORMAT|$X/crl_app|filename=$DATA/server5.crt|||1|returned -8576
-cert_app|$X/cert_app|$CERT5 $CA2|||0|Verify requested for (Depth 1)
+cert_app|$X/cert_app|$CERT5 $CA2|||0|Verify requested for (Depth 1)|failed
 cert_app, untrusted|$X/cert_app|$CERT5 $CA1|||0|not correctly signed by the
 cert_app, revoked|$X/cert_app|$CERT6 $CA2 $CRL2|||0|revoked (is on a CRL)
 cert_app ssl|$X/cert_app|$SSL5|$SERVER5_NOW||0|Peer certificate information
