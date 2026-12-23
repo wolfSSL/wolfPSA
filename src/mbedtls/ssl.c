@@ -154,6 +154,11 @@ static int MbedSslCallErr(const mbedtls_ssl_context* ssl, int ret)
         /* A peer without RFC 5746, refused as LEGACY_BREAK_HANDSHAKE does */
         { WC_NO_ERR_TRACE(SECURE_RENEGOTIATION_E),
             MBEDTLS_ERR_SSL_HANDSHAKE_FAILURE },
+        /* No group in common, TLS 1.2 and TLS 1.3 */
+        { WC_NO_ERR_TRACE(ECC_CURVE_ERROR),
+            MBEDTLS_ERR_SSL_HANDSHAKE_FAILURE },
+        { WC_NO_ERR_TRACE(KEY_SHARE_ERROR),
+            MBEDTLS_ERR_SSL_HANDSHAKE_FAILURE },
         /* A server without a certificate, see MbedCertSetupCb() */
         { WC_NO_ERR_TRACE(CLIENT_CERT_CB_ERROR),
             MBEDTLS_ERR_SSL_HANDSHAKE_FAILURE },
@@ -182,6 +187,13 @@ static int MbedSslCallErr(const mbedtls_ssl_context* ssl, int ret)
     /* The server's PSK lookup rejected the client's identity */
     if (err == WC_NO_ERR_TRACE(PSK_KEY_ERROR) && ssl->psk_rejected) {
         return MBEDTLS_ERR_SSL_UNKNOWN_IDENTITY;
+    }
+    /* A TLS 1.2 server's group the client did not offer, see
+     * MbedGroupRefused() */
+    if (err == WC_NO_ERR_TRACE(ECC_CURVE_ERROR) &&
+            ssl->ssl->alert_history.last_tx.level == alert_fatal &&
+            ssl->ssl->alert_history.last_tx.code == illegal_parameter) {
+        return MBEDTLS_ERR_SSL_ILLEGAL_PARAMETER;
     }
     for (i = 0; i < XELEM_CNT(map); i++) {
         if (map[i].wolf == err) {
@@ -329,6 +341,42 @@ static int MbedHelloTooLong(const WOLFSSL* ssl, const byte* buf, int sz)
     return HANDSHAKE_HEADER_SZ + len > MBEDTLS_SSL_OUT_CONTENT_LEN;
 }
 
+/* As in Mbed TLS, a TLS 1.2 client with a group list refuses a server's
+ * ECDHE group not in it. wolfSSL takes any group the build has. */
+static int MbedGroupRefused(const mbedtls_ssl_context* s)
+{
+    int refused = 0;
+#if defined(MBEDTLS_SSL_CLI_C) && defined(MBEDTLS_SSL_PROTO_TLS1_2) && \
+    defined(HAVE_SUPPORTED_CURVES)
+    WOLFSSL* ssl = s->ssl;
+    word16 group = 0;
+
+#ifdef HAVE_ECC
+    group = GetCurveByOID((int)ssl->ecdhCurveOID);
+#endif /* HAVE_ECC */
+#ifdef HAVE_CURVE25519
+    if (ssl->ecdhCurveOID == ECC_X25519_OID) {
+        group = WOLFSSL_ECC_X25519;
+    }
+#endif /* HAVE_CURVE25519 */
+#ifdef HAVE_CURVE448
+    if (ssl->ecdhCurveOID == ECC_X448_OID) {
+        group = WOLFSSL_ECC_X448;
+    }
+#endif /* HAVE_CURVE448 */
+    refused = s->conf->group_list != NULL &&
+        ssl->options.side == WOLFSSL_CLIENT_END &&
+        ssl->options.serverState == SERVER_HELLODONE_COMPLETE &&
+        (ssl->specs.kea == ecc_diffie_hellman_kea ||
+         ssl->specs.kea == ecdhe_psk_kea) &&
+        !TLSX_SupportedCurve_IsSupported(ssl, group);
+#endif /* MBEDTLS_SSL_CLI_C && MBEDTLS_SSL_PROTO_TLS1_2 &&
+        * HAVE_SUPPORTED_CURVES */
+
+    (void)s;
+    return refused;
+}
+
 /* Drops a server's session not yet cached */
 static void MbedCacheDrop(mbedtls_ssl_context* ssl)
 {
@@ -392,6 +440,9 @@ static int MbedSendCb(WOLFSSL* ssl, char* buf, int sz, void* ctx)
     /* As in Mbed TLS, none of it is sent */
     if (MbedHelloTooLong(ssl, (const byte*)buf, sz)) {
         ret = MBEDTLS_ERR_SSL_BUFFER_TOO_SMALL;
+    }
+    else if (MbedGroupRefused(s)) {
+        ret = MBEDTLS_ERR_SSL_ILLEGAL_PARAMETER;
     }
     else if (s->f_send != NULL) {
         ret = s->f_send(s->p_bio, (const unsigned char*)buf, (size_t)sz);
@@ -1428,6 +1479,7 @@ int mbedtls_ssl_config_defaults(mbedtls_ssl_config* conf,
     conf->max_tls_version = MBEDTLS_SSL_VERSION_TLS1_2;
 #endif /* MBEDTLS_SSL_PROTO_TLS1_3 */
     conf->ciphersuites = NULL;
+    conf->group_list = NULL;
     conf->session_tickets = MBEDTLS_SSL_SESSION_TICKETS_ENABLED;
     /* As in Mbed TLS 4.x. The 3.6 API turns it off. */
     conf->signal_tickets = 1;
@@ -1586,6 +1638,17 @@ void mbedtls_ssl_conf_ciphersuites(mbedtls_ssl_config* conf,
 
     if (conf != NULL) {
         conf->ciphersuites = ciphersuites;
+        conf->changes++;
+    }
+}
+
+/* Not copied: the list must stay valid while conf is in use */
+void mbedtls_ssl_conf_groups(mbedtls_ssl_config* conf, const uint16_t* groups)
+{
+    WOLFSSL_ENTER("mbedtls_ssl_conf_groups");
+
+    if (conf != NULL) {
+        conf->group_list = groups;
         conf->changes++;
     }
 }
@@ -2208,6 +2271,37 @@ static int MbedSetSuites(WOLFSSL* ssl, const mbedtls_ssl_config* conf)
         MBEDTLS_ERR_SSL_BAD_INPUT_DATA);
 }
 
+/* Leaves out groups the build lacks, which wolfSSL fails on */
+static int MbedSetGroups(WOLFSSL* ssl, const mbedtls_ssl_config* conf)
+{
+#ifdef HAVE_SUPPORTED_CURVES
+    const uint16_t* id = conf->group_list;
+    int groups[WOLFSSL_MAX_GROUP_COUNT];
+    int count = 0;
+
+    if (id == NULL) {
+        return 0;
+    }
+    for (; *id != MBEDTLS_SSL_IANA_TLS_GROUP_NONE; id++) {
+        if (TLSX_IsGroupSupported(*id, ssl->options.side)) {
+            if (count == WOLFSSL_MAX_GROUP_COUNT) {
+                return MBEDTLS_ERR_SSL_BAD_CONFIG;
+            }
+            groups[count++] = *id;
+        }
+    }
+    if (count == 0) {
+        return MBEDTLS_ERR_SSL_BAD_CONFIG;
+    }
+    return MbedRet(wolfSSL_set_groups(ssl, groups, count),
+        MBEDTLS_ERR_SSL_BAD_CONFIG);
+#else
+    (void)ssl;
+    return (conf->group_list == NULL) ? 0 :
+        MBEDTLS_ERR_SSL_FEATURE_UNAVAILABLE;
+#endif /* HAVE_SUPPORTED_CURVES */
+}
+
 /* A server uses the max fragment length its client asks for */
 static int MbedSetMaxFrag(WOLFSSL* ssl, const mbedtls_ssl_config* conf)
 {
@@ -2409,6 +2503,9 @@ static int MbedSslNew(mbedtls_ssl_context* ssl)
     }
     if (ret == 0) {
         ret = MbedSetSuites(ssl->ssl, ssl->conf);
+    }
+    if (ret == 0) {
+        ret = MbedSetGroups(ssl->ssl, ssl->conf);
     }
     if (ret == 0) {
         ret = MbedSetHostname(ssl->ssl, ssl->hostname);
@@ -2622,6 +2719,24 @@ static int MbedHsErr(mbedtls_ssl_context* ssl, int ret)
     return MbedSslErr(ssl, ret);
 }
 
+/* On resumption, wolfSSL sends a key share for the group the session used.
+ * Drop that group when it is not in the client's list (RFC 8446 4.2.8). */
+static void MbedResumeGroup(const mbedtls_ssl_context* ssl)
+{
+#if defined(MBEDTLS_SSL_CLI_C) && defined(WOLFSSL_TLS13) && \
+    defined(HAVE_SUPPORTED_CURVES)
+    WOLFSSL* s = ssl->ssl;
+
+    if (ssl->conf->group_list != NULL &&
+            s->options.side == WOLFSSL_CLIENT_END && s->options.resuming &&
+            !TLSX_SupportedCurve_IsSupported(s, s->session->namedGroup)) {
+        s->session->namedGroup = 0;
+    }
+#endif /* MBEDTLS_SSL_CLI_C && WOLFSSL_TLS13 && HAVE_SUPPORTED_CURVES */
+
+    (void)ssl;
+}
+
 /* Mbed TLS reads the config during the handshake, so conf_* calls and a host
  * name set before it starts apply to it. A client without a PSK fails without
  * a host name before it sends anything. */
@@ -2657,6 +2772,7 @@ static int MbedSslStart(mbedtls_ssl_context* ssl)
         /* wolfSSL's steps are not Mbed TLS's: one state until it is over */
         if (ssl->state == MBEDTLS_SSL_HELLO_REQUEST) {
             MbedDropTicket(ssl);
+            MbedResumeGroup(ssl);
             ssl->state = MBEDTLS_SSL_CLIENT_HELLO;
         }
         MbedIoStart(ssl);

@@ -74,6 +74,9 @@ int mbedtls_ssl_flush_output(mbedtls_ssl_context* ssl);
 #define EKU_SRV_FILE "server5.eku-srv.crt"
 /* And with client authentication as its only one */
 #define EKU_CLI_FILE "server5.eku-cli.crt"
+/* With a P-384 key, unlike server5.crt */
+#define P384_CERT_FILE "ecdsa_secp384r1.crt"
+#define P384_KEY_FILE  "ecdsa_secp384r1.key"
 /* localhost, two intermediate CAs, then test-ca.crt */
 #define CHAIN_FILE "server10_int3_int-ca2.crt"
 #define LEAF_FILE  "server10.crt"
@@ -586,17 +589,35 @@ static int HostRefused(void)
     return ok;
 }
 
-static int PipeHas(const Pipe* p, const char* s)
+/* The offset of s in p, -1 when it has none */
+static int PipeFind(const Pipe* p, const void* s, size_t len)
 {
-    size_t len = strlen(s);
     size_t i;
 
     for (i = 0; i + len <= p->len; i++) {
         if (memcmp(p->buf + i, s, len) == 0) {
-            return 1;
+            return (int)i;
         }
     }
-    return 0;
+    return -1;
+}
+
+static int PipeHas(const Pipe* p, const char* s)
+{
+    return PipeFind(p, s, strlen(s)) >= 0;
+}
+
+/* p has a fatal alert with code and nothing else. Not the record version,
+ * bytes 1 and 2. */
+static int PipeIsAlert(const Pipe* p, unsigned char code)
+{
+    static const unsigned char head[] = {
+        MBEDTLS_SSL_MSG_ALERT, 0, 0, 0, 2, MBEDTLS_SSL_ALERT_LEVEL_FATAL
+    };
+
+    return p->len == sizeof(head) + 1 && p->buf[0] == head[0] &&
+        memcmp(p->buf + 3, head + 3, sizeof(head) - 3) == 0 &&
+        p->buf[sizeof(head)] == code;
 }
 
 /* RFC 6066 has no IP addresses in server_name */
@@ -1813,10 +1834,6 @@ static int ReadCloseNotify(void)
 /* As in Mbed TLS, after WANT_WRITE the next call sends the alert once */
 static int SendAlertPlain(void)
 {
-    static const unsigned char want[] = {
-        MBEDTLS_SSL_MSG_ALERT, 0, 0, 0, 2, MBEDTLS_SSL_ALERT_LEVEL_FATAL,
-        MBEDTLS_SSL_ALERT_MSG_HANDSHAKE_FAILURE
-    };
     int ok = mbedtls_ssl_send_alert_message(NULL,
             MBEDTLS_SSL_ALERT_LEVEL_FATAL,
             MBEDTLS_SSL_ALERT_MSG_HANDSHAKE_FAILURE) ==
@@ -1832,12 +1849,10 @@ static int SendAlertPlain(void)
             MBEDTLS_ERR_SSL_WANT_WRITE && toServer.len == 0;
         cli.sendErr = 0;
     }
-    /* Not the record version, bytes 1 and 2 */
     ok = ok && mbedtls_ssl_send_alert_message(&cli.ssl,
             MBEDTLS_SSL_ALERT_LEVEL_FATAL,
             MBEDTLS_SSL_ALERT_MSG_HANDSHAKE_FAILURE) == 0 &&
-        toServer.len == sizeof(want) && toServer.buf[0] == want[0] &&
-        memcmp(toServer.buf + 3, want + 3, sizeof(want) - 3) == 0;
+        PipeIsAlert(&toServer, MBEDTLS_SSL_ALERT_MSG_HANDSHAKE_FAILURE);
     PeerFree(&cli);
     return ok;
 }
@@ -3898,7 +3913,6 @@ static int VersionRanges(void)
 #undef V12
 #undef V13
 
-#ifdef TEST_HYBRID_KEY_SHARE
 static int GroupIs(const Peer* p, const char* want)
 {
     const char* name = wolfSSL_get_curve_name(p->ssl.ssl);
@@ -3906,6 +3920,213 @@ static int GroupIs(const Peer* p, const char* want)
     return name != NULL && strcmp(name, want) == 0;
 }
 
+#if defined(PSA_WANT_ECC_SECP_R1_256) && defined(PSA_WANT_ECC_SECP_R1_384)
+#define P256 MBEDTLS_SSL_IANA_TLS_GROUP_SECP256R1
+#define P384 MBEDTLS_SSL_IANA_TLS_GROUP_SECP384R1
+#define GROUPS_END MBEDTLS_SSL_IANA_TLS_GROUP_NONE
+static const uint16_t groupsP256[] = { P256, GROUPS_END };
+static const uint16_t groupsP384[] = { P384, GROUPS_END };
+static const uint16_t groups384Then256[] = { P384, P256, GROUPS_END };
+/* With groups no build has: wolfPSA builds no FFDHE */
+static const uint16_t groupsUnknown[] = {
+    MBEDTLS_SSL_IANA_TLS_GROUP_FFDHE2048, 0xFFFF, P384, GROUPS_END
+};
+/* TLS 1.3: the client's default key share is not P-384 */
+#ifdef WOLFSSL_KEY_SHARE_DEFAULT_GROUP
+    #define DEFAULT_SHARE_NOT_P384 \
+        (WOLFSSL_KEY_SHARE_DEFAULT_GROUP != WOLFSSL_ECC_SECP384R1)
+#else
+    #define DEFAULT_SHARE_NOT_P384 1
+#endif /* WOLFSSL_KEY_SHARE_DEFAULT_GROUP */
+
+/* The group each pair of lists gives, NULL for none in common */
+static const struct {
+    const uint16_t* cli;
+    const uint16_t* srv;
+    const char* group;
+    int retry; /* TLS 1.3: the client's first key share is not it */
+} groupCases[] = {
+    { groupsP384, NULL, "SECP384R1", 0 },
+    { NULL, groupsP384, "SECP384R1", DEFAULT_SHARE_NOT_P384 },
+    { groupsP256, groupsP384, NULL, 0 },
+    { groups384Then256, groupsP384, "SECP384R1", 0 },
+    { groups384Then256, groupsP256, "SECP256R1", 1 },
+    { groupsUnknown, NULL, "SECP384R1", 0 },
+    { groupsP384, groupsUnknown, "SECP384R1", 0 }
+};
+
+/* PeersVersion(), with a server certificate on P-384. The TLS 1.2 clients
+ * here that connect offer it, and some wolfSSL versions refuse one on a curve
+ * the client did not offer. */
+static int GroupPeers(mbedtls_ssl_protocol_version version,
+    mbedtls_x509_crt* crt, mbedtls_pk_context* key)
+{
+    return PeersVersion(version) &&
+        mbedtls_x509_crt_parse_file(crt, P384_CERT_FILE) == 0 &&
+        mbedtls_pk_parse_keyfile(key, P384_KEY_FILE, NULL) == 0 &&
+        mbedtls_ssl_conf_own_cert(&srv.conf, crt, key) == 0;
+}
+
+static int GroupCase(size_t i, mbedtls_ssl_protocol_version version)
+{
+    const char* const group = groupCases[i].group;
+    mbedtls_x509_crt crt;
+    mbedtls_pk_context key;
+    int c = -1;
+    int s = -1;
+    int ok;
+
+    mbedtls_x509_crt_init(&crt);
+    mbedtls_pk_init(&key);
+    ok = GroupPeers(version, &crt, &key);
+    if (ok) {
+        /* After setup, so they apply at the handshake */
+        mbedtls_ssl_conf_groups(&cli.conf, groupCases[i].cli);
+        mbedtls_ssl_conf_groups(&srv.conf, groupCases[i].srv);
+        c = mbedtls_ssl_handshake(&cli.ssl);
+        s = mbedtls_ssl_handshake(&srv.ssl);
+    }
+    ok = ok && c == MBEDTLS_ERR_SSL_WANT_READ;
+    if (ok && version == MBEDTLS_SSL_VERSION_TLS1_3 && group != NULL) {
+        ok = PipeHas(&toClient, HRR_RANDOM) == groupCases[i].retry;
+    }
+    if (ok && group != NULL) {
+        ok = Handshake(&s) == 0 && s == 0 && GroupIs(&cli, group) &&
+            GroupIs(&srv, group);
+    }
+    /* wolfSSL sends no alert for it in TLS 1.2 */
+    else if (ok) {
+        ok = s == MBEDTLS_ERR_SSL_HANDSHAKE_FAILURE &&
+            (version == MBEDTLS_SSL_VERSION_TLS1_2 ||
+            mbedtls_ssl_handshake(&cli.ssl) ==
+                MBEDTLS_ERR_SSL_FATAL_ALERT_MESSAGE);
+    }
+    if (!ok) {
+        printf("group case %u, version %x: client %d, server %d\n",
+            (unsigned)i, (unsigned)version, c, s);
+    }
+    PeerFree(&cli);
+    PeerFree(&srv);
+    mbedtls_pk_free(&key);
+    mbedtls_x509_crt_free(&crt);
+    return ok;
+}
+
+static int Groups(mbedtls_ssl_protocol_version version)
+{
+    size_t i;
+    int ok = 1;
+
+    for (i = 0; i < sizeof(groupCases) / sizeof(groupCases[0]); i++) {
+        ok &= GroupCase(i, version);
+    }
+    return ok;
+}
+
+#ifdef MBEDTLS_SSL_PROTO_TLS1_2
+static int GroupsTls12(void)
+{
+    return Groups(MBEDTLS_SSL_VERSION_TLS1_2);
+}
+
+/* The server takes P-256 from a ClientHello changed to offer it. The client
+ * sends no more handshake messages, and a wolfSSL that refuses the group
+ * sends an alert. */
+static int GroupNotOffered(void)
+{
+    /* supported_groups with P-384 only */
+    static const unsigned char offer[] = {
+        0x00, 0x0a, 0x00, 0x04, 0x00, 0x02, 0x00, (unsigned char)P384
+    };
+    mbedtls_x509_crt crt;
+    mbedtls_pk_context key;
+    int at = -1;
+    int ok;
+
+    mbedtls_x509_crt_init(&crt);
+    mbedtls_pk_init(&key);
+    ok = GroupPeers(MBEDTLS_SSL_VERSION_TLS1_2, &crt, &key);
+    if (ok) {
+        mbedtls_ssl_conf_groups(&cli.conf, groupsP384);
+        ok = mbedtls_ssl_handshake(&cli.ssl) == MBEDTLS_ERR_SSL_WANT_READ;
+    }
+    if (ok) {
+        at = PipeFind(&toServer, offer, sizeof(offer));
+        ok = at >= 0;
+    }
+    if (ok) {
+        toServer.buf[at + sizeof(offer) - 1] = (unsigned char)P256;
+        ok = mbedtls_ssl_handshake(&srv.ssl) == MBEDTLS_ERR_SSL_WANT_READ &&
+            mbedtls_ssl_handshake(&cli.ssl) ==
+                MBEDTLS_ERR_SSL_ILLEGAL_PARAMETER &&
+            (toServer.len == 0 || PipeIsAlert(&toServer,
+                MBEDTLS_SSL_ALERT_MSG_ILLEGAL_PARAMETER));
+    }
+    PeerFree(&cli);
+    PeerFree(&srv);
+    mbedtls_pk_free(&key);
+    mbedtls_x509_crt_free(&crt);
+    return ok;
+}
+#endif /* MBEDTLS_SSL_PROTO_TLS1_2 */
+
+#ifdef MBEDTLS_SSL_PROTO_TLS1_3
+static int GroupsTls13(void)
+{
+    return Groups(MBEDTLS_SSL_VERSION_TLS1_3);
+}
+#endif /* MBEDTLS_SSL_PROTO_TLS1_3 */
+
+/* No group the build has, or too many, fails; NULL is the default again */
+static int GroupsNone(void)
+{
+    static const uint16_t none[] = { GROUPS_END };
+    static const uint16_t unknown[] = {
+        MBEDTLS_SSL_IANA_TLS_GROUP_FFDHE2048, GROUPS_END
+    };
+    uint16_t many[WOLFSSL_MAX_GROUP_COUNT + 2];
+    int i;
+    int s;
+    int ok = Connect(MBEDTLS_SSL_VERIFY_NONE) == 0;
+
+    /* Repeats: the build has fewer groups than the limit */
+    for (i = 0; i < WOLFSSL_MAX_GROUP_COUNT; i++) {
+        many[i] = P256;
+    }
+    many[WOLFSSL_MAX_GROUP_COUNT] = GROUPS_END;
+    if (ok) {
+        mbedtls_ssl_conf_groups(&cli.conf, none);
+        ok = mbedtls_ssl_session_reset(&cli.ssl) == MBEDTLS_ERR_SSL_BAD_CONFIG;
+    }
+    if (ok) {
+        mbedtls_ssl_conf_groups(&cli.conf, unknown);
+        ok = mbedtls_ssl_session_reset(&cli.ssl) == MBEDTLS_ERR_SSL_BAD_CONFIG;
+    }
+    if (ok) {
+        mbedtls_ssl_conf_groups(&cli.conf, many);
+        ok = mbedtls_ssl_session_reset(&cli.ssl) == 0;
+    }
+    if (ok) {
+        many[WOLFSSL_MAX_GROUP_COUNT] = P384;
+        many[WOLFSSL_MAX_GROUP_COUNT + 1] = GROUPS_END;
+        mbedtls_ssl_conf_groups(&cli.conf, many);
+        ok = mbedtls_ssl_session_reset(&cli.ssl) == MBEDTLS_ERR_SSL_BAD_CONFIG;
+    }
+    if (ok) {
+        mbedtls_ssl_conf_groups(&cli.conf, NULL);
+        memset(&toClient, 0, sizeof(toClient));
+        memset(&toServer, 0, sizeof(toServer));
+        ok = mbedtls_ssl_session_reset(&cli.ssl) == 0 &&
+            mbedtls_ssl_session_reset(&srv.ssl) == 0 && Handshake(&s) == 0 &&
+            s == 0;
+    }
+    PeerFree(&cli);
+    PeerFree(&srv);
+    return ok;
+}
+#endif /* PSA_WANT_ECC_SECP_R1_256 && PSA_WANT_ECC_SECP_R1_384 */
+
+#ifdef TEST_HYBRID_KEY_SHARE
 /* The client's first key share is a hybrid, which the server takes */
 static int HybridKeyShare(void)
 {
@@ -5223,6 +5444,41 @@ static int Tls13TicketTls12Off(void)
 {
     return Tls13Ticket(1, TICKET_LIFETIME, 0);
 }
+
+#if defined(PSA_WANT_ECC_SECP_R1_256) && defined(PSA_WANT_ECC_SECP_R1_384)
+/* A session from a handshake with P-256, resumed with P-384 only. The key
+ * share is of the list, so the server takes it without a retry. */
+static int GroupsResumed(void)
+{
+    unsigned char buf[16];
+    mbedtls_ssl_session session;
+    int ok;
+
+    mbedtls_ssl_session_init(&session);
+    ok = PeersVersion(MBEDTLS_SSL_VERSION_TLS1_3) && ServerTickets() == 0;
+    if (ok) {
+        mbedtls_ssl_conf_groups(&cli.conf, groupsP256);
+        ok = Connected() && GroupIs(&cli, "SECP256R1") &&
+            mbedtls_ssl_read(&cli.ssl, buf, sizeof(buf)) ==
+                MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET &&
+            mbedtls_ssl_get_session(&cli.ssl, &session) == 0;
+    }
+    if (ok) {
+        mbedtls_ssl_conf_groups(&cli.conf, groupsP384);
+        mbedtls_ssl_conf_groups(&srv.conf, groupsP384);
+        ok = Restart(&session) &&
+            mbedtls_ssl_handshake(&cli.ssl) == MBEDTLS_ERR_SSL_WANT_READ &&
+            mbedtls_ssl_handshake(&srv.ssl) == MBEDTLS_ERR_SSL_WANT_READ &&
+            !PipeHas(&toClient, HRR_RANDOM) && Connected() &&
+            wolfSSL_session_reused(cli.ssl.ssl) &&
+            GroupIs(&cli, "SECP384R1") && GroupIs(&srv, "SECP384R1");
+    }
+    mbedtls_ssl_session_free(&session);
+    PeerFree(&cli);
+    PeerFree(&srv);
+    return ok;
+}
+#endif /* PSA_WANT_ECC_SECP_R1_256 && PSA_WANT_ECC_SECP_R1_384 */
 
 #endif /* MBEDTLS_SSL_PROTO_TLS1_3 */
 
@@ -9153,6 +9409,16 @@ static const struct {
     { "bad version range at setup", VersionsAtSetup },
     { "bad version range set after setup", VersionsAfterSetup },
     { "version ranges", VersionRanges },
+#if defined(PSA_WANT_ECC_SECP_R1_256) && defined(PSA_WANT_ECC_SECP_R1_384)
+#ifdef MBEDTLS_SSL_PROTO_TLS1_2
+    { "groups, TLS 1.2", GroupsTls12 },
+    { "group the client did not offer, TLS 1.2", GroupNotOffered },
+#endif /* MBEDTLS_SSL_PROTO_TLS1_2 */
+#ifdef MBEDTLS_SSL_PROTO_TLS1_3
+    { "groups, TLS 1.3", GroupsTls13 },
+#endif /* MBEDTLS_SSL_PROTO_TLS1_3 */
+    { "no supported group or too many, and the default again", GroupsNone },
+#endif /* PSA_WANT_ECC_SECP_R1_256 && PSA_WANT_ECC_SECP_R1_384 */
 #ifdef TEST_HYBRID_KEY_SHARE
     { "hybrid key share, TLS 1.3", HybridKeyShare },
 #endif /* TEST_HYBRID_KEY_SHARE */
@@ -9240,6 +9506,9 @@ static const struct {
         Tls13TicketWriteFlush },
     { "TLS 1.3 ticket resumed with TLS 1.2 tickets off",
         Tls13TicketTls12Off },
+#if defined(PSA_WANT_ECC_SECP_R1_256) && defined(PSA_WANT_ECC_SECP_R1_384)
+    { "TLS 1.3 ticket resumed with other groups", GroupsResumed },
+#endif /* PSA_WANT_ECC_SECP_R1_256 && PSA_WANT_ECC_SECP_R1_384 */
     { "server tickets, TLS 1.3: as many as configured", TicketCount },
     { "server tickets, TLS 1.3: the rest after a blocked one",
         TicketCountBlocked },
