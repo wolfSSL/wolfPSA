@@ -509,10 +509,11 @@ static psa_status_t wolfpsa_volatile_get_attributes(psa_key_id_t key_id,
 #if !defined(NO_RSA) || defined(HAVE_ECC)
 /* Status for key data that wolfCrypt did not accept: a failure that is not
  * about the data keeps its own status. */
-static psa_status_t wolfpsa_key_data_status(int ret)
+psa_status_t wolfpsa_key_data_status(int ret)
 {
     switch (ret) {
     case MEMORY_E:
+    case MP_MEM:
     case RNG_FAILURE_E:
     case WC_HW_E:
         return wc_error_to_psa_status(ret);

@@ -54,6 +54,30 @@ static int wolfpsa_ecdsa_hash_length_ok(psa_algorithm_t alg, size_t hash_length)
     return hash_alg == 0 || hash_length == PSA_HASH_LENGTH(hash_alg);
 }
 
+/* Kept out of direct NO_ASN builds, which leave out ecc.c */
+#if !defined(WOLFPSA_ECC_SP_DIRECT) || !defined(NO_ASN)
+/* Uses the key's RNG if it has one, else a temporary one */
+int wolfPSA_EccMakePub(ecc_key* key)
+{
+#if defined(ECC_TIMING_RESISTANT) && !defined(WC_NO_RNG)
+    WC_RNG rng;
+    int ret;
+
+    if (key->rng != NULL) {
+        return wc_ecc_make_pub_ex(key, NULL, key->rng);
+    }
+    ret = wc_InitRng_ex(&rng, NULL, wolfPSA_GetDefaultDevID());
+    if (ret == 0) {
+        ret = wc_ecc_make_pub_ex(key, NULL, &rng);
+        wc_FreeRng(&rng);
+    }
+    return ret;
+#else
+    return wc_ecc_make_pub_ex(key, NULL, NULL);
+#endif /* ECC_TIMING_RESISTANT && !WC_NO_RNG */
+}
+#endif /* !WOLFPSA_ECC_SP_DIRECT || !NO_ASN */
+
 #ifdef WOLFPSA_ECC_SP_DIRECT
 #include <wolfpsa/psa_p256.h>
 
@@ -506,7 +530,7 @@ psa_status_t psa_asymmetric_verify_ecc(psa_key_type_t key_type,
         ret = wc_ecc_import_private_key_ex(key_buffer, (word32)key_buffer_size,
                                            NULL, 0, &ecc, curve_id);
         if (ret == 0) {
-            ret = wc_ecc_make_pub_ex(&ecc, NULL, NULL);
+            ret = wolfPSA_EccMakePub(&ecc);
         }
     }
     if (ret != 0) {
@@ -633,7 +657,7 @@ psa_status_t psa_asymmetric_generate_key_ecc(psa_key_type_t key_type,
         return PSA_ERROR_BUFFER_TOO_SMALL;
     }
     /* An offload device may keep the scalar and leave ecc.k at zero, which
-     * mp_to_unsigned_bin_len() would happily export as an all-zero private
+     * mp_to_unsigned_bin_len_ct() would happily export as an all-zero private
      * key. wolfCrypt's own exporters reject that, so check the same way.
      * wc_ecc_make_key_ex() has already succeeded here, so a device holds a
      * key this path cannot reclaim: wc_ecc_free() releases the software
@@ -645,7 +669,8 @@ psa_status_t psa_asymmetric_generate_key_ecc(psa_key_type_t key_type,
         wc_ecc_free(&ecc);
         return PSA_ERROR_HARDWARE_FAILURE;
     }
-    ret = mp_to_unsigned_bin_len(ecc.k, private_key, priv_len);
+    ret = mp_to_unsigned_bin_len_ct(wc_ecc_key_get_priv(&ecc), private_key,
+                                    priv_len);
     if (ret != MP_OKAY) {
         wc_FreeRng(&rng);
         wc_ecc_free(&ecc);
@@ -710,7 +735,7 @@ psa_status_t psa_asymmetric_export_public_key_ecc(psa_key_type_t key_type,
         ret = wc_ecc_import_private_key_ex(key_buffer, (word32)key_buffer_size,
                                          NULL, 0, &ecc, curve_id);
         if (ret == 0) {
-            ret = wc_ecc_make_pub_ex(&ecc, NULL, NULL);
+            ret = wolfPSA_EccMakePub(&ecc);
         }
     }
     else {
