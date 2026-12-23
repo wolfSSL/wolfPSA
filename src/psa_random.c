@@ -44,6 +44,7 @@ psa_status_t psa_generate_random(uint8_t *output, size_t output_size)
 {
     int ret;
     WC_RNG rng;
+    word32 chunk;
 
     if (!wolfPSA_CryptoIsInitialized()) {
         return PSA_ERROR_BAD_STATE;
@@ -71,8 +72,14 @@ psa_status_t psa_generate_random(uint8_t *output, size_t output_size)
     }
     
     /* Generate random bytes */
-    ret = wc_RNG_GenerateBlock(&rng, output, (word32)output_size);
-    
+    while (ret == 0 && output_size > 0) {
+        chunk = (output_size > RNG_MAX_BLOCK_LEN) ? RNG_MAX_BLOCK_LEN :
+                                                    (word32)output_size;
+        ret = wc_RNG_GenerateBlock(&rng, output, chunk);
+        output += chunk;
+        output_size -= chunk;
+    }
+
     /* Free the RNG */
     wc_FreeRng(&rng);
     

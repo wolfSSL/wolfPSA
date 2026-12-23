@@ -564,6 +564,83 @@ static psa_status_t wolfpsa_rsa_key_bits(psa_key_type_t type,
     *bits = (psa_key_bits_t)n_bits;
     return PSA_SUCCESS;
 }
+
+#define PSA_DER_INTEGER      0x02
+#define PSA_DER_BIT_STRING   0x03
+#define PSA_DER_OCTET_STRING 0x04
+#define PSA_DER_SEQUENCE     0x30
+
+/* Moves *idx past the header of the DER item with this tag. */
+static int psa_der_enter(const uint8_t* der, size_t der_length, size_t* idx,
+                         uint8_t tag, size_t* length)
+{
+    size_t left = der_length - *idx;
+    size_t count = 0;
+    size_t i;
+
+    if (left < 2 || der[*idx] != tag) {
+        return 0;
+    }
+    *length = der[*idx + 1];
+    if (*length >= 0x80) {
+        count = *length - 0x80;
+        if (count == 0 || count > sizeof(word32) || count > left - 2) {
+            return 0;
+        }
+        *length = 0;
+        for (i = 0; i < count; i++) {
+            *length = (*length << 8) | der[*idx + 2 + i];
+        }
+    }
+    if (*length > left - 2 - count) {
+        return 0;
+    }
+    *idx += 2 + count;
+    return 1;
+}
+
+/* PSA stores and exports PKCS#1. wolfCrypt also decodes that key inside a
+ * SubjectPublicKeyInfo or PKCS#8 wrapper; point data at it and return 1. */
+static int wolfpsa_rsa_unwrap(psa_key_type_t type, const uint8_t** data,
+                              size_t* data_length)
+{
+    int is_public = (type == PSA_KEY_TYPE_RSA_PUBLIC_KEY);
+    size_t idx = 0;
+    size_t length = 0;
+
+    if (!psa_der_enter(*data, *data_length, &idx, PSA_DER_SEQUENCE,
+                       &length)) {
+        return 0;
+    }
+    if (!is_public) {
+        if (!psa_der_enter(*data, *data_length, &idx, PSA_DER_INTEGER,
+                           &length)) {
+            return 0;
+        }
+        idx += length;
+    }
+    if (!psa_der_enter(*data, *data_length, &idx, PSA_DER_SEQUENCE,
+                       &length)) {
+        return 0;
+    }
+    idx += length;
+    if (!psa_der_enter(*data, *data_length, &idx,
+                       is_public ? PSA_DER_BIT_STRING : PSA_DER_OCTET_STRING,
+                       &length)) {
+        return 0;
+    }
+    if (is_public) {
+        /* The unused-bits count of the BIT STRING */
+        if (length == 0) {
+            return 0;
+        }
+        idx++;
+        length--;
+    }
+    *data += idx;
+    *data_length = length;
+    return 1;
+}
 #endif /* !NO_RSA */
 
 #ifdef HAVE_ECC
@@ -1273,6 +1350,12 @@ psa_status_t psa_import_key(
         return PSA_ERROR_NOT_SUPPORTED;
     }
 
+    if (PSA_KEY_LIFETIME_IS_READ_ONLY(attr.lifetime)) {
+        wolfpsa_debug_import_reason("read-only key lifetime", &attr,
+                                    data_length);
+        return PSA_ERROR_INVALID_ARGUMENT;
+    }
+
 #ifdef WOLFPSA_ENROLLMENT_ALG
     /* The persistent key format has no field for the enrollment algorithm */
     alg2_ok = PSA_KEY_LIFETIME_IS_VOLATILE(attr.lifetime);
@@ -1303,6 +1386,11 @@ psa_status_t psa_import_key(
 
         status = wolfpsa_rsa_key_bits(attr.type, data, data_length,
                                       &rsa_bits);
+        if (status == PSA_SUCCESS &&
+            wolfpsa_rsa_unwrap(attr.type, &data, &data_length)) {
+            status = wolfpsa_rsa_key_bits(attr.type, data, data_length,
+                                          &rsa_bits);
+        }
         if (status == PSA_SUCCESS && attr.bits != 0 && attr.bits != rsa_bits) {
             status = PSA_ERROR_INVALID_ARGUMENT;
         }
@@ -2036,6 +2124,9 @@ psa_status_t psa_generate_key(
 psa_status_t psa_destroy_key(psa_key_id_t key_id)
 {
     psa_status_t status;
+    uint8_t header[WOLFPSA_KEY_HEADER_LEN];
+    psa_key_lifetime_t lifetime;
+    void* store = NULL;
     int ret;
 
     if (key_id == PSA_KEY_ID_NULL) {
@@ -2053,6 +2144,30 @@ psa_status_t psa_destroy_key(psa_key_id_t key_id)
         return PSA_SUCCESS;
     }
 
+    ret = wolfPSA_Store_Open(WOLFPSA_STORE_KEY, (unsigned long)key_id, 0, 1,
+                             &store);
+    if (ret == WOLFPSA_STORE_NOT_AVAILABLE) {
+        return PSA_ERROR_INVALID_HANDLE;
+    }
+    if (ret == 0) {
+        ret = wolfPSA_Store_Read(store, header, (int)sizeof(header));
+        wolfPSA_Store_Close(store);
+    }
+    else if (ret != WOLFPSA_STORE_DAMAGED) {
+        return wolfpsa_store_open_status(ret);
+    }
+    if (ret < 0 && ret != WOLFPSA_STORE_DAMAGED) {
+        return wolfpsa_store_open_status(ret);
+    }
+    /* A truncated or damaged record falls through, so it can be removed. */
+    if (ret == (int)sizeof(header)) {
+        XMEMCPY(&lifetime, header + WOLFPSA_KEY_ATTR_LEN - sizeof(lifetime),
+                sizeof(lifetime));
+        if (PSA_KEY_LIFETIME_IS_READ_ONLY(lifetime)) {
+            return PSA_ERROR_NOT_PERMITTED;
+        }
+    }
+
     /* Remove key from persistent storage */
     ret = wolfPSA_Store_Remove(WOLFPSA_STORE_KEY, (unsigned long)key_id, 0);
     if (ret == WOLFPSA_STORE_NOT_AVAILABLE) {
@@ -2065,6 +2180,13 @@ psa_status_t psa_destroy_key(psa_key_id_t key_id)
     return PSA_SUCCESS;
 }
 
+/* A public key can be exported whatever its usage flags. */
+static int wolfpsa_key_exportable(psa_key_type_t type, psa_key_usage_t usage)
+{
+    return PSA_KEY_TYPE_IS_PUBLIC_KEY(type) ||
+           (usage & PSA_KEY_USAGE_EXPORT) != 0;
+}
+
 /* Export a key from the PSA key storage */
 psa_status_t psa_export_key(
     psa_key_id_t key_id,
@@ -2075,6 +2197,7 @@ psa_status_t psa_export_key(
     psa_status_t status;
     uint8_t header[WOLFPSA_KEY_HEADER_LEN];
     size_t key_data_length;
+    psa_key_type_t type;
     psa_key_usage_t usage;
     int ret;
     void* store = NULL;
@@ -2100,8 +2223,8 @@ psa_status_t psa_export_key(
 
         status = wolfpsa_volatile_get(key_id, &vol_attr, &vol_data, &vol_len);
         if (status == PSA_SUCCESS) {
-            if ((psa_get_key_usage_flags(&vol_attr) &
-                 PSA_KEY_USAGE_EXPORT) == 0) {
+            if (!wolfpsa_key_exportable(vol_attr.type,
+                                        psa_get_key_usage_flags(&vol_attr))) {
                 wolfpsa_forcezero_free_key_data(vol_data, vol_len);
                 return PSA_ERROR_NOT_PERMITTED;
             }
@@ -2129,9 +2252,10 @@ psa_status_t psa_export_key(
     /* Authorize the export from the same open handle as the data read below,
      * so a concurrent destroy/import of this key ID cannot swap in a
      * non-exportable replacement between the check and the read. */
+    XMEMCPY(&type, header, sizeof(psa_key_type_t));
     XMEMCPY(&usage, header + sizeof(psa_key_type_t) + sizeof(psa_key_bits_t),
             sizeof(psa_key_usage_t));
-    if ((usage & PSA_KEY_USAGE_EXPORT) == 0) {
+    if (!wolfpsa_key_exportable(type, usage)) {
         wolfPSA_Store_Close(store);
         return PSA_ERROR_NOT_PERMITTED;
     }
@@ -2778,6 +2902,8 @@ static int wolfpsa_policy_alg_permits(psa_algorithm_t key_alg,
     return PSA_ALG_IS_SIGN_HASH(alg) &&
            PSA_ALG_SIGN_GET_HASH(key_alg) == PSA_ALG_ANY_HASH &&
            PSA_ALG_SIGN_GET_HASH(alg) != PSA_ALG_ANY_HASH &&
+           (PSA_ALG_SIGN_GET_HASH(alg) != PSA_ALG_NONE ||
+            alg == PSA_ALG_RSA_PKCS1V15_SIGN_RAW) &&
            (key_alg & ~PSA_ALG_HASH_MASK) == (alg & ~PSA_ALG_HASH_MASK);
 }
 
@@ -2791,16 +2917,39 @@ int wolfpsa_key_permits_alg(const psa_key_attributes_t* attributes,
                psa_get_key_enrollment_algorithm(attributes), alg);
 }
 
-/* Check whether a key supports a given algorithm and usage combination.
- *
- * PSA Crypto API 1.4 semantics:
- *  - Returns PSA_SUCCESS iff the key exists and its policy permits using
- *    algorithm 'alg' with ALL of the requested usage flags.
- *  - alg == PSA_ALG_NONE: skip algorithm check (only usage is validated).
- *  - Wildcard-hash policy (PSA_ALG_ANY_HASH in key policy) authorises any
- *    concrete hash-and-sign algorithm of the same base family.
- *  - No key material is loaded.
- */
+/* Applies the policy rule of the operation that would use the key. */
+static psa_status_t wolfpsa_key_permits_usage(
+    const psa_key_attributes_t* attributes, psa_algorithm_t alg,
+    psa_key_usage_t usage)
+{
+    int permitted;
+
+    if (PSA_ALG_IS_MAC(alg)) {
+        return wolfpsa_mac_key_permits_alg(attributes, alg) ?
+               wolfpsa_mac_check_length(attributes, alg) :
+               PSA_ERROR_NOT_PERMITTED;
+    }
+    if (PSA_ALG_IS_AEAD(alg)) {
+        return wolfpsa_aead_key_permits_alg(attributes, alg) ?
+               wolfpsa_aead_check_tag_length(alg) : PSA_ERROR_NOT_PERMITTED;
+    }
+    if (PSA_ALG_IS_SIGN(alg) || PSA_ALG_IS_KEY_AGREEMENT(alg)) {
+        permitted = wolfpsa_asymmetric_key_permits_alg(attributes, alg, usage);
+        /* Algorithms that sign messages but name no hash, such as pure EdDSA */
+        if (permitted && PSA_ALG_IS_SIGN_MESSAGE(alg) &&
+            PSA_ALG_SIGN_GET_HASH(alg) == PSA_ALG_NONE &&
+            (usage & (PSA_KEY_USAGE_SIGN_HASH |
+                      PSA_KEY_USAGE_VERIFY_HASH)) != 0) {
+            return PSA_ERROR_INVALID_ARGUMENT;
+        }
+    }
+    else {
+        permitted = wolfpsa_key_permits_alg(attributes, alg);
+    }
+    return permitted ? PSA_SUCCESS : PSA_ERROR_NOT_PERMITTED;
+}
+
+/* Check whether a key supports a given algorithm and usage combination. */
 psa_status_t psa_check_key_usage(psa_key_id_t key,
                                  psa_algorithm_t alg,
                                  psa_key_usage_t usage)
@@ -2818,9 +2967,20 @@ psa_status_t psa_check_key_usage(psa_key_id_t key,
     }
 
     key_usage = psa_get_key_usage_flags(&attributes);
+    if (wolfpsa_key_exportable(attributes.type, key_usage)) {
+        key_usage |= PSA_KEY_USAGE_EXPORT;
+    }
     if ((key_usage & usage) != usage) {
         psa_reset_key_attributes(&attributes);
         return PSA_ERROR_NOT_PERMITTED;
+    }
+
+    if (PSA_ALG_IS_WILDCARD(alg) ||
+        ((usage & (PSA_KEY_USAGE_SIGN_MESSAGE |
+                   PSA_KEY_USAGE_VERIFY_MESSAGE)) != 0 &&
+         PSA_ALG_IS_SIGN(alg) && !PSA_ALG_IS_SIGN_MESSAGE(alg))) {
+        psa_reset_key_attributes(&attributes);
+        return PSA_ERROR_INVALID_ARGUMENT;
     }
 
 #ifdef WOLFSSL_HAVE_SLHDSA
@@ -2830,14 +2990,12 @@ psa_status_t psa_check_key_usage(psa_key_id_t key,
         return status;
     }
 #endif
-    if (alg != PSA_ALG_NONE &&
-             !wolfpsa_key_permits_alg(&attributes, alg)) {
-        psa_reset_key_attributes(&attributes);
-        return PSA_ERROR_NOT_PERMITTED;
+    if (alg != PSA_ALG_NONE) {
+        status = wolfpsa_key_permits_usage(&attributes, alg, usage);
     }
 
     psa_reset_key_attributes(&attributes);
-    return PSA_SUCCESS;
+    return status;
 }
 
 #endif /* WOLFSSL_PSA_ENGINE */

@@ -90,7 +90,25 @@ void psa_reset_key_attributes(psa_key_attributes_t *attributes);
 
 psa_status_t psa_purge_key(psa_key_id_t key);
 
-/* Check whether a key supports a given algorithm and usage combination. */
+/* Check whether the policy of a key permits an algorithm with all of the
+ * requested usage flags. No key material is loaded. PSA_SUCCESS does not mean
+ * that the key type and the build can run the algorithm.
+ *
+ * @param [in]  key    Key identifier.
+ * @param [in]  alg    Algorithm, or PSA_ALG_NONE to check only the usage flags.
+ * @param [in]  usage  Usage flags. EXPORT is always permitted for a public key,
+ *                     but an SLH-DSA key takes it only with PSA_ALG_NONE.
+ * @return  PSA_SUCCESS when permitted.
+ * @return  PSA_ERROR_NOT_PERMITTED when the policy lacks a flag or alg,
+ *          including its MAC or tag length.
+ * @return  PSA_ERROR_INVALID_ARGUMENT for a wildcard alg, a hash-only signature
+ *          algorithm with a message flag, a permitted message-only one with a
+ *          hash flag, a permitted MAC or tag length that is not valid for alg,
+ *          or flags or a hash that an SLH-DSA key cannot use with alg.
+ * @return  PSA_ERROR_NOT_SUPPORTED for a MAC or tag length, or a hash of an
+ *          SLH-DSA key, that this build does not support.
+ * @return  The error of psa_get_key_attributes() when the key cannot be read.
+ */
 psa_status_t psa_check_key_usage(psa_key_id_t key,
                                  psa_algorithm_t alg,
                                  psa_key_usage_t usage);

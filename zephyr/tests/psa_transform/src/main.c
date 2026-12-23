@@ -33,6 +33,7 @@
 
 #include <zephyr/ztest.h>
 #include <psa/crypto.h>
+#include <zephyr/secure_storage/its/store.h>
 #include <zephyr/secure_storage/its/transform.h>
 #include <string.h>
 
@@ -144,6 +145,50 @@ ZTEST(wolfpsa_transform, test_from_store_small_output_buffer)
 			stored, small, out_area, &out_len, &flags),
 		      PSA_ERROR_BUFFER_TOO_SMALL, "small output buffer rejected");
 	zassert_equal(out_area[small], 0xAA, "no write past the output buffer");
+}
+
+/* A persistent key whose stored record was changed cannot be used, but it can
+ * be destroyed and its id imported again. */
+ZTEST(wolfpsa_transform, test_destroy_damaged_key)
+{
+	const psa_key_id_t id = 0x1001;
+	const uint8_t key[16] = {1, 2, 3};
+	uint8_t stored[SECURE_STORAGE_ITS_TRANSFORM_MAX_STORED_DATA_SIZE];
+	psa_key_attributes_t attr = PSA_KEY_ATTRIBUTES_INIT;
+	psa_key_attributes_t read = PSA_KEY_ATTRIBUTES_INIT;
+	secure_storage_its_uid_t uid = { .uid = id };
+	psa_key_id_t out = PSA_KEY_ID_NULL;
+	size_t len = 0;
+	int caller;
+
+	psa_set_key_type(&attr, PSA_KEY_TYPE_AES);
+	psa_set_key_algorithm(&attr, PSA_ALG_CTR);
+	psa_set_key_usage_flags(&attr, PSA_KEY_USAGE_ENCRYPT);
+	psa_set_key_lifetime(&attr, PSA_KEY_LIFETIME_PERSISTENT);
+	psa_set_key_id(&attr, id);
+	zassert_equal(psa_crypto_init(), PSA_SUCCESS, "crypto init");
+	zassert_equal(psa_import_key(&attr, key, sizeof(key), &out),
+		      PSA_SUCCESS, "import");
+
+	/* The provider's caller id has another name in Zephyr 4.5. */
+	for (caller = 0; caller < SECURE_STORAGE_ITS_CALLER_COUNT; caller++) {
+		uid.caller_id = caller;
+		if (secure_storage_its_store_get(uid, sizeof(stored), stored,
+						 &len) == PSA_SUCCESS) {
+			break;
+		}
+	}
+	zassert_true(caller < SECURE_STORAGE_ITS_CALLER_COUNT, "find record");
+	stored[len - 1] ^= 0x01;
+	zassert_equal(secure_storage_its_store_set(uid, len, stored),
+		      PSA_SUCCESS, "change record");
+
+	zassert_equal(psa_get_key_attributes(id, &read),
+		      PSA_ERROR_STORAGE_FAILURE, "damaged key refused");
+	zassert_equal(psa_destroy_key(id), PSA_SUCCESS, "destroy damaged key");
+	zassert_equal(psa_import_key(&attr, key, sizeof(key), &out),
+		      PSA_SUCCESS, "import again");
+	zassert_equal(psa_destroy_key(id), PSA_SUCCESS, "destroy");
 }
 
 ZTEST_SUITE(wolfpsa_transform, NULL, NULL, NULL, NULL, NULL);

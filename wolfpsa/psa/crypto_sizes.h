@@ -35,7 +35,10 @@
 
 #define PSA_HASH_LENGTH(alg)                                        \
     (                                                               \
+        (alg) == PSA_ALG_SHA_256_192 ? 24u :                          \
         (alg) == PSA_ALG_SHAKE128_256 ? 32u :                         \
+        (alg) == PSA_ALG_SHAKE256_192 ? 24u :                         \
+        (alg) == PSA_ALG_SHAKE256_256 ? 32u :                         \
         (alg) == PSA_ALG_SHAKE256_512 ? 64u :                         \
         PSA_ALG_HMAC_GET_HASH(alg) == PSA_ALG_MD5 ? 16u :           \
         PSA_ALG_HMAC_GET_HASH(alg) == PSA_ALG_RIPEMD160 ? 20u :     \
@@ -58,6 +61,9 @@
     (                                                               \
         (alg) == PSA_ALG_SHAKE128_256 ? 168u :                        \
         (alg) == PSA_ALG_SHAKE256_512 ? 136u :                        \
+        (alg) == PSA_ALG_SHAKE256_192 ? 136u :                        \
+        (alg) == PSA_ALG_SHAKE256_256 ? 136u :                        \
+        (alg) == PSA_ALG_SHA_256_192 ? 64u :                          \
         PSA_ALG_HMAC_GET_HASH(alg) == PSA_ALG_MD5 ? 64u :           \
         PSA_ALG_HMAC_GET_HASH(alg) == PSA_ALG_RIPEMD160 ? 64u :     \
         PSA_ALG_HMAC_GET_HASH(alg) == PSA_ALG_SHA_1 ? 64u :         \

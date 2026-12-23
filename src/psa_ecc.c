@@ -41,6 +41,19 @@
 extern int wc_psa_get_ecc_curve_id(psa_key_type_t type, size_t bits);
 int wc_psa_get_hash_type(psa_algorithm_t alg);
 
+/* PSA_ALG_ECDSA_ANY names no hash, so any length but 0 passes here. Anyone can
+ * forge a signature for an empty digest. */
+static int wolfpsa_ecdsa_hash_length_ok(psa_algorithm_t alg, size_t hash_length)
+{
+    psa_algorithm_t hash_alg = PSA_ALG_SIGN_GET_HASH(alg);
+
+    if (hash_length == 0 ||
+        wolfpsa_check_word32_length(hash_length) != PSA_SUCCESS) {
+        return 0;
+    }
+    return hash_alg == 0 || hash_length == PSA_HASH_LENGTH(hash_alg);
+}
+
 #ifdef WOLFPSA_ECC_SP_DIRECT
 #include <wolfpsa/psa_p256.h>
 
@@ -103,7 +116,7 @@ psa_status_t psa_asymmetric_sign_ecc(psa_key_type_t key_type,
         return PSA_ERROR_NOT_SUPPORTED;
     }
     if (key_buffer_size != WOLFPSA_P256_SCALAR_LEN ||
-        wolfpsa_check_word32_length(hash_length) != PSA_SUCCESS) {
+        !wolfpsa_ecdsa_hash_length_ok(alg, hash_length)) {
         return PSA_ERROR_INVALID_ARGUMENT;
     }
     if (signature_size < WOLFPSA_P256_SIG_LEN) {
@@ -148,7 +161,7 @@ psa_status_t psa_asymmetric_verify_ecc(psa_key_type_t key_type,
     if (!wolfpsa_is_p256(key_type, key_bits)) {
         return PSA_ERROR_NOT_SUPPORTED;
     }
-    if (wolfpsa_check_word32_length(hash_length) != PSA_SUCCESS) {
+    if (!wolfpsa_ecdsa_hash_length_ok(alg, hash_length)) {
         return PSA_ERROR_INVALID_ARGUMENT;
     }
     status = wolfpsa_p256_key_point(key_type, key_buffer, key_buffer_size,
@@ -288,7 +301,7 @@ psa_status_t psa_asymmetric_sign_ecc(psa_key_type_t key_type,
         return PSA_ERROR_NOT_SUPPORTED;
     }
     if ((wolfpsa_check_word32_length(key_buffer_size) != PSA_SUCCESS) ||
-        (wolfpsa_check_word32_length(hash_length) != PSA_SUCCESS)) {
+        !wolfpsa_ecdsa_hash_length_ok(alg, hash_length)) {
         return PSA_ERROR_INVALID_ARGUMENT;
     }
     
@@ -472,7 +485,7 @@ psa_status_t psa_asymmetric_verify_ecc(psa_key_type_t key_type,
         return PSA_ERROR_NOT_SUPPORTED;
     }
     if ((wolfpsa_check_word32_length(key_buffer_size) != PSA_SUCCESS) ||
-        (wolfpsa_check_word32_length(hash_length) != PSA_SUCCESS)) {
+        !wolfpsa_ecdsa_hash_length_ok(alg, hash_length)) {
         return PSA_ERROR_INVALID_ARGUMENT;
     }
     

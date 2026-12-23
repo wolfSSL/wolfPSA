@@ -447,6 +447,7 @@ static psa_status_t wolfpsa_kdf_validate_step(wolfpsa_kdf_ctx_t *ctx,
     else if (PSA_ALG_IS_TLS12_PSK_TO_MS(ctx->alg)) {
         if (step != PSA_KEY_DERIVATION_INPUT_SECRET &&
             step != PSA_KEY_DERIVATION_INPUT_OTHER_SECRET &&
+            step != PSA_KEY_DERIVATION_INPUT_LABEL &&
             step != PSA_KEY_DERIVATION_INPUT_SEED) {
             return PSA_ERROR_INVALID_ARGUMENT;
         }
@@ -459,12 +460,17 @@ static psa_status_t wolfpsa_kdf_validate_step(wolfpsa_kdf_ctx_t *ctx,
             }
         }
         if (step == PSA_KEY_DERIVATION_INPUT_OTHER_SECRET) {
-            if ((ctx->steps_set & WOLFPSA_KDF_STEP_SEED) == 0) {
+            if ((ctx->steps_set & WOLFPSA_KDF_STEP_SEED) == 0 ||
+                (ctx->steps_set & WOLFPSA_KDF_STEP_SECRET) != 0) {
                 return PSA_ERROR_BAD_STATE;
             }
             if (data_length > (size_t)UINT16_MAX) {
                 return PSA_ERROR_INVALID_ARGUMENT;
             }
+        }
+        if (step == PSA_KEY_DERIVATION_INPUT_LABEL &&
+            (ctx->steps_set & WOLFPSA_KDF_STEP_SECRET) == 0) {
+            return PSA_ERROR_BAD_STATE;
         }
         return PSA_SUCCESS;
     }
@@ -943,6 +949,7 @@ static int wolfpsa_kdf_key_alg_permitted(const wolfpsa_kdf_ctx_t *ctx,
     }
     if (ctx->is_key_agreement) {
         return PSA_ALG_IS_KEY_AGREEMENT(key_alg) &&
+               PSA_ALG_KEY_AGREEMENT_GET_BASE(key_alg) == ctx->ka_alg &&
                PSA_ALG_KEY_AGREEMENT_GET_KDF(key_alg) == ctx->alg;
     }
     return key_alg == ctx->alg;
@@ -1403,6 +1410,7 @@ static psa_status_t wolfpsa_kdf_tls12_psk_to_ms(wolfpsa_kdf_ctx_t *ctx,
     premaster_len = 2u + ctx->secret_length + 2u + other_secret_length;
     if ((wolfpsa_check_word32_length(output_length) != PSA_SUCCESS) ||
         (wolfpsa_check_word32_length(premaster_len) != PSA_SUCCESS) ||
+        (wolfpsa_check_word32_length(ctx->label_length) != PSA_SUCCESS) ||
         (wolfpsa_check_word32_length(ctx->seed_length) != PSA_SUCCESS)) {
         return PSA_ERROR_INVALID_ARGUMENT;
     }
@@ -1428,7 +1436,7 @@ static psa_status_t wolfpsa_kdf_tls12_psk_to_ms(wolfpsa_kdf_ctx_t *ctx,
 
     ret = wc_PRF_TLS(output, (word32)output_length,
                      premaster, (word32)premaster_len,
-                     (const byte *)"master secret", 13u,
+                     ctx->label, (word32)ctx->label_length,
                      ctx->seed, (word32)ctx->seed_length,
                      1, prf_mac, NULL,
                      wolfPSA_GetDefaultDevID());
@@ -2021,7 +2029,7 @@ static psa_status_t wolfpsa_kdf_output_bytes(psa_key_derivation_operation_t *
     size_t total_output_length;
     psa_status_t status;
 
-    if (ctx == NULL || output == NULL) {
+    if (ctx == NULL || (output == NULL && output_length != 0)) {
         return PSA_ERROR_BAD_STATE;
     }
 
@@ -2053,15 +2061,10 @@ static psa_status_t wolfpsa_kdf_output_bytes(psa_key_derivation_operation_t *
         }
     }
 #ifdef WOLFPSA_TLS12_PRF
-    else if (PSA_ALG_IS_TLS12_PRF(ctx->alg)) {
+    else if (PSA_ALG_IS_TLS12_PRF(ctx->alg) ||
+             PSA_ALG_IS_TLS12_PSK_TO_MS(ctx->alg)) {
         if ((ctx->steps_set & WOLFPSA_KDF_STEP_SECRET) == 0 ||
             (ctx->steps_set & WOLFPSA_KDF_STEP_LABEL) == 0 ||
-            (ctx->steps_set & WOLFPSA_KDF_STEP_SEED) == 0) {
-            return PSA_ERROR_BAD_STATE;
-        }
-    }
-    else if (PSA_ALG_IS_TLS12_PSK_TO_MS(ctx->alg)) {
-        if ((ctx->steps_set & WOLFPSA_KDF_STEP_SECRET) == 0 ||
             (ctx->steps_set & WOLFPSA_KDF_STEP_SEED) == 0) {
             return PSA_ERROR_BAD_STATE;
         }
@@ -2109,6 +2112,9 @@ static psa_status_t wolfpsa_kdf_output_bytes(psa_key_derivation_operation_t *
     total_output_length = ctx->output_offset + output_length;
     if (total_output_length < ctx->output_offset) {
         return PSA_ERROR_INVALID_ARGUMENT;
+    }
+    if (output_length == 0) {
+        return PSA_SUCCESS;
     }
 
 #ifdef WOLFPSA_HKDF_STREAM
@@ -2349,6 +2355,29 @@ psa_status_t psa_key_derivation_verify_bytes(psa_key_derivation_operation_t *
                                                      expected_length));
 }
 
+/* Whether an expected-output key can be used with the operation */
+static psa_status_t wolfpsa_kdf_check_expected_key(
+    const wolfpsa_kdf_ctx_t *ctx, const psa_key_attributes_t *attributes)
+{
+    psa_key_type_t type = PSA_ALG_IS_PBKDF2(ctx->alg) ?
+                          PSA_KEY_TYPE_PASSWORD_HASH : PSA_KEY_TYPE_RAW_DATA;
+
+    if ((psa_get_key_usage_flags(attributes) &
+         PSA_KEY_USAGE_VERIFY_DERIVATION) == 0) {
+        return PSA_ERROR_NOT_PERMITTED;
+    }
+    if (psa_get_key_type(attributes) != type) {
+        return PSA_ERROR_INVALID_ARGUMENT;
+    }
+    if (!wolfpsa_kdf_key_alg_permitted(ctx,
+                                       psa_get_key_algorithm(attributes)) &&
+        !wolfpsa_kdf_key_alg_permitted(
+            ctx, psa_get_key_enrollment_algorithm(attributes))) {
+        return PSA_ERROR_NOT_PERMITTED;
+    }
+    return PSA_SUCCESS;
+}
+
 static psa_status_t wolfpsa_kdf_verify_key(psa_key_derivation_operation_t *
                                            operation,
                                            psa_key_id_t expected)
@@ -2363,33 +2392,15 @@ static psa_status_t wolfpsa_kdf_verify_key(psa_key_derivation_operation_t *
         return PSA_ERROR_BAD_STATE;
     }
 
-    status = psa_get_key_attributes(expected, &attributes);
-    if (status != PSA_SUCCESS) {
-        return status;
-    }
-
-    if ((psa_get_key_usage_flags(&attributes) & PSA_KEY_USAGE_VERIFY_DERIVATION)
-        == 0) {
-        return PSA_ERROR_NOT_PERMITTED;
-    }
-
-    if (PSA_ALG_IS_PBKDF2(ctx->alg)) {
-        if (psa_get_key_type(&attributes) != PSA_KEY_TYPE_PASSWORD_HASH) {
-            return PSA_ERROR_INVALID_ARGUMENT;
-        }
-    }
-    else if (psa_get_key_type(&attributes) != PSA_KEY_TYPE_RAW_DATA) {
-        return PSA_ERROR_INVALID_ARGUMENT;
-    }
-    status = wolfpsa_get_key_data(expected, NULL, &expected_data,
+    status = wolfpsa_get_key_data(expected, &attributes, &expected_data,
                                   &expected_length);
-    if (status != PSA_SUCCESS) {
-        wolfpsa_forcezero_free_key_data(expected_data, expected_length);
-        return status;
+    if (status == PSA_SUCCESS) {
+        status = wolfpsa_kdf_check_expected_key(ctx, &attributes);
     }
-
-    status = psa_key_derivation_verify_bytes(operation, expected_data,
-                                             expected_length);
+    if (status == PSA_SUCCESS) {
+        status = psa_key_derivation_verify_bytes(operation, expected_data,
+                                                 expected_length);
+    }
     wolfpsa_forcezero_free_key_data(expected_data, expected_length);
     return status;
 }

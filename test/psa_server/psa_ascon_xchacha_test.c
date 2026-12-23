@@ -257,6 +257,9 @@ static int test_ascon_aead128(void)
     uint8_t enc_out[17];
     uint8_t dec_out[1];
     size_t enc_out_len = 0;
+    static const uint8_t zero_pt[40] = { 0 };
+    uint8_t long_pt[40];
+    uint8_t long_ct[56];
     size_t dec_out_len = 0;
     psa_aead_operation_t setup_op = PSA_AEAD_OPERATION_INIT;
     psa_status_t st;
@@ -348,6 +351,29 @@ static int test_ascon_aead128(void)
             (void)psa_destroy_key(key_id);
             return 1;
         }
+    }
+
+    /* --- A bad tag leaves no plaintext in the output --------------------- */
+    memset(long_pt, 0x5a, sizeof(long_pt));
+    st = psa_aead_encrypt(key_id, PSA_ALG_ASCON_AEAD128,
+                          ascon_aead128_nonce, sizeof(ascon_aead128_nonce),
+                          NULL, 0, long_pt, sizeof(long_pt),
+                          long_ct, sizeof(long_ct), &enc_out_len);
+    if (expect_status("ascon_aead128 long encrypt", st, PSA_SUCCESS) != 0) {
+        (void)psa_destroy_key(key_id);
+        return 1;
+    }
+    long_ct[sizeof(long_ct) - 1] ^= 0xFF;
+    st = psa_aead_decrypt(key_id, PSA_ALG_ASCON_AEAD128,
+                          ascon_aead128_nonce, sizeof(ascon_aead128_nonce),
+                          NULL, 0, long_ct, sizeof(long_ct),
+                          long_pt, sizeof(long_pt), &dec_out_len);
+    if (expect_status("ascon_aead128 long tampered tag", st,
+                      PSA_ERROR_INVALID_SIGNATURE) != 0 ||
+        expect_buf_eq("ascon_aead128 output after a bad tag", long_pt,
+                      zero_pt, sizeof(long_pt)) != 0) {
+        (void)psa_destroy_key(key_id);
+        return 1;
     }
 
     /* --- Wrong nonce length (12 bytes) must return INVALID_ARGUMENT ------ */
@@ -459,8 +485,10 @@ static int test_xchacha20_poly1305(void)
     /* encrypt output: ciphertext (114) + tag (16) = 130 bytes */
     uint8_t enc_out[130];
     uint8_t dec_out[114];
+    uint8_t empty_out[16];
     size_t enc_out_len = 0;
     size_t dec_out_len = 0;
+    size_t empty_len = 0;
     psa_aead_operation_t setup_op = PSA_AEAD_OPERATION_INIT;
     psa_status_t st;
 
@@ -529,6 +557,26 @@ static int test_xchacha20_poly1305(void)
     }
     if (expect_buf_eq("xchacha20_poly1305 decrypt plaintext",
                       dec_out, xchacha_pt, sizeof(xchacha_pt)) != 0) {
+        (void)psa_destroy_key(key_id);
+        return 1;
+    }
+
+    /* --- An empty plaintext may be a NULL buffer -------------------------- */
+    st = psa_aead_encrypt(key_id, PSA_ALG_XCHACHA20_POLY1305,
+                          xchacha_nonce, sizeof(xchacha_nonce),
+                          xchacha_aad, sizeof(xchacha_aad),
+                          NULL, 0, empty_out, sizeof(empty_out), &empty_len);
+    if (expect_status("xchacha20_poly1305 encrypt (NULL, 0)",
+                      st, PSA_SUCCESS) != 0 || empty_len != sizeof(empty_out)) {
+        (void)psa_destroy_key(key_id);
+        return 1;
+    }
+    st = psa_aead_decrypt(key_id, PSA_ALG_XCHACHA20_POLY1305,
+                          xchacha_nonce, sizeof(xchacha_nonce),
+                          xchacha_aad, sizeof(xchacha_aad),
+                          empty_out, sizeof(empty_out), NULL, 0, &empty_len);
+    if (expect_status("xchacha20_poly1305 decrypt to (NULL, 0)",
+                      st, PSA_SUCCESS) != 0 || empty_len != 0) {
         (void)psa_destroy_key(key_id);
         return 1;
     }

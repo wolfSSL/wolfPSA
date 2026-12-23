@@ -50,6 +50,7 @@ static uint8_t g_data[1024];
 static size_t g_len = 0;
 static int g_exists = 0;
 static int g_close_ret = WOLFPSA_STORE_OK;
+static int g_read_ret = 0;
 
 static void mock_reset(void)
 {
@@ -58,6 +59,7 @@ static void mock_reset(void)
     g_len = 0;
     g_exists = 0;
     g_close_ret = WOLFPSA_STORE_OK;
+    g_read_ret = 0;
 }
 
 int wolfPSA_Store_Open(int type, unsigned long id1, unsigned long id2, int read,
@@ -88,6 +90,9 @@ int wolfPSA_Store_OpenSz(int type, unsigned long id1, unsigned long id2,
 int wolfPSA_Store_Read(void* store, unsigned char* buffer, int len)
 {
     (void)store;
+    if (g_read_ret < 0) {
+        return g_read_ret;
+    }
     if (!g_exists || (size_t)len < g_len) {
         return -1;
     }
@@ -301,6 +306,46 @@ static int test_close_commit_failure(void)
     return ok;
 }
 
+/* psa_destroy_key() keeps a record that cannot be read and removes one the
+ * backend reports as damaged, at the open or at the read. */
+static int test_destroy(void)
+{
+    static const struct {
+        const char* name;
+        int open_ret;
+        int read_ret;
+        psa_status_t want;
+        int kept;
+    } cases[] = {
+        { "open error", WOLFPSA_STORE_IO_ERROR, 0, PSA_ERROR_STORAGE_FAILURE,
+          1 },
+        { "read error", 0, WOLFPSA_STORE_IO_ERROR, PSA_ERROR_STORAGE_FAILURE,
+          1 },
+        { "read out of memory", 0, MEMORY_E, PSA_ERROR_INSUFFICIENT_MEMORY,
+          1 },
+        { "damaged at open", WOLFPSA_STORE_DAMAGED, 0, PSA_SUCCESS, 0 },
+        { "damaged at read", 0, WOLFPSA_STORE_DAMAGED, PSA_SUCCESS, 0 }
+    };
+    psa_status_t st;
+    size_t i;
+    int ok = 1;
+
+    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        mock_reset();
+        g_exists = 1;
+        g_len = 16;
+        g_probe_ret = cases[i].open_ret;
+        g_read_ret = cases[i].read_ret;
+        st = psa_destroy_key(0x1000);
+        if (st != cases[i].want || g_exists != cases[i].kept) {
+            printf("FAIL destroy, %s: status %d, record %s\n", cases[i].name,
+                   (int)st, g_exists ? "kept" : "removed");
+            ok = 0;
+        }
+    }
+    return ok;
+}
+
 int main(void)
 {
     int ok = 1;
@@ -325,6 +370,9 @@ int main(void)
         ok = 0;
     }
     if (!test_close_commit_failure()) {
+        ok = 0;
+    }
+    if (!test_destroy()) {
         ok = 0;
     }
 

@@ -36,6 +36,11 @@ extern "C" {
 #define WOLFPSA_STORE_OK             0
 #define WOLFPSA_STORE_NOT_AVAILABLE  (-4)
 #define WOLFPSA_STORE_IO_ERROR       (-5)
+/* The record exists but fails its integrity check, for example because it was
+ * changed. psa_destroy_key() removes such a record, or one that is too short
+ * for its header, and keeps it on any other read error. A backend has to report
+ * damage it detects, and must not return a short length for a failed read. */
+#define WOLFPSA_STORE_DAMAGED        (-6)
 /* A backend that fails to allocate its own context or buffers returns the
  * wolfCrypt MEMORY_E instead, which psa_key_storage.c reports as
  * PSA_ERROR_INSUFFICIENT_MEMORY rather than PSA_ERROR_STORAGE_FAILURE. */
@@ -50,6 +55,7 @@ extern "C" {
  * @param [out]  store  Return pointer to context data.
  * @return  0 on success.
  * @return  -4 when data not available.
+ * @return  WOLFPSA_STORE_DAMAGED when reading a damaged record.
  * @return  Other value to indicate failure.
  */
 int wolfPSA_Store_Open(int type, unsigned long id1, unsigned long id2, int read,
@@ -66,6 +72,7 @@ int wolfPSA_Store_Open(int type, unsigned long id1, unsigned long id2, int read,
  * @param [out]  store       Return pointer to context data.
  * @return  0 on success.
  * @return  -4 when data not available.
+ * @return  WOLFPSA_STORE_DAMAGED when reading a damaged record.
  * @return  Other value to indicate failure.
  */
 int wolfPSA_Store_OpenSz(int type, unsigned long id1, unsigned long id2, int read,
@@ -100,7 +107,8 @@ int wolfPSA_Store_Close(void* store);
  * @param [in, out]  buffer  Buffer to hold data read.
  * @param [in]       len     Length of data required.
  * @return  Length of data read into buffer.
- * @return  -ve to indicate failure.
+ * @return  WOLFPSA_STORE_DAMAGED when the record is damaged.
+ * @return  Other -ve value to indicate failure.
  */
 int wolfPSA_Store_Read(void* store, unsigned char* buffer, int len);
 

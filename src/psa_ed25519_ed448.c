@@ -45,6 +45,16 @@
 #include <wolfssl/wolfcrypt/ed448.h>
 #endif
 
+/* wolfCrypt reports a signature with S out of range as BAD_FUNC_ARG. */
+static psa_status_t wolfpsa_eddsa_verify_status(int ret, int verify_res)
+{
+    if (ret == WC_NO_ERR_TRACE(BAD_FUNC_ARG) ||
+        (ret == 0 && verify_res != 1)) {
+        return PSA_ERROR_INVALID_SIGNATURE;
+    }
+    return wc_error_to_psa_status(ret);
+}
+
 #ifdef HAVE_ED25519
 /* Sign a hash or short message with an ED25519 private key */
 psa_status_t psa_asymmetric_sign_ed25519(psa_key_type_t key_type,
@@ -227,6 +237,11 @@ psa_status_t psa_asymmetric_verify_ed25519(psa_key_type_t key_type,
         return wc_error_to_psa_status(ret);
     }
 
+    if (signature_length != ED25519_SIG_SIZE) {
+        wc_ed25519_free(&ed_key);
+        return PSA_ERROR_INVALID_SIGNATURE;
+    }
+
     if (alg == PSA_ALG_ED25519PH) {
         /* HashEdDSA: verify the prehash with optional context */
         ret = wc_ed25519ph_verify_hash(signature, (word32)signature_length,
@@ -245,15 +260,7 @@ psa_status_t psa_asymmetric_verify_ed25519(psa_key_type_t key_type,
 
     wc_ed25519_free(&ed_key);
 
-    if (ret != 0) {
-        return wc_error_to_psa_status(ret);
-    }
-
-    if (verify_res != 1) {
-        return PSA_ERROR_INVALID_SIGNATURE;
-    }
-
-    return PSA_SUCCESS;
+    return wolfpsa_eddsa_verify_status(ret, verify_res);
 }
 
 /* Generate an ED25519 key pair */
@@ -609,6 +616,11 @@ psa_status_t psa_asymmetric_verify_ed448(psa_key_type_t key_type,
         return wc_error_to_psa_status(ret);
     }
 
+    if (signature_length != ED448_SIG_SIZE) {
+        wc_ed448_free(&ed_key);
+        return PSA_ERROR_INVALID_SIGNATURE;
+    }
+
     if (alg == PSA_ALG_ED448PH) {
         /* HashEdDSA: verify the prehash with optional context */
         ret = wc_ed448ph_verify_hash(signature, (word32)signature_length,
@@ -624,15 +636,7 @@ psa_status_t psa_asymmetric_verify_ed448(psa_key_type_t key_type,
 
     wc_ed448_free(&ed_key);
 
-    if (ret != 0) {
-        return wc_error_to_psa_status(ret);
-    }
-
-    if (verify_res != 1) {
-        return PSA_ERROR_INVALID_SIGNATURE;
-    }
-
-    return PSA_SUCCESS;
+    return wolfpsa_eddsa_verify_status(ret, verify_res);
 }
 
 /* Generate an ED448 key pair */

@@ -62,7 +62,7 @@
 
 #include <psa_store.h>
 
-/* WOLFPSA_STORE_NOT_AVAILABLE / WOLFPSA_STORE_IO_ERROR come from psa_store.h. */
+/* The WOLFPSA_STORE_* return codes come from psa_store.h. */
 
 #if defined(CONFIG_SECURE_STORAGE)
 
@@ -81,6 +81,7 @@
 #define BUILDING_MBEDTLS_CRYPTO
 #endif
 #include <psa/internal_trusted_storage.h>
+#include <zephyr/version.h>
 
 /* Per-open context. For writes, buf accumulates the object until it is
  * committed; for reads, buf is the snapshot taken at open, off the sequential
@@ -92,6 +93,19 @@ typedef struct WolfpsaZephyrStore {
     size_t off;
     int write;
 } WolfpsaZephyrStore;
+
+/* Before 4.5 Zephyr reports every transform failure as GENERIC_ERROR, so a
+ * damaged record cannot be told from a passing error there. */
+static int wolfpsa_store_read_error(psa_status_t st)
+{
+    int damaged = (st == PSA_ERROR_INVALID_SIGNATURE ||
+                   st == PSA_ERROR_DATA_CORRUPT);
+
+#if ZEPHYR_VERSION_CODE < ZEPHYR_VERSION(4, 5, 0)
+    damaged = damaged || (st == PSA_ERROR_GENERIC_ERROR);
+#endif
+    return damaged ? WOLFPSA_STORE_DAMAGED : WOLFPSA_STORE_IO_ERROR;
+}
 
 /* Map a wolfPSA store record identity to an ITS UID. Only WOLFPSA_STORE_KEY
  * records exist today and id2 is always 0; the UID is the key id itself. */
@@ -134,7 +148,7 @@ int wolfPSA_Store_OpenSz(int type, unsigned long id1, unsigned long id2, int
             return WOLFPSA_STORE_NOT_AVAILABLE;
         }
         if (st != PSA_SUCCESS) {
-            return WOLFPSA_STORE_IO_ERROR;
+            return wolfpsa_store_read_error(st);
         }
     }
 
@@ -165,7 +179,7 @@ int wolfPSA_Store_OpenSz(int type, unsigned long id1, unsigned long id2, int
             wc_ForceZero(ctx->buf, (size_t)info.size);
             XFREE(ctx->buf, NULL, DYNAMIC_TYPE_TMP_BUFFER);
             XFREE(ctx, NULL, DYNAMIC_TYPE_TMP_BUFFER);
-            return WOLFPSA_STORE_IO_ERROR;
+            return wolfpsa_store_read_error(st);
         }
         ctx->len = got;
     }

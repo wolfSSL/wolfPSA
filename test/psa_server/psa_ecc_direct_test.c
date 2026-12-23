@@ -363,6 +363,39 @@ static void test_ecdh(void)
     (void)psa_destroy_key(a);
 }
 
+/* A 31-byte digest for ECDSA with SHA-256 is refused. ECDSA_ANY takes 20 bytes
+ * but not 0, for which r = s = x of the public key is a valid signature. */
+static void test_digest_length(const uint8_t *hash)
+{
+    psa_key_usage_t usage = PSA_KEY_USAGE_SIGN_HASH | PSA_KEY_USAGE_VERIFY_HASH;
+    psa_key_id_t id;
+    uint8_t sig[64];
+    size_t len = 0;
+
+    check(import(P256_PAIR, k_priv, sizeof(k_priv), usage, P256_ALG, &id) ==
+          PSA_SUCCESS, "import for the digest length");
+    check(psa_sign_hash(id, P256_ALG, hash, 31, sig, sizeof(sig), &len) ==
+          PSA_ERROR_INVALID_ARGUMENT, "sign of a 31-byte digest refused");
+    check(psa_verify_hash(id, P256_ALG, hash, 31, k_sig, sizeof(k_sig)) ==
+          PSA_ERROR_INVALID_ARGUMENT, "verify of a 31-byte digest refused");
+    (void)psa_destroy_key(id);
+
+    check(import(P256_PAIR, k_priv, sizeof(k_priv), usage, PSA_ALG_ECDSA_ANY,
+                 &id) == PSA_SUCCESS, "import for ECDSA_ANY");
+    check(psa_sign_hash(id, PSA_ALG_ECDSA_ANY, hash, 20, sig, sizeof(sig),
+                        &len) == PSA_SUCCESS &&
+          psa_verify_hash(id, PSA_ALG_ECDSA_ANY, hash, 20, sig, len) ==
+          PSA_SUCCESS, "ECDSA_ANY takes a 20-byte digest");
+    memcpy(sig, k_pub + 1, 32);
+    memcpy(sig + 32, k_pub + 1, 32);
+    check(psa_verify_hash(id, PSA_ALG_ECDSA_ANY, hash, 0, sig, sizeof(sig)) ==
+          PSA_ERROR_INVALID_ARGUMENT, "verify of an empty digest refused");
+    check(psa_sign_hash(id, PSA_ALG_ECDSA_ANY, hash, 0, sig, sizeof(sig),
+                        &len) == PSA_ERROR_INVALID_ARGUMENT,
+          "sign of an empty digest refused");
+    (void)psa_destroy_key(id);
+}
+
 static void test_generate(const uint8_t *hash)
 {
     psa_key_attributes_t attr = psa_key_attributes_init();
@@ -398,6 +431,7 @@ int main(void)
                            hash, sizeof(hash), &len) == PSA_SUCCESS,
           "hash the RFC 6979 message");
     test_known_answer(hash);
+    test_digest_length(hash);
     test_signature_range(hash);
     test_key_import();
     test_sign_cross(hash);

@@ -244,7 +244,8 @@ static psa_status_t run_case(const struct want_case* c)
             PSA_KEY_DERIVATION_INPUT_LABEL);
     }
     if (PSA_ALG_IS_TLS12_PSK_TO_MS(c->alg)) {
-        return run_kdf(c->alg, PSA_KEY_DERIVATION_INPUT_SEED, 0);
+        return run_kdf(c->alg, PSA_KEY_DERIVATION_INPUT_SEED,
+            PSA_KEY_DERIVATION_INPUT_LABEL);
     }
     if (PSA_ALG_IS_KEY_DERIVATION(c->alg)) {
         return run_kdf(c->alg, 0, PSA_KEY_DERIVATION_INPUT_LABEL);
