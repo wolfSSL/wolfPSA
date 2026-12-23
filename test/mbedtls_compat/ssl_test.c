@@ -74,6 +74,9 @@ int mbedtls_ssl_flush_output(mbedtls_ssl_context* ssl);
 #define EKU_SRV_FILE "server5.eku-srv.crt"
 /* And with client authentication as its only one */
 #define EKU_CLI_FILE "server5.eku-cli.crt"
+/* With a P-384 key, unlike server5.crt */
+#define P384_CERT_FILE "ecdsa_secp384r1.crt"
+#define P384_KEY_FILE  "ecdsa_secp384r1.key"
 /* localhost, two intermediate CAs, then test-ca.crt */
 #define CHAIN_FILE "server10_int3_int-ca2.crt"
 #define LEAF_FILE  "server10.crt"
@@ -602,6 +605,19 @@ static int PipeFind(const Pipe* p, const void* s, size_t len)
 static int PipeHas(const Pipe* p, const char* s)
 {
     return PipeFind(p, s, strlen(s)) >= 0;
+}
+
+/* p has a fatal alert with code and nothing else. Not the record version,
+ * bytes 1 and 2. */
+static int PipeIsAlert(const Pipe* p, unsigned char code)
+{
+    static const unsigned char head[] = {
+        MBEDTLS_SSL_MSG_ALERT, 0, 0, 0, 2, MBEDTLS_SSL_ALERT_LEVEL_FATAL
+    };
+
+    return p->len == sizeof(head) + 1 && p->buf[0] == head[0] &&
+        memcmp(p->buf + 3, head + 3, sizeof(head) - 3) == 0 &&
+        p->buf[sizeof(head)] == code;
 }
 
 /* RFC 6066 has no IP addresses in server_name */
@@ -1818,10 +1834,6 @@ static int ReadCloseNotify(void)
 /* As in Mbed TLS, after WANT_WRITE the next call sends the alert once */
 static int SendAlertPlain(void)
 {
-    static const unsigned char want[] = {
-        MBEDTLS_SSL_MSG_ALERT, 0, 0, 0, 2, MBEDTLS_SSL_ALERT_LEVEL_FATAL,
-        MBEDTLS_SSL_ALERT_MSG_HANDSHAKE_FAILURE
-    };
     int ok = mbedtls_ssl_send_alert_message(NULL,
             MBEDTLS_SSL_ALERT_LEVEL_FATAL,
             MBEDTLS_SSL_ALERT_MSG_HANDSHAKE_FAILURE) ==
@@ -1837,12 +1849,10 @@ static int SendAlertPlain(void)
             MBEDTLS_ERR_SSL_WANT_WRITE && toServer.len == 0;
         cli.sendErr = 0;
     }
-    /* Not the record version, bytes 1 and 2 */
     ok = ok && mbedtls_ssl_send_alert_message(&cli.ssl,
             MBEDTLS_SSL_ALERT_LEVEL_FATAL,
             MBEDTLS_SSL_ALERT_MSG_HANDSHAKE_FAILURE) == 0 &&
-        toServer.len == sizeof(want) && toServer.buf[0] == want[0] &&
-        memcmp(toServer.buf + 3, want + 3, sizeof(want) - 3) == 0;
+        PipeIsAlert(&toServer, MBEDTLS_SSL_ALERT_MSG_HANDSHAKE_FAILURE);
     PeerFree(&cli);
     return ok;
 }
@@ -3945,13 +3955,30 @@ static const struct {
     { groupsP384, groupsUnknown, "SECP384R1", 0 }
 };
 
+/* PeersVersion(), with a server certificate on P-384. The TLS 1.2 clients
+ * here that connect offer it, and some wolfSSL versions refuse one on a curve
+ * the client did not offer. */
+static int GroupPeers(mbedtls_ssl_protocol_version version,
+    mbedtls_x509_crt* crt, mbedtls_pk_context* key)
+{
+    return PeersVersion(version) &&
+        mbedtls_x509_crt_parse_file(crt, P384_CERT_FILE) == 0 &&
+        mbedtls_pk_parse_keyfile(key, P384_KEY_FILE, NULL) == 0 &&
+        mbedtls_ssl_conf_own_cert(&srv.conf, crt, key) == 0;
+}
+
 static int GroupCase(size_t i, mbedtls_ssl_protocol_version version)
 {
     const char* const group = groupCases[i].group;
+    mbedtls_x509_crt crt;
+    mbedtls_pk_context key;
     int c = -1;
     int s = -1;
-    int ok = PeersVersion(version);
+    int ok;
 
+    mbedtls_x509_crt_init(&crt);
+    mbedtls_pk_init(&key);
+    ok = GroupPeers(version, &crt, &key);
     if (ok) {
         /* After setup, so they apply at the handshake */
         mbedtls_ssl_conf_groups(&cli.conf, groupCases[i].cli);
@@ -3980,6 +4007,8 @@ static int GroupCase(size_t i, mbedtls_ssl_protocol_version version)
     }
     PeerFree(&cli);
     PeerFree(&srv);
+    mbedtls_pk_free(&key);
+    mbedtls_x509_crt_free(&crt);
     return ok;
 }
 
@@ -4001,16 +4030,22 @@ static int GroupsTls12(void)
 }
 
 /* The server takes P-256 from a ClientHello changed to offer it. The client
- * sends nothing more. */
+ * sends no more handshake messages, and a wolfSSL that refuses the group
+ * sends an alert. */
 static int GroupNotOffered(void)
 {
     /* supported_groups with P-384 only */
     static const unsigned char offer[] = {
         0x00, 0x0a, 0x00, 0x04, 0x00, 0x02, 0x00, (unsigned char)P384
     };
+    mbedtls_x509_crt crt;
+    mbedtls_pk_context key;
     int at = -1;
-    int ok = PeersVersion(MBEDTLS_SSL_VERSION_TLS1_2);
+    int ok;
 
+    mbedtls_x509_crt_init(&crt);
+    mbedtls_pk_init(&key);
+    ok = GroupPeers(MBEDTLS_SSL_VERSION_TLS1_2, &crt, &key);
     if (ok) {
         mbedtls_ssl_conf_groups(&cli.conf, groupsP384);
         ok = mbedtls_ssl_handshake(&cli.ssl) == MBEDTLS_ERR_SSL_WANT_READ;
@@ -4024,10 +4059,13 @@ static int GroupNotOffered(void)
         ok = mbedtls_ssl_handshake(&srv.ssl) == MBEDTLS_ERR_SSL_WANT_READ &&
             mbedtls_ssl_handshake(&cli.ssl) ==
                 MBEDTLS_ERR_SSL_ILLEGAL_PARAMETER &&
-            toServer.len == 0;
+            (toServer.len == 0 || PipeIsAlert(&toServer,
+                MBEDTLS_SSL_ALERT_MSG_ILLEGAL_PARAMETER));
     }
     PeerFree(&cli);
     PeerFree(&srv);
+    mbedtls_pk_free(&key);
+    mbedtls_x509_crt_free(&crt);
     return ok;
 }
 #endif /* MBEDTLS_SSL_PROTO_TLS1_2 */
@@ -5408,7 +5446,8 @@ static int Tls13TicketTls12Off(void)
 }
 
 #if defined(PSA_WANT_ECC_SECP_R1_256) && defined(PSA_WANT_ECC_SECP_R1_384)
-/* A session from a handshake with a group no longer in the list */
+/* A session from a handshake with a group no longer in the list. The key
+ * share is of the list, so the server takes it without a retry. */
 static int GroupsResumed(void)
 {
     unsigned char buf[16];
@@ -5423,8 +5462,12 @@ static int GroupsResumed(void)
     if (ok) {
         mbedtls_ssl_conf_groups(&cli.conf, groupsP384);
         mbedtls_ssl_conf_groups(&srv.conf, groupsP384);
-        ok = Reconnect(&session) == 1 && GroupIs(&cli, "SECP384R1") &&
-            GroupIs(&srv, "SECP384R1");
+        ok = Restart(&session) &&
+            mbedtls_ssl_handshake(&cli.ssl) == MBEDTLS_ERR_SSL_WANT_READ &&
+            mbedtls_ssl_handshake(&srv.ssl) == MBEDTLS_ERR_SSL_WANT_READ &&
+            !PipeHas(&toClient, HRR_RANDOM) && Connected() &&
+            wolfSSL_session_reused(cli.ssl.ssl) &&
+            GroupIs(&cli, "SECP384R1") && GroupIs(&srv, "SECP384R1");
     }
     mbedtls_ssl_session_free(&session);
     PeerFree(&cli);

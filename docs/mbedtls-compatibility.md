@@ -439,7 +439,7 @@ TLS:
   order of its list. When there is none, it returns
   `MBEDTLS_ERR_SSL_HANDSHAKE_FAILURE`, as Mbed TLS does, but sends no alert.
   A client returns `MBEDTLS_ERR_SSL_ILLEGAL_PARAMETER` for a server's group
-  not in its list, as Mbed TLS does, and also sends no alert.
+  not in its list, as Mbed TLS does, but may send no alert.
 - A second `mbedtls_ssl_conf_own_cert` replaces the first. Mbed TLS keeps
   both and picks one for each handshake.
 - A host name that wolfSSL does not take as a DNS name, such as `my_host`,

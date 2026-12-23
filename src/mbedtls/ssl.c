@@ -188,6 +188,13 @@ static int MbedSslCallErr(const mbedtls_ssl_context* ssl, int ret)
     if (err == WC_NO_ERR_TRACE(PSK_KEY_ERROR) && ssl->psk_rejected) {
         return MBEDTLS_ERR_SSL_UNKNOWN_IDENTITY;
     }
+    /* A TLS 1.2 server's group the client did not offer, see
+     * MbedGroupRefused() */
+    if (err == WC_NO_ERR_TRACE(ECC_CURVE_ERROR) &&
+            ssl->ssl->alert_history.last_tx.level == alert_fatal &&
+            ssl->ssl->alert_history.last_tx.code == illegal_parameter) {
+        return MBEDTLS_ERR_SSL_ILLEGAL_PARAMETER;
+    }
     for (i = 0; i < XELEM_CNT(map); i++) {
         if (map[i].wolf == err) {
             return map[i].mbed;
@@ -2712,6 +2719,24 @@ static int MbedHsErr(mbedtls_ssl_context* ssl, int ret)
     return MbedSslErr(ssl, ret);
 }
 
+/* On resumption, wolfSSL sends a key share for the group the session used.
+ * Drop that group when it is not in the client's list (RFC 8446 4.2.8). */
+static void MbedResumeGroup(const mbedtls_ssl_context* ssl)
+{
+#if defined(MBEDTLS_SSL_CLI_C) && defined(WOLFSSL_TLS13) && \
+    defined(HAVE_SUPPORTED_CURVES)
+    WOLFSSL* s = ssl->ssl;
+
+    if (ssl->conf->group_list != NULL &&
+            s->options.side == WOLFSSL_CLIENT_END && s->options.resuming &&
+            !TLSX_SupportedCurve_IsSupported(s, s->session->namedGroup)) {
+        s->session->namedGroup = 0;
+    }
+#endif /* MBEDTLS_SSL_CLI_C && WOLFSSL_TLS13 && HAVE_SUPPORTED_CURVES */
+
+    (void)ssl;
+}
+
 /* Mbed TLS reads the config during the handshake, so conf_* calls and a host
  * name set before it starts apply to it. A client without a PSK fails without
  * a host name before it sends anything. */
@@ -2747,6 +2772,7 @@ static int MbedSslStart(mbedtls_ssl_context* ssl)
         /* wolfSSL's steps are not Mbed TLS's: one state until it is over */
         if (ssl->state == MBEDTLS_SSL_HELLO_REQUEST) {
             MbedDropTicket(ssl);
+            MbedResumeGroup(ssl);
             ssl->state = MBEDTLS_SSL_CLIENT_HELLO;
         }
         MbedIoStart(ssl);
