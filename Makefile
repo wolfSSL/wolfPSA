@@ -350,6 +350,7 @@ unit-run: all
 ## mbedtls-compat-gauche: Gauche's TLS test (MBEDTLS_THREADING_C=1)
 ## mbedtls-compat-eepp: eepp's TLS tests (MBEDTLS_THREADING_C=1)
 ## mbedtls-compat-mongoose: mongoose's unit tests, against mosquitto
+## mbedtls-compat-openvpn: OpenVPN's make check (root or sudo, /dev/net/tun)
 MBEDTLS_COMPAT_MAKE = $(MAKE) -C test/mbedtls_compat WOLFPSA_PATH=$(CURDIR) \
 	WOLFPSA_LIB=$(abspath $(LIBNAME)) WOLFPSA_SHLIB=$(abspath $(SHLIBNAME)) \
 	WOLFSSL_PATH=$(abspath $(WOLFSSL_PATH)) \
@@ -363,7 +364,7 @@ MBEDTLS_COMPAT_MAKE = $(MAKE) -C test/mbedtls_compat WOLFPSA_PATH=$(CURDIR) \
 # libwolfpsa.a, MBEDTLS_COMPAT_SHARED libwolfpsa.so; suite-ref and
 # suite-patch use neither.
 MBEDTLS_COMPAT_TESTS := $(addprefix mbedtls-compat-,test unit programs suite \
-	freertos libgit2 curl ixwebsocket openldap mongoose)
+	freertos libgit2 curl ixwebsocket openldap mongoose openvpn)
 MBEDTLS_COMPAT_SHARED := $(addprefix mbedtls-compat-,gauche eepp)
 MBEDTLS_COMPAT_TARGETS := $(MBEDTLS_COMPAT_TESTS) $(MBEDTLS_COMPAT_SHARED) \
 	$(addprefix mbedtls-compat-,suite-ref suite-patch)
