@@ -320,6 +320,7 @@ typedef struct mbedtls_ssl_config {
     mbedtls_ssl_protocol_version max_tls_version;
     unsigned char mfl_code; /* MBEDTLS_SSL_MAX_FRAG_LEN_* */
     const int* ciphersuites; /* the application's, NULL for the default */
+    const uint16_t* group_list; /* the application's, NULL for the default */
     const char* const* alpn_list; /* the application's, NULL for none */
     mbedtls_x509_crt* ca_chain; /* the application's */
     unsigned char* ca_loaded; /* per CA of ca_chain, whether wolfSSL has it */
@@ -462,6 +463,9 @@ static inline int wolfPSA_MbedConfAlpn(mbedtls_ssl_config* conf,
 #endif /* MBEDTLS_SSL_ALPN */
 void mbedtls_ssl_conf_ciphersuites(mbedtls_ssl_config* conf,
     const int* ciphersuites);
+/* MBEDTLS_SSL_IANA_TLS_GROUP_* values, ended by _NONE */
+void mbedtls_ssl_conf_groups(mbedtls_ssl_config* conf,
+    const uint16_t* groups);
 void mbedtls_ssl_conf_cert_profile(mbedtls_ssl_config* conf,
     const mbedtls_x509_crt_profile* profile);
 void mbedtls_ssl_conf_verify(mbedtls_ssl_config* conf,

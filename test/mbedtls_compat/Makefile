@@ -253,6 +253,19 @@ MONGOOSE_OPTS := -DMG_TLS=MG_TLS_MBED -DMG_ENABLE_LINES -DMG_ENABLE_SSI=1 \
 	-DMG_ENABLE_ASSERT=1 -DMG_ENABLE_IPV6=0 -DMG_ENABLE_MDASH=1 \
 	-DMQTT_LOCALHOST -DNO_SNTP_CHECK -DNO_ABORT
 
+# OpenVPN from openvpn/fetch.sh, with the changes in openvpn/*.patch, on the
+# 4.x API
+OPENVPN := $(CURDIR)/openvpn
+OPENVPN_SRC := $(BUILD_DIR)/openvpn-src
+OPENVPN_STAMP := $(OPENVPN_SRC).stamp
+OPENVPN_BUILD := $(BUILD_DIR)/openvpn
+# Made once build.sh has built it all. build.sh removes the directory first.
+OPENVPN_DONE := $(OPENVPN_BUILD)/build.done
+# ASan walks frame pointers to record an allocation's stack. Without them,
+# it stops before the test function OpenVPN's leak suppressions match.
+OPENVPN_CFLAGS := -g -fno-omit-frame-pointer $(CFLAGS) $(SANITIZE_FLAGS) \
+	$(WARNFLAGS)
+
 # $(call run_suite,title,check.py options) runs the suite $< from the clone's
 # tests/, for the .data's ../framework/data_files paths. check.py compares
 # each case with cases.txt, and the exit status with the outcomes.
@@ -307,7 +320,7 @@ export ASAN_OPTIONS := $(if $(ASAN_OPTIONS),$(ASAN_OPTIONS):)$(ASAN_LINK_ORDER)
 export PYTHONDONTWRITEBYTECODE := 1
 
 .PHONY: test unit programs suite suite-ref suite-patch freertos libgit2 \
-	curl ixwebsocket openldap gauche eepp mongoose data-check \
+	curl ixwebsocket openldap gauche eepp mongoose openvpn data-check \
 	wolfssl-check FORCE
 
 # Everything that tests wolfPSA
@@ -372,6 +385,10 @@ eepp: $(EEPP_TESTS)
 # mongoose's unit tests for each API, need mosquitto and curl
 mongoose: $(MONGOOSE_TESTS)
 	sh $(CURDIR)/mongoose/run.sh $(MONGOOSE)
+
+# OpenVPN's make check on localhost, needs root or sudo, and /dev/net/tun
+openvpn: $(OPENVPN_DONE)
+	+sh $(OPENVPN)/run.sh $(OPENVPN_BUILD)
 
 # Saves the clone's changes to mbedtls.patch, below its license lines. A
 # clone that only unit or programs used has none.
@@ -627,6 +644,20 @@ $(MONGOOSE_TESTS): $(addprefix $(MONGOOSE_SRC)/test/,mongoose.c unit_test.c \
 		packed_fs.c) $(MONGOOSE_STAMP) $(WOLFPSA_LIB)
 	@mkdir -p $(@D)
 	$(call link,$(LAYER_FLAGS) $(MONGOOSE_OPTS),$(LAYER_LIBS) -pthread)
+
+# A changed fetch.sh or patch fetches again
+$(OPENVPN_STAMP): $(OPENVPN)/fetch.sh $(wildcard $(OPENVPN)/*.patch)
+	rm -rf $(OPENVPN_SRC)
+	sh $< $(OPENVPN_SRC)
+	touch $@
+
+# A new libwolfpsa.a builds it all again
+$(OPENVPN_DONE): $(OPENVPN_STAMP) $(OPENVPN)/build.sh $(WOLFPSA_LIB)
+	+MBEDTLS_CFLAGS="$(LAYER_FLAGS)" MBEDTLS_LIBS="$(LAYER_LIBS)" \
+		CFLAGS="$(OPENVPN_CFLAGS)" \
+		LDFLAGS="$(WOLFPSA_LDFLAGS)" \
+		sh $(OPENVPN)/build.sh $(OPENVPN_SRC) $(OPENVPN_BUILD)
+	touch $@
 
 # configure refuses a clone that is configured in place. autogen.sh only adds
 # files git ignores.

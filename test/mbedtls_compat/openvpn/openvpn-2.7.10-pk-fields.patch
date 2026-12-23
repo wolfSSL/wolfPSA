@@ -1,0 +1,31 @@
+Change to OpenVPN 2.7.10, applied by fetch.sh. Same license as the file it
+changes (OpenVPN's GPLv2).
+
+- mbedtls_compat.h works around an Mbed TLS 4.1.0 bug in
+  mbedtls_pk_check_pair through the private fields priv_id, pub_raw and
+  pub_raw_len of mbedtls_pk_context. wolfPSA does not have those fields,
+  and its mbedtls_pk_check_pair does not need the workaround.
+
+diff --git a/src/openvpn/mbedtls_compat.h b/src/openvpn/mbedtls_compat.h
+index 1cabdfb..58c2b83 100644
+--- a/src/openvpn/mbedtls_compat.h
++++ b/src/openvpn/mbedtls_compat.h
+@@ -228,18 +228,6 @@ static inline int
+ mbedtls_compat_pk_check_pair(const mbedtls_pk_context *pub, const mbedtls_pk_context *prv)
+ {
+ #if MBEDTLS_VERSION_NUMBER >= 0x04000000
+-    /* work around bug in mbedtls 4.1.0 by adding missing public key information in prv
+-     * cf. https://github.com/Mbed-TLS/TF-PSA-Crypto/issues/807 */
+-#if MBEDTLS_VERSION_NUMBER >= 0x04010000
+-    if (prv->MBEDTLS_PRIVATE(pub_raw_len) == 0)
+-    {
+-        mbedtls_pk_context *mut_prv = (mbedtls_pk_context *)prv; /* remove const */
+-        ASSERT(mbed_ok(psa_export_public_key(mut_prv->MBEDTLS_PRIVATE(priv_id),
+-                                             mut_prv->MBEDTLS_PRIVATE(pub_raw),
+-                                             sizeof(mut_prv->MBEDTLS_PRIVATE(pub_raw)),
+-                                             &mut_prv->MBEDTLS_PRIVATE(pub_raw_len))));
+-    }
+-#endif
+     return mbedtls_pk_check_pair(pub, prv);
+ #else
+     return mbedtls_pk_check_pair(pub, prv, mbedtls_ctr_drbg_random, rand_ctx_get());

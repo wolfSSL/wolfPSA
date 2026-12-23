@@ -119,9 +119,9 @@ TLS:
 
 - `mbedtls_ssl_config_*`: init, free, defaults
 - `mbedtls_ssl_conf_*`: authmode, ca_chain, own_cert, min_tls_version,
-  max_tls_version, ciphersuites, cert_profile, dbg, verify, read_timeout,
-  endpoint, transport, get_endpoint, set_user_data_p, set_user_data_n,
-  get_user_data_p, get_user_data_n
+  max_tls_version, ciphersuites, groups, cert_profile, dbg, verify,
+  read_timeout, endpoint, transport, get_endpoint, set_user_data_p,
+  set_user_data_n, get_user_data_p, get_user_data_n
 - `mbedtls_ssl_*`: init, free, setup, context_get_config, session_reset,
   set_bio, set_timer_cb, set_verify, set_hostname, set_session, get_session,
   handshake, is_handshake_over, get_verify_result, get_ciphersuite,
@@ -375,8 +375,8 @@ TLS:
   Until then, `mbedtls_ssl_config_defaults` returns
   `MBEDTLS_ERR_SSL_FEATURE_UNAVAILABLE` for `MBEDTLS_SSL_TRANSPORT_DATAGRAM`.
 - A config without `mbedtls_ssl_config_defaults`
-- Groups and signature algorithms (`mbedtls_ssl_conf_groups`,
-  `mbedtls_ssl_conf_sig_algs`)
+- Signature algorithms (`mbedtls_ssl_conf_sig_algs`) and
+  `mbedtls_ssl_get_supported_group_list`
 - The server name callback (`mbedtls_ssl_conf_sni`) and the
   `mbedtls_ssl_set_hs_*` functions
 - TLS 1.3 early data
@@ -427,6 +427,19 @@ TLS:
   valid while the config is in use. Without them, a server's setup fails
   with `MBEDTLS_ERR_SSL_BAD_CONFIG`, unless it has a PSK or the PSK
   callback.
+- `mbedtls_ssl_setup`, `mbedtls_ssl_session_reset` and the handshake return
+  `MBEDTLS_ERR_SSL_BAD_CONFIG` for a `mbedtls_ssl_conf_groups` list with no
+  group the build has. Mbed TLS fails in the handshake. They also return it
+  for a list with more groups the build has than `WOLFSSL_MAX_GROUP_COUNT`,
+  36 with ML-KEM and 10 without, where Mbed TLS has no limit. Repeats count
+  toward it. NULL is the default list, and the list can have wolfSSL's ML-KEM
+  hybrid groups, such as 0x11EC for X25519MLKEM768, which a list without them
+  turns off.
+- In TLS 1.2, a server takes a group of both lists by its size, not by the
+  order of its list. When there is none, it returns
+  `MBEDTLS_ERR_SSL_HANDSHAKE_FAILURE`, as Mbed TLS does, but sends no alert.
+  A client returns `MBEDTLS_ERR_SSL_ILLEGAL_PARAMETER` for a server's group
+  not in its list, as Mbed TLS does, but may send no alert.
 - A second `mbedtls_ssl_conf_own_cert` replaces the first. Mbed TLS keeps
   both and picks one for each handshake.
 - A host name that wolfSSL does not take as a DNS name, such as `my_host`,
@@ -967,6 +980,23 @@ mongoose's CI, and the SNTP result is ignored. It needs mosquitto and curl,
 ports 1883 and 8883, AppArmor's mosquitto profile unloaded as for
 `mbedtls-compat-freertos`, and network access to fetch mongoose at
 `MONGOOSE_REF` in `test/mbedtls_compat/Makefile`.
+
+`mbedtls-compat-openvpn`, not part of `mbedtls-compat-test` either, builds
+the OpenVPN release in `test/mbedtls_compat/openvpn/fetch.sh` with its Mbed
+TLS backend on `libwolfpsa.a`, for the 4.x API, and runs its `make check`:
+unit tests of its crypto, TLS and packet code, each data channel cipher over
+loopback, a TLS client and server, and servers on tun devices with clients
+over UDP and TCP, IPv4 and IPv6 (`t_server_null.sh`). A test that skips
+fails, but for `t_client.sh`, which needs a remote server and skips in
+OpenVPN's CI too. With `ASAN=1`, an ASan report from any process fails,
+the servers' too. `t_server_null.sh` and `t_net.sh` need root, or sudo
+without a password, with `/dev/net/tun` and `CAP_NET_ADMIN`, as on a GitHub
+runner but not in most containers. It needs autoconf, automake, libtool,
+pkg-config, the libraries OpenVPN's CI installs (LZO, LZ4, PAM, libcap-ng,
+libnl-genl-3, cmocka), python3-docutils, and network access to fetch
+OpenVPN. `fetch.sh` applies the patch in the same directory, which removes
+a workaround for an Mbed TLS 4.1.0 bug that reads private fields of
+`mbedtls_pk_context`, fields wolfPSA does not have.
 
 Notes:
 
