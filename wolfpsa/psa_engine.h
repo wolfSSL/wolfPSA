@@ -67,7 +67,7 @@ extern "C" {
 WOLFSSL_LOCAL psa_status_t wc_error_to_psa_status(int ret);
 
 #ifdef HAVE_ECC
-/* Computes the public point of an ECC private key with a blinding RNG */
+/* Computes the public point of an ECC private key, blinded when possible */
 WOLFSSL_LOCAL int wolfPSA_EccMakePub(ecc_key* key);
 #endif /* HAVE_ECC */
 

@@ -513,6 +513,7 @@ psa_status_t wolfpsa_key_data_status(int ret)
 {
     switch (ret) {
     case MEMORY_E:
+    case MP_MEM:
     case RNG_FAILURE_E:
     case WC_HW_E:
         return wc_error_to_psa_status(ret);

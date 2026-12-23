@@ -57,20 +57,22 @@ static int wolfpsa_ecdsa_hash_length_ok(psa_algorithm_t alg, size_t hash_length)
 /* Uses the key's RNG if it has one, else a temporary one */
 int wolfPSA_EccMakePub(ecc_key* key)
 {
+#if defined(ECC_TIMING_RESISTANT) && !defined(WC_NO_RNG)
     WC_RNG rng;
     int ret;
 
-#ifdef ECC_TIMING_RESISTANT
     if (key->rng != NULL) {
         return wc_ecc_make_pub_ex(key, NULL, key->rng);
     }
-#endif /* ECC_TIMING_RESISTANT */
     ret = wc_InitRng_ex(&rng, NULL, wolfPSA_GetDefaultDevID());
     if (ret == 0) {
         ret = wc_ecc_make_pub_ex(key, NULL, &rng);
         wc_FreeRng(&rng);
     }
     return ret;
+#else
+    return wc_ecc_make_pub_ex(key, NULL, NULL);
+#endif /* ECC_TIMING_RESISTANT && !WC_NO_RNG */
 }
 
 #ifdef WOLFPSA_ECC_SP_DIRECT
