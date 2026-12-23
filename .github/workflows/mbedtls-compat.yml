@@ -289,6 +289,30 @@ jobs:
       - name: Build mongoose and run its unit tests
         run: make -j"$(nproc)" MBEDTLS_COMPAT=1 ASAN=1 mbedtls-compat-mongoose
 
+  # make MBEDTLS_COMPAT=1 mbedtls-compat-openvpn: OpenVPN's make check on its
+  # Mbed TLS backend, for the 4.x API
+  mbedtls-compat-openvpn:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Check out wolfPSA
+        uses: actions/checkout@v4
+
+      # As in OpenVPN's CI
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential autoconf automake libtool \
+            pkg-config liblzo2-dev liblz4-dev libpam0g-dev libcap-ng-dev \
+            libnl-genl-3-dev libcmocka-dev python3-docutils
+
+      - name: Clone sibling wolfSSL
+        run: git clone --depth 1 https://github.com/wolfSSL/wolfssl ../wolfssl
+
+      - name: Build OpenVPN and run its tests
+        run: make -j"$(nproc)" MBEDTLS_COMPAT=1 ASAN=1 mbedtls-compat-openvpn
+
   # make MBEDTLS_COMPAT=1 mbedtls-compat-suite-ref: the same ssl suite on Mbed
   # TLS's own libraries, where every case must pass. No wolfSSL.
   mbedtls-compat-suite-ref:

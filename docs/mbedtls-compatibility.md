@@ -981,6 +981,23 @@ ports 1883 and 8883, AppArmor's mosquitto profile unloaded as for
 `mbedtls-compat-freertos`, and network access to fetch mongoose at
 `MONGOOSE_REF` in `test/mbedtls_compat/Makefile`.
 
+`mbedtls-compat-openvpn`, not part of `mbedtls-compat-test` either, builds
+the OpenVPN release in `test/mbedtls_compat/openvpn/fetch.sh` with its Mbed
+TLS backend on `libwolfpsa.a`, for the 4.x API, and runs its `make check`:
+unit tests of its crypto, TLS and packet code, each data channel cipher over
+loopback, a TLS client and server, and servers on tun devices with clients
+over UDP and TCP, IPv4 and IPv6 (`t_server_null.sh`). A test that skips
+fails, but for `t_client.sh`, which needs a remote server and skips in
+OpenVPN's CI too. With `ASAN=1`, an ASan report from any process fails,
+the servers' too. `t_server_null.sh` and `t_net.sh` need root, or sudo
+without a password, with `/dev/net/tun` and `CAP_NET_ADMIN`, as on a GitHub
+runner but not in most containers. It needs autoconf, automake, libtool,
+pkg-config, the libraries OpenVPN's CI installs (LZO, LZ4, PAM, libcap-ng,
+libnl-genl-3, cmocka), python3-docutils, and network access to fetch
+OpenVPN. `fetch.sh` applies the patch in the same directory, which removes
+a workaround for an Mbed TLS 4.1.0 bug that reads private fields of
+`mbedtls_pk_context`, fields wolfPSA does not have.
+
 Notes:
 
 - The tests clone Mbed TLS at `MBEDTLS_REF` (set in
