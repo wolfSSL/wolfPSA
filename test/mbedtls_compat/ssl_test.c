@@ -5446,7 +5446,7 @@ static int Tls13TicketTls12Off(void)
 }
 
 #if defined(PSA_WANT_ECC_SECP_R1_256) && defined(PSA_WANT_ECC_SECP_R1_384)
-/* A session from a handshake with a group no longer in the list. The key
+/* A session from a handshake with P-256, resumed with P-384 only. The key
  * share is of the list, so the server takes it without a retry. */
 static int GroupsResumed(void)
 {
@@ -5455,10 +5455,14 @@ static int GroupsResumed(void)
     int ok;
 
     mbedtls_ssl_session_init(&session);
-    ok = PeersVersion(MBEDTLS_SSL_VERSION_TLS1_3) && ServerTickets() == 0 &&
-        Connected() && mbedtls_ssl_read(&cli.ssl, buf, sizeof(buf)) ==
-            MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET &&
-        mbedtls_ssl_get_session(&cli.ssl, &session) == 0;
+    ok = PeersVersion(MBEDTLS_SSL_VERSION_TLS1_3) && ServerTickets() == 0;
+    if (ok) {
+        mbedtls_ssl_conf_groups(&cli.conf, groupsP256);
+        ok = Connected() && GroupIs(&cli, "SECP256R1") &&
+            mbedtls_ssl_read(&cli.ssl, buf, sizeof(buf)) ==
+                MBEDTLS_ERR_SSL_RECEIVED_NEW_SESSION_TICKET &&
+            mbedtls_ssl_get_session(&cli.ssl, &session) == 0;
+    }
     if (ok) {
         mbedtls_ssl_conf_groups(&cli.conf, groupsP384);
         mbedtls_ssl_conf_groups(&srv.conf, groupsP384);
