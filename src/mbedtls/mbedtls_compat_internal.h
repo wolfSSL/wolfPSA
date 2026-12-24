@@ -89,6 +89,28 @@ typedef struct {
 /* The signature algorithm of oid, or NULL */
 WOLFSSL_LOCAL const MbedSigAlg* MbedSigAlgFind(
     const struct mbedtls_asn1_buf* oid);
+
+/* How the profile checks a key: by RSA size, by curve, or neither */
+enum {
+    MBED_KEY_RSA,
+    MBED_KEY_EC,
+    MBED_KEY_ANY
+};
+
+/* A public key algorithm: its allowed_pks id, the check of its keys and,
+ * when the OID names one, its curve */
+typedef struct {
+    const byte* oid;
+    word32 len;
+    int pk;
+    int check;
+    int group;
+} MbedKeyAlg;
+
+/* The key algorithm of oid or, with oid NULL, the first of pk, or NULL */
+WOLFSSL_LOCAL const MbedKeyAlg* MbedKeyAlgFind(
+    const struct mbedtls_asn1_buf* oid, int pk);
+
 /* The 3.6 group of a NamedCurve OID, or MBEDTLS_ECP_DP_NONE */
 WOLFSSL_LOCAL int MbedEcGroupFind(const struct mbedtls_asn1_buf* oid);
 
@@ -115,7 +137,8 @@ typedef struct {
  * from cas first. To the flags found, or without them its own for the dates,
  * signatures and cn, it adds the profile's for the signatures and keys,
  * those of the CRLs, and NOT_TRUSTED at the top of a path to no CA. Sets
- * *flags to the flags of all. */
+ * *flags to the flags of all. Without found, the path goes through no CA
+ * with a critical nameConstraints. */
 WOLFSSL_LOCAL int MbedCrtVerify(const MbedVerifyArgs* args, uint32_t* flags);
 
 /* Not in the public headers, as in Mbed TLS: applications declare them */

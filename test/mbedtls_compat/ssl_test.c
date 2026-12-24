@@ -160,6 +160,11 @@ int mbedtls_ssl_flush_output(mbedtls_ssl_context* ssl);
 #define RSA4096_CA_FILE "test-int-ca.crt"
 #define RSA4096_LEAF_FILE "server7.crt"
 #define RSA4096_LEAF_KEY_FILE "server7.key"
+/* A root with a critical nameConstraints for example.com, and its leaf */
+#define NC_CA_FILE TEST_CERTS_DIR "/nc-root-ca.pem"
+#define NC_LEAF_FILE TEST_CERTS_DIR "/nc-root-leaf.pem"
+#define NC_LEAF_KEY_FILE TEST_CERTS_DIR "/nc-root-leaf.key"
+#define NC_HOST "www.example.com"
 /* ML-DSA is TLS 1.3 only, and the server key's seed needs ASN template */
 #if defined(WOLFSSL_HAVE_MLDSA) && !defined(WOLFSSL_MLDSA_NO_ASN1) && \
     !defined(WOLFSSL_NO_ML_DSA_44) && !defined(WOLFSSL_NO_ML_DSA_65) && \
@@ -822,6 +827,31 @@ static int ClientVerifyFiles(const char* caFile, const char* ownFile,
 {
     return ClientVerifyCrlFiles(caFile, NULL, ownFile, NULL, keyFile, host,
         want, flags);
+}
+
+/* wolfSSL checks name constraints in a handshake. Verify without one does
+ * not, so it does not use the CA. */
+static int NameConstraints(void)
+{
+    mbedtls_x509_crt cas;
+    mbedtls_x509_crt own;
+    mbedtls_pk_context ownKey;
+    const Certs certs = { &cas, &own, &ownKey };
+    int ok;
+
+    mbedtls_x509_crt_init(&cas);
+    mbedtls_x509_crt_init(&own);
+    mbedtls_pk_init(&ownKey);
+    ok = mbedtls_x509_crt_parse_file(&cas, NC_CA_FILE) == 0 &&
+        mbedtls_x509_crt_parse_file(&own, NC_LEAF_FILE) == 0 &&
+        mbedtls_pk_parse_keyfile(&ownKey, NC_LEAF_KEY_FILE, NULL) == 0 &&
+        ClientHandshake(&certs, NC_HOST, 0, 0) &&
+        StandaloneSame(&certs, NC_HOST, MBEDTLS_X509_BADCERT_NOT_TRUSTED,
+            NULL, NULL);
+    mbedtls_pk_free(&ownKey);
+    mbedtls_x509_crt_free(&own);
+    mbedtls_x509_crt_free(&cas);
+    return ok;
 }
 
 #ifdef TEST_RSA_4096
@@ -9149,6 +9179,7 @@ static const struct {
     { "IP address SANs", IpSan },
     { "wrong IP address or DNS name", IpSanWrong },
     { "host name without a dot", SingleLabel },
+    { "critical nameConstraints", NameConstraints },
 #ifdef TEST_RSA_4096
     { "RSA-4096 server key", Rsa4096Key },
     { "RSA-4096 CA", Rsa4096Ca },

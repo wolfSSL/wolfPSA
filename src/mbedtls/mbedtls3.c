@@ -1022,12 +1022,12 @@ const char* mbedtls_low_level_strerr(int error_code)
 }
 
 #if defined(MBEDTLS_X509_CRT_PARSE_C)
-/* The PublicKeyAlgorithm OIDs of Mbed TLS 3.6 */
-static const MbedOidId pkAlgOids[] = {
-    { MBED_OID("\x2A\x86\x48\x86\xF7\x0D\x01\x01\x01"), MBEDTLS_PK_RSA, 0, 0 },
-    { MBED_OID("\x2A\x86\x48\xCE\x3D\x02\x01"), MBEDTLS_PK_ECKEY, 0, 0 },
-    { MBED_OID("\x2B\x81\x04\x01\x0C"), MBEDTLS_PK_ECKEY_DH, 0, 0 }
-};
+/* Mbed TLS 3.6 names the OIDs of RSA, EC and ECDH keys of no fixed curve */
+static int MbedPkAlgNamed(const MbedKeyAlg* alg)
+{
+    return alg != NULL && alg->pk <= MBED_PK_ID_ECKEY_DH &&
+        alg->group == MBEDTLS_ECP_DP_NONE;
+}
 
 /* Sets id to the ID of oid in the n entries at ids */
 static int MbedOidToId(const MbedOidId* ids, size_t n,
@@ -1081,24 +1081,30 @@ int mbedtls_oid_get_attr_short_name(const mbedtls_asn1_buf* oid,
 int mbedtls_oid_get_pk_alg(const mbedtls_asn1_buf* oid,
     mbedtls_pk_type_t* pk_alg)
 {
-    int id = 0;
-    int ret;
+    const MbedKeyAlg* alg = (oid == NULL) ? NULL : MbedKeyAlgFind(oid, 0);
 
     WOLFSSL_ENTER("mbedtls_oid_get_pk_alg");
 
-    ret = MBED_OID_TO_ID(pkAlgOids, oid, &id);
-    if (ret == 0) {
-        *pk_alg = (mbedtls_pk_type_t)id;
+    if (!MbedPkAlgNamed(alg)) {
+        return MBEDTLS_ERR_OID_NOT_FOUND;
     }
-    return ret;
+    *pk_alg = (mbedtls_pk_type_t)alg->pk;
+    return 0;
 }
 
 int mbedtls_oid_get_oid_by_pk_alg(mbedtls_pk_type_t pk_alg, const char** oid,
     size_t* olen)
 {
+    const MbedKeyAlg* alg = MbedKeyAlgFind(NULL, (int)pk_alg);
+
     WOLFSSL_ENTER("mbedtls_oid_get_oid_by_pk_alg");
 
-    return MBED_ID_TO_OID(pkAlgOids, (int)pk_alg, oid, olen);
+    if (!MbedPkAlgNamed(alg)) {
+        return MBEDTLS_ERR_OID_NOT_FOUND;
+    }
+    *oid = (const char*)alg->oid;
+    *olen = alg->len;
+    return 0;
 }
 
 int mbedtls_oid_get_sig_alg(const mbedtls_asn1_buf* oid,

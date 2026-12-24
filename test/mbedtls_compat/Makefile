@@ -400,6 +400,10 @@ $(addprefix $(BUILD_DIR)/,x509_crt_test ssl_test mbedtls3_test pk_test \
 	LAYER_FLAGS += $(WOLFSSL_FLAGS) -I$(WOLFPSA_PATH) \
 	-DWOLFSSL_CERTS_DIR='"$(WOLFSSL_PATH)/certs"'
 
+# Our own chains, from certs/gen-certs.sh
+$(addprefix $(BUILD_DIR)/,x509_crt_test ssl_test): \
+	LAYER_FLAGS += -DTEST_CERTS_DIR='"$(CURDIR)/certs"'
+
 # The Mbed TLS 3.6 API, which applications choose with WOLFPSA_MBEDTLS_3
 $(BUILD_DIR)/mbedtls3_test: LAYER_FLAGS += -DWOLFPSA_MBEDTLS_3
 

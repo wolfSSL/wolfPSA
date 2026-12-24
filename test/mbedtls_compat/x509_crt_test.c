@@ -2127,6 +2127,69 @@ static int VerifyApi(void)
     return fails;
 }
 
+#define TEST_CERT(file) TEST_CERTS_DIR "/" file
+#define SLHDSA_CERT(file) WOLFSSL_CERTS_DIR "/slhdsa/" file
+
+/* Chains for what Mbed TLS's verify cases do not have */
+static int VerifyChains(void)
+{
+    const int failed = MBEDTLS_ERR_X509_CERT_VERIFY_FAILED;
+    mbedtls_x509_crt_profile profile;
+    int fails = 0;
+
+    /* The trusted CA's limit counts, a self-issued intermediate does not */
+    fails += VerifyFiles("verify, pathlen 0 on the trusted CA",
+        TEST_CERT("pathlen-root0-chain.pem"), TEST_CERT("pathlen-root0-ca.pem"),
+        &mbedtls_x509_crt_profile_default, NULL, failed,
+        MBEDTLS_X509_BADCERT_NOT_TRUSTED);
+    fails += VerifyFiles("verify, self-issued intermediate",
+        TEST_CERT("self-issued-chain.pem"), TEST_CERT("self-issued-ca.pem"),
+        &mbedtls_x509_crt_profile_default, NULL, 0, 0);
+    /* Name constraints are not checked, so a critical one stops the path */
+    fails += VerifyFiles("verify, critical nameConstraints on the root",
+        TEST_CERT("nc-root-leaf.pem"), TEST_CERT("nc-root-ca.pem"),
+        &mbedtls_x509_crt_profile_default, NULL, failed,
+        MBEDTLS_X509_BADCERT_NOT_TRUSTED);
+    fails += VerifyFiles("verify, critical nameConstraints on an intermediate",
+        TEST_CERT("nc-int-chain.pem"), TEST_CERT("nc-int-ca.pem"),
+        &mbedtls_x509_crt_profile_default, NULL, failed,
+        MBEDTLS_X509_BADCERT_NOT_TRUSTED);
+    fails += VerifyFiles("verify, nameConstraints not critical",
+        TEST_CERT("nc-noncrit-leaf.pem"), TEST_CERT("nc-noncrit-ca.pem"),
+        &mbedtls_x509_crt_profile_default, NULL, 0, 0);
+#ifdef HAVE_ECC
+    /* MBEDTLS_PK_SIGALG_ECDSA is the id the profile checks */
+    profile = mbedtls_x509_crt_profile_default;
+    profile.allowed_pks &= ~MBEDTLS_X509_ID_FLAG(MBEDTLS_PK_SIGALG_ECDSA);
+    fails += VerifyFiles("verify, ECDSA not allowed",
+        WOLFSSL_CERTS_DIR "/server-ecc.pem",
+        WOLFSSL_CERTS_DIR "/ca-ecc-cert.pem", &profile, NULL, failed,
+        MBEDTLS_X509_BADCERT_BAD_PK);
+#ifdef WOLFSSL_SHA3
+    fails += VerifyFiles("verify, ECDSA with SHA3-256",
+        TEST_CERT("sha3-leaf.pem"), TEST_CERT("sha3-ca.pem"),
+        &mbedtls_x509_crt_profile_default, NULL, 0, 0);
+    fails += VerifyFiles("verify, ECDSA with SHA3-256, next profile",
+        TEST_CERT("sha3-leaf.pem"), TEST_CERT("sha3-ca.pem"),
+        &mbedtls_x509_crt_profile_next, NULL, failed,
+        MBEDTLS_X509_BADCERT_BAD_MD);
+#endif /* WOLFSSL_SHA3 */
+#endif /* HAVE_ECC */
+#if defined(WOLFSSL_HAVE_SLHDSA) && defined(WOLFSSL_SLHDSA_SHA2)
+    /* No profile can name SLH-DSA */
+    fails += VerifyFiles("verify, SLH-DSA, suiteb profile",
+        SLHDSA_CERT("server-slhdsa-sha2-128s.pem"),
+        SLHDSA_CERT("root-slhdsa-sha2-128s.pem"),
+        &mbedtls_x509_crt_profile_suiteb, NULL, 0, 0);
+    fails += VerifyFiles("verify, ML-DSA key signed with SLH-DSA",
+        SLHDSA_CERT("server-mldsa44-sha2.pem"),
+        SLHDSA_CERT("root-slhdsa-sha2-128s.pem"),
+        &mbedtls_x509_crt_profile_default, NULL, 0, 0);
+#endif /* WOLFSSL_HAVE_SLHDSA && WOLFSSL_SLHDSA_SHA2 */
+    (void)profile;
+    return fails;
+}
+
 /* Mbed TLS's verify cases, read from its test data */
 static int VerifyData(void)
 {
@@ -2137,7 +2200,8 @@ static int VerifyData(void)
         NULL);
     fails += DataCases("mbedtls_x509_crt_verify_max:", VerifyMaxCase, NULL);
     fails += DataCases("x509_crt_parse_cn_inet_pton:", InetPtonCase, NULL);
-    return fails + InetPtonForms() + PathLength() + VerifyApi();
+    return fails + InetPtonForms() + PathLength() + VerifyApi() +
+        VerifyChains();
 }
 
 /* Subject alternative names not in Mbed TLS's x509_cert_info cases */

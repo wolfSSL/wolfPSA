@@ -607,6 +607,10 @@ static int MbedExtParse(mbedtls_x509_crt* crt, unsigned char* der,
             ret = MbedAuthKeyIdParse(der, idx, extEnd,
                 &crt->authority_key_id);
         }
+        if (critical && MbedOidIs(&oid,
+                MBED_OID(MBEDTLS_OID_NAME_CONSTRAINTS))) {
+            crt->name_constrained = 1;
+        }
         crt->ext_types |= type;
         idx = extEnd;
     }
@@ -1242,7 +1246,7 @@ static int MbedSigned(const mbedtls_x509_buf* raw, const mbedtls_x509_buf* tbs,
             MbedCertDecode(cert, ca->raw.p, (word32)ca->raw.len);
     }
     if (ret == 0) {
-        InitSignatureCtx(&sigCtx, NULL, INVALID_DEVID);
+        InitSignatureCtx(&sigCtx, NULL, wolfPSA_GetDefaultDevID());
         ret = ConfirmSignature(&sigCtx, tbs->p, (word32)tbs->len,
             cert->publicKey, cert->pubKeySize, cert->keyOID, sig.p,
             (word32)sig.len, wc_oid_sum(oid.p, (int)oid.len), sigParams,
@@ -1277,9 +1281,10 @@ static uint32_t MbedDateFlags(const mbedtls_x509_crt* crt)
 /* Finds crt's issuer in count certificates of list by name, CA bits and path
  * length, pathCnt below it. From the CA list it needs the key, and in the
  * chain sent the first by name is kept if none signed it. As Mbed TLS, one
- * in date is preferred. */
+ * in date is preferred. Without ncOk, a CA with a critical nameConstraints
+ * is skipped, as its constraints are not checked. */
 static int MbedIssuerFind(const mbedtls_x509_crt* crt, mbedtls_x509_crt* list,
-    const byte* loaded, int count, int fromList, int pathCnt,
+    const byte* loaded, int count, int fromList, int ncOk, int pathCnt,
     mbedtls_x509_crt** issuer, int* pos, int* good)
 {
     int best = -1;
@@ -1296,6 +1301,7 @@ static int MbedIssuerFind(const mbedtls_x509_crt* crt, mbedtls_x509_crt* list,
         if ((loaded != NULL && !loaded[i]) ||
                 !MbedNameSame(&crt->issuer, &list->subject) ||
                 !MbedMaySign(list, fromList) ||
+                (list->name_constrained && !ncOk) ||
                 (list->max_pathlen > 0 && list->max_pathlen < 1 + pathCnt)) {
             continue;
         }
@@ -1346,6 +1352,8 @@ typedef struct {
 static int MbedCertPath(const MbedVerifyArgs* args, MbedPathCert* path,
     int* len, mbedtls_x509_crt** ca, int* anchored)
 {
+    /* wolfSSL checks name constraints in a handshake */
+    const int ncOk = args->found != NULL;
     mbedtls_x509_crt* crt = args->chain;
     mbedtls_x509_crt* issuer;
     int at = 0;
@@ -1366,12 +1374,12 @@ static int MbedCertPath(const MbedVerifyArgs* args, MbedPathCert* path,
         issuer = NULL;
         if (!*anchored) {
             ret = MbedIssuerFind(crt, args->cas, args->loaded, args->caCount,
-                1, *len - 1 - selfCnt, ca, &pos, &good);
+                1, ncOk, *len - 1 - selfCnt, ca, &pos, &good);
             *anchored = *ca != NULL;
         }
         if (ret == 0 && !*anchored) {
             ret = MbedIssuerFind(crt, crt->next, NULL, args->chainLen - at - 1,
-                0, *len - 1 - selfCnt, &issuer, &pos, &good);
+                0, ncOk, *len - 1 - selfCnt, &issuer, &pos, &good);
             path[*len - 1].good = issuer == NULL || good;
             at += pos + 1;
         }
@@ -1389,16 +1397,43 @@ static int MbedCertPath(const MbedVerifyArgs* args, MbedPathCert* path,
     return ret;
 }
 
+/* id-sigAlgs, the arc of NIST's signature algorithms */
+#define MBED_OID_SIG_ALGS "\x60\x86\x48\x01\x65\x03\x04\x03"
 /* The OIDs of ML-DSA keys and signatures */
-#define MBED_OID_ML_DSA_44 "\x60\x86\x48\x01\x65\x03\x04\x03\x11"
-#define MBED_OID_ML_DSA_65 "\x60\x86\x48\x01\x65\x03\x04\x03\x12"
-#define MBED_OID_ML_DSA_87 "\x60\x86\x48\x01\x65\x03\x04\x03\x13"
+#define MBED_OID_ML_DSA_44 MBED_OID_SIG_ALGS "\x11"
+#define MBED_OID_ML_DSA_65 MBED_OID_SIG_ALGS "\x12"
+#define MBED_OID_ML_DSA_87 MBED_OID_SIG_ALGS "\x13"
 
-/* No profile can name them, so Ed25519 and Ed448 keys and signatures pass */
+/* Keys and signatures no profile can name, so they pass any: Ed25519, Ed448,
+ * HSS/LMS, XMSS and XMSS^MT, and SLH-DSA in MbedOutsideProfile() */
+static const struct {
+    const byte* oid;
+    word32 len;
+} mbedOutsideProfile[] = {
+    { MBED_OID("\x2B\x65\x70") },
+    { MBED_OID("\x2B\x65\x71") },
+    { MBED_OID("\x2A\x86\x48\x86\xF7\x0D\x01\x09\x10\x03\x11") },
+    { MBED_OID("\x2B\x06\x01\x05\x05\x07\x06\x22") },
+    { MBED_OID("\x2B\x06\x01\x05\x05\x07\x06\x23") }
+};
+
+/* Whether oid is in mbedOutsideProfile or is SLH-DSA, id-sigAlgs 20 to 31 */
 static int MbedOutsideProfile(const mbedtls_x509_buf* oid)
 {
-    return MbedOidIs(oid, MBED_OID("\x2B\x65\x70")) ||
-        MbedOidIs(oid, MBED_OID("\x2B\x65\x71"));
+    const word32 arc = (word32)sizeof(MBED_OID_SIG_ALGS) - 1;
+    size_t i;
+
+    if (oid->len == arc + 1 && XMEMCMP(oid->p, MBED_OID_SIG_ALGS, arc) == 0 &&
+            oid->p[arc] >= 20 && oid->p[arc] <= 31) {
+        return 1;
+    }
+    for (i = 0; i < XELEM_CNT(mbedOutsideProfile); i++) {
+        if (MbedOidIs(oid, mbedOutsideProfile[i].oid,
+                mbedOutsideProfile[i].len)) {
+            return 1;
+        }
+    }
+    return 0;
 }
 
 /* The hash of each hashAlgorithm OID of RSASSA-PSS parameters */
@@ -1484,23 +1519,7 @@ static uint32_t MbedSigFlags(const mbedtls_x509_crt_profile* profile,
     return flags;
 }
 
-/* How the profile checks a key: by RSA size, by curve, or neither */
-enum {
-    MBED_KEY_RSA,
-    MBED_KEY_EC,
-    MBED_KEY_ANY
-};
-
-/* A public key algorithm: its allowed_pks id, the check of its keys and,
- * when the OID names one, its curve */
-typedef struct {
-    const byte* oid;
-    word32 len;
-    int pk;
-    int check;
-    int group;
-} MbedKeyAlg;
-
+/* id-ecPublicKey before X25519 and X448, as MbedKeyAlgFind() takes the first */
 static const MbedKeyAlg mbedKeyAlgs[] = {
     { MBED_OID("\x2A\x86\x48\x86\xF7\x0D\x01\x01\x01"), MBED_PK_ID_RSA,
         MBED_KEY_RSA, MBEDTLS_ECP_DP_NONE },
@@ -1521,6 +1540,19 @@ static const MbedKeyAlg mbedKeyAlgs[] = {
     { MBED_OID(MBED_OID_ML_DSA_87), MBED_PK_ID_ML_DSA,
         MBED_KEY_ANY, MBEDTLS_ECP_DP_NONE }
 };
+
+const MbedKeyAlg* MbedKeyAlgFind(const mbedtls_x509_buf* oid, int pk)
+{
+    size_t i;
+
+    for (i = 0; i < XELEM_CNT(mbedKeyAlgs); i++) {
+        if ((oid != NULL) ? MbedOidIs(oid, mbedKeyAlgs[i].oid,
+                mbedKeyAlgs[i].len) : mbedKeyAlgs[i].pk == pk) {
+            return &mbedKeyAlgs[i];
+        }
+    }
+    return NULL;
+}
 
 /* The bits of the modulus of the RSAPublicKey in the BIT STRING at idx, 0 if
  * there is none. pk holds no RSASSA-PSS key. */
@@ -1561,7 +1593,6 @@ static uint32_t MbedKeyFlags(const mbedtls_x509_crt_profile* profile,
     mbedtls_x509_buf params;
     uint32_t flags = 0;
     word32 idx = 0;
-    size_t i;
     int group;
 
     if (crt == NULL) {
@@ -1573,11 +1604,7 @@ static uint32_t MbedKeyFlags(const mbedtls_x509_crt_profile* profile,
         if (MbedOutsideProfile(&oid)) {
             return 0;
         }
-        for (i = 0; alg == NULL && i < XELEM_CNT(mbedKeyAlgs); i++) {
-            if (MbedOidIs(&oid, mbedKeyAlgs[i].oid, mbedKeyAlgs[i].len)) {
-                alg = &mbedKeyAlgs[i];
-            }
-        }
+        alg = MbedKeyAlgFind(&oid, 0);
     }
     if (alg == NULL) {
         return MBEDTLS_X509_BADCERT_BAD_PK | MBEDTLS_X509_BADCERT_BAD_KEY;
@@ -2774,7 +2801,8 @@ int mbedtls_x509_crt_check_extended_key_usage(const mbedtls_x509_crt* crt,
     #define MBED_SIG_ALG(oid, md, pk, name) { MBED_OID(oid), md, pk }
 #endif /* !MBEDTLS_X509_REMOVE_INFO */
 
-/* The signature algorithms of Mbed TLS 3.6, and ML-DSA */
+/* The signature algorithms of Mbed TLS 3.6, SHA-3 with RSA and ECDSA, and
+ * ML-DSA */
 static const MbedSigAlg mbedSigAlgs[] = {
     MBED_SIG_ALG("\x2A\x86\x48\x86\xF7\x0D\x01\x01\x04", MBEDTLS_MD_MD5,
         MBED_PK_ID_RSA, "RSA with MD5"),
@@ -2802,6 +2830,22 @@ static const MbedSigAlg mbedSigAlgs[] = {
         MBED_PK_ID_ECDSA, "ECDSA with SHA512"),
     MBED_SIG_ALG("\x2A\x86\x48\x86\xF7\x0D\x01\x01\x0A", MBEDTLS_MD_NONE,
         MBED_PK_ID_RSASSA_PSS, "RSASSA-PSS"),
+    MBED_SIG_ALG(MBED_OID_SIG_ALGS "\x0D", MBEDTLS_MD_SHA3_224,
+        MBED_PK_ID_RSA, "RSA with SHA3-224"),
+    MBED_SIG_ALG(MBED_OID_SIG_ALGS "\x0E", MBEDTLS_MD_SHA3_256,
+        MBED_PK_ID_RSA, "RSA with SHA3-256"),
+    MBED_SIG_ALG(MBED_OID_SIG_ALGS "\x0F", MBEDTLS_MD_SHA3_384,
+        MBED_PK_ID_RSA, "RSA with SHA3-384"),
+    MBED_SIG_ALG(MBED_OID_SIG_ALGS "\x10", MBEDTLS_MD_SHA3_512,
+        MBED_PK_ID_RSA, "RSA with SHA3-512"),
+    MBED_SIG_ALG(MBED_OID_SIG_ALGS "\x09", MBEDTLS_MD_SHA3_224,
+        MBED_PK_ID_ECDSA, "ECDSA with SHA3-224"),
+    MBED_SIG_ALG(MBED_OID_SIG_ALGS "\x0A", MBEDTLS_MD_SHA3_256,
+        MBED_PK_ID_ECDSA, "ECDSA with SHA3-256"),
+    MBED_SIG_ALG(MBED_OID_SIG_ALGS "\x0B", MBEDTLS_MD_SHA3_384,
+        MBED_PK_ID_ECDSA, "ECDSA with SHA3-384"),
+    MBED_SIG_ALG(MBED_OID_SIG_ALGS "\x0C", MBEDTLS_MD_SHA3_512,
+        MBED_PK_ID_ECDSA, "ECDSA with SHA3-512"),
     MBED_SIG_ALG(MBED_OID_ML_DSA_44, MBEDTLS_MD_NONE,
         MBED_PK_ID_ML_DSA, "ML-DSA-44"),
     MBED_SIG_ALG(MBED_OID_ML_DSA_65, MBEDTLS_MD_NONE,
@@ -2809,6 +2853,12 @@ static const MbedSigAlg mbedSigAlgs[] = {
     MBED_SIG_ALG(MBED_OID_ML_DSA_87, MBEDTLS_MD_NONE,
         MBED_PK_ID_ML_DSA, "ML-DSA-87")
 };
+
+#if !defined(WOLFPSA_MBEDTLS_3)
+wc_static_assert(MBED_PK_ID_RSA == MBEDTLS_PK_SIGALG_RSA_PKCS1V15);
+wc_static_assert(MBED_PK_ID_ECDSA == MBEDTLS_PK_SIGALG_ECDSA);
+wc_static_assert(MBED_PK_ID_RSASSA_PSS == MBEDTLS_PK_SIGALG_RSA_PSS);
+#endif /* !WOLFPSA_MBEDTLS_3 */
 
 const MbedSigAlg* MbedSigAlgFind(const mbedtls_x509_buf* oid)
 {

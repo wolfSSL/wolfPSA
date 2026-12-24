@@ -72,6 +72,7 @@ typedef struct mbedtls_x509_crt {
     unsigned int MBEDTLS_PRIVATE(key_usage);
     mbedtls_x509_sequence ext_key_usage;
     unsigned char MBEDTLS_PRIVATE(ns_cert_type);
+    int MBEDTLS_PRIVATE(name_constrained); /* critical nameConstraints */
 
     struct mbedtls_x509_crt* next;
 } mbedtls_x509_crt;
@@ -147,8 +148,10 @@ typedef struct mbedtls_x509_crt {
 /* The bit of an MBEDTLS_MD_*, MBEDTLS_PK_* or MBEDTLS_ECP_DP_* id */
 #define MBEDTLS_X509_ID_FLAG(id) (UINT32_C(1) << ((id) - 1))
 
-/* As in Mbed TLS. Add MBEDTLS_X509_ID_FLAG(24) to allowed_pks for ML-DSA.
- * Ed25519 and Ed448 are always allowed. */
+/* As in Mbed TLS, but allowed_pks has the ids of Mbed TLS 3.6, also in a
+ * 4.x build: RSA 1, ECKEY 2, ECKEY_DH 3, ECDSA 4 and RSASSA_PSS 6, with
+ * MBEDTLS_PK_SIGALG_* for those of signatures. Add MBEDTLS_X509_ID_FLAG(24)
+ * for ML-DSA. Ed25519, Ed448, SLH-DSA, LMS and XMSS are always allowed. */
 typedef struct mbedtls_x509_crt_profile {
     uint32_t allowed_mds;
     uint32_t allowed_pks;
