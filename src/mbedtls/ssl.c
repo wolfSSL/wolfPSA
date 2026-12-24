@@ -477,111 +477,36 @@ static int MbedPeerCertSet(mbedtls_ssl_context* ssl,
     return ret;
 }
 
-/* The allowed_pks id of each key type the profile checks */
-static const struct {
-    int pkType;
-    int id;
-} mbedProfilePks[] = {
-    { PK_TYPE_RSA_PUBLIC, MBED_PK_ID_RSA },
-    { PK_TYPE_MLDSA_PUBLIC, MBED_PK_ID_ML_DSA }
-};
-
-/* The profile's flags for crt's key. Only RSA and ML-DSA keys are checked. */
-static uint32_t MbedKeyFlags(const mbedtls_x509_crt_profile* profile,
-    const mbedtls_x509_crt* crt)
-{
-    uint32_t flags = 0;
-    size_t i;
-
-    for (i = 0; crt != NULL && i < XELEM_CNT(mbedProfilePks); i++) {
-        if (crt->pk.type == mbedProfilePks[i].pkType &&
-                (profile->allowed_pks &
-                    MBEDTLS_X509_ID_FLAG(mbedProfilePks[i].id)) == 0) {
-            flags |= MBEDTLS_X509_BADCERT_BAD_PK;
-        }
-    }
-    if (crt != NULL && crt->pk.type == PK_TYPE_RSA_PUBLIC &&
-            mbedtls_pk_get_bitlen(&crt->pk) < profile->rsa_min_bitlen) {
-        flags |= MBEDTLS_X509_BADCERT_BAD_KEY;
-    }
-    return flags;
-}
-
-/* As Mbed TLS does once it has checked the chain: calls the verify callback
- * for each certificate on the path from the top down, with its flags and the
- * certificates the peer sent after it, the CA from the CA list first */
+/* Verifies the peer's chain, with the flags wolfSSL found */
 static int MbedVerifyChain(mbedtls_ssl_context* ssl)
 {
-    int (*f_vrfy)(void*, mbedtls_x509_crt*, int, uint32_t*) = ssl->f_vrfy;
-    void* p_vrfy = ssl->p_vrfy;
-    const mbedtls_x509_crt_profile* profile = ssl->conf->cert_profile;
-    const uint32_t* chain = ssl->chain_flags;
-    MbedPathCert* path;
-    mbedtls_x509_crt* ca = NULL;
-    mbedtls_x509_crt* parent;
-    mbedtls_x509_crt* crt;
-    uint32_t pathFlags = 0;
-    uint32_t flags = 0;
-    uint32_t usage;
-    int trusted = 0;
-    int untrusted;
-    int len = 0;
-    int depth;
-    int i;
+    const uint32_t usage = ssl->chain_flags[0] & MBED_USAGE_FLAGS;
+    MbedVerifyArgs args;
     int ret;
 
-    if (f_vrfy == NULL) {
-        f_vrfy = ssl->conf->f_vrfy;
-        p_vrfy = ssl->conf->p_vrfy;
+    XMEMSET(&args, 0, sizeof(args));
+    args.chain = &ssl->peer_cert;
+    args.chainLen = ssl->chain_len;
+    args.cas = ssl->conf->ca_chain;
+    args.loaded = ssl->conf->ca_loaded;
+    args.caCount = ssl->conf->ca_count;
+    args.crls = ssl->conf->ca_crl;
+    args.profile = ssl->conf->cert_profile;
+    if (args.profile == NULL) {
+        args.profile = &mbedtls_x509_crt_profile_default;
     }
-    if (profile == NULL) {
-        profile = &mbedtls_x509_crt_profile_default;
+    /* Checked apart, as in Mbed TLS, so not shown to the verify callback */
+    ssl->chain_flags[0] &= ~usage;
+    args.found = ssl->chain_flags;
+    args.f_vrfy = ssl->f_vrfy;
+    args.p_vrfy = ssl->p_vrfy;
+    if (args.f_vrfy == NULL) {
+        args.f_vrfy = ssl->conf->f_vrfy;
+        args.p_vrfy = ssl->conf->p_vrfy;
     }
-    path = (MbedPathCert*)XMALLOC((size_t)ssl->chain_len * sizeof(*path), NULL,
-        DYNAMIC_TYPE_TMP_BUFFER);
-    ret = (path == NULL) ? MBEDTLS_ERR_X509_ALLOC_FAILED :
-        MbedCertPath(&ssl->peer_cert, ssl->chain_len, ssl->conf->ca_chain,
-            ssl->conf->ca_loaded, ssl->conf->ca_count, path, &len, &ca,
-            &trusted);
-    for (i = 0; ret == 0 && i < len; i++) {
-        pathFlags |= chain[path[i].at];
-    }
-    /* wolfSSL also trusts CAs kept from earlier handshakes, Mbed TLS does not.
-     * Nothing to add if wolfSSL already flagged the path as not trusted. */
-    untrusted = !trusted &&
-        (pathFlags & MBEDTLS_X509_BADCERT_NOT_TRUSTED) == 0;
-    if (ret == 0 && ca != NULL && f_vrfy != NULL) {
-        ret = f_vrfy(p_vrfy, ca, len, &flags);
-    }
-    ssl->verify_flags = flags;
-
-    for (depth = len - 1, parent = ca; ret == 0 && depth >= 0; depth--) {
-        crt = path[depth].crt;
-        i = path[depth].at;
-        usage = (depth == 0) ? (chain[0] & MBED_USAGE_FLAGS) : 0;
-        /* As Mbed TLS: the key that signed each one, and the peer's own */
-        flags = (chain[i] & ~usage) | MbedKeyFlags(profile, parent);
-        if (depth == 0) {
-            flags |= MbedKeyFlags(profile, crt);
-        }
-        if (depth == len - 1 && untrusted) {
-            flags |= MBEDTLS_X509_BADCERT_NOT_TRUSTED;
-        }
-#if defined(MBEDTLS_X509_CRL_PARSE_C)
-        /* As Mbed TLS: the CRLs of the CA that signed it */
-        ret = MbedCrlFlags(crt, parent, ssl->conf->ca_crl, &flags);
-#endif /* MBEDTLS_X509_CRL_PARSE_C */
-        if (ret == 0 && f_vrfy != NULL) {
-            ret = f_vrfy(p_vrfy, crt, depth, &flags);
-        }
-        ssl->verify_flags |= flags | usage;
-        parent = crt;
-    }
-    XFREE(path, NULL, DYNAMIC_TYPE_TMP_BUFFER);
-
-    /* As in Mbed TLS, so it does not read as a failed verify */
-    return (ret == MBEDTLS_ERR_X509_CERT_VERIFY_FAILED) ?
-        MBEDTLS_ERR_X509_FATAL_ERROR : ret;
+    ret = MbedCrtVerify(&args, &ssl->verify_flags);
+    ssl->verify_flags |= usage;
+    return ret;
 }
 
 /* Mbed TLS 4.x fails a VERIFY_REQUIRED client without a host name set */
@@ -721,7 +646,7 @@ static int MbedCaLoad(WOLFSSL_CTX* ctx, const mbedtls_x509_crt* crt,
 
 /* Loads conf->ca_chain into the WOLFSSL_CTX. Mbed TLS checks a CA only when
  * it is used, so a CA that wolfSSL rejects on load, such as an expired one,
- * is left out. ca_loaded has the ones loaded, for MbedCertPath(). */
+ * is left out. ca_loaded has the ones loaded, for MbedCrtVerify(). */
 static void MbedConfCAs(mbedtls_ssl_config* conf)
 {
     const mbedtls_x509_crt* crt;
@@ -2085,29 +2010,18 @@ void mbedtls_ssl_free(mbedtls_ssl_context* ssl)
 static int MbedIpText(const char* host, char* text, size_t sz)
 {
     byte ip[16];
+    const size_t ipLen = mbedtls_x509_crt_parse_cn_inet_pton(host, ip);
     int len = 0;
+    int i;
 
-    (void)host;
-    (void)text;
-    (void)sz;
-    (void)ip;
-#ifdef AF_INET
-    if (XINET_PTON(AF_INET, host, ip) == 1) {
+    if (ipLen == 4) {
         len = XSNPRINTF(text, sz, "%u.%u.%u.%u", (unsigned)ip[0],
             (unsigned)ip[1], (unsigned)ip[2], (unsigned)ip[3]);
     }
-#endif /* AF_INET */
-#ifdef AF_INET6
-    if (len == 0 && XINET_PTON(AF_INET6, host, ip) == 1) {
-        int i;
-
-        for (i = 0; i < 8; i++) {
-            len += XSNPRINTF(text + len, sz - (size_t)len, "%02X%02X%s",
-                (unsigned)ip[2 * i], (unsigned)ip[2 * i + 1],
-                (i < 7) ? ":" : "");
-        }
+    for (i = 0; ipLen == 16 && i < 8; i++) {
+        len += XSNPRINTF(text + len, sz - (size_t)len, "%02X%02X%s",
+            (unsigned)ip[2 * i], (unsigned)ip[2 * i + 1], (i < 7) ? ":" : "");
     }
-#endif /* AF_INET6 */
     return len;
 }
 

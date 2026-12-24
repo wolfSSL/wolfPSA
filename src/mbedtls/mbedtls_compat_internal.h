@@ -69,6 +69,8 @@ WOLFSSL_LOCAL const char* MbedErrStr(int errnum, int high);
 
 /* MBEDTLS_PK_* of 3.6, for allowed_pks and the signature algorithms */
 #define MBED_PK_ID_RSA        1
+#define MBED_PK_ID_ECKEY      2
+#define MBED_PK_ID_ECKEY_DH   3
 #define MBED_PK_ID_ECDSA      4
 #define MBED_PK_ID_RSASSA_PSS 6
 #define MBED_PK_ID_ML_DSA     24
@@ -88,31 +90,56 @@ typedef struct {
 WOLFSSL_LOCAL const MbedSigAlg* MbedSigAlgFind(
     const struct mbedtls_asn1_buf* oid);
 
-struct mbedtls_x509_crt;
-/* A certificate of a path, and its position in the chain sent */
+/* How the profile checks a key: by RSA size, by curve, or neither */
+enum {
+    MBED_KEY_RSA,
+    MBED_KEY_EC,
+    MBED_KEY_ANY
+};
+
+/* A public key algorithm: its allowed_pks id, the check of its keys and,
+ * when the OID names one, its curve */
 typedef struct {
-    struct mbedtls_x509_crt* crt;
-    int at;
-} MbedPathCert;
+    const byte* oid;
+    word32 len;
+    int pk;
+    int check;
+    int group;
+} MbedKeyAlg;
 
-/* Finds the path from chain's first certificate to a CA marked in loaded, by
- * name and signature. Each issuer needs the CA bit and, with key usage,
- * keyCertSign, but v1 and v2 issuers in cas need neither. path has room for
- * chainLen. *ca is NULL for none, and also when the first is self-issued and
- * loaded in cas, with or without the CA bit. */
-WOLFSSL_LOCAL int MbedCertPath(struct mbedtls_x509_crt* chain, int chainLen,
-    struct mbedtls_x509_crt* cas, const byte* loaded, int caCount,
-    MbedPathCert* path, int* len, struct mbedtls_x509_crt** ca, int* trusted);
+/* The key algorithm of oid or, with oid NULL, the first of pk, or NULL */
+WOLFSSL_LOCAL const MbedKeyAlg* MbedKeyAlgFind(
+    const struct mbedtls_asn1_buf* oid, int pk);
 
-#if defined(MBEDTLS_X509_CRL_PARSE_C)
+/* The 3.6 group of a NamedCurve OID, or MBEDTLS_ECP_DP_NONE */
+WOLFSSL_LOCAL int MbedEcGroupFind(const struct mbedtls_asn1_buf* oid);
+
+struct mbedtls_x509_crt;
 struct mbedtls_x509_crl;
-/* Checks crt against the CRLs in the list crl that ca issued, as Mbed TLS
- * does. Adds MBEDTLS_X509_BADCRL_* and MBEDTLS_X509_BADCERT_REVOKED flags to
- * *flags, none when ca is NULL. Returns 0, or MBEDTLS_ERR_X509_ALLOC_FAILED. */
-WOLFSSL_LOCAL int MbedCrlFlags(const struct mbedtls_x509_crt* crt,
-    const struct mbedtls_x509_crt* ca, const struct mbedtls_x509_crl* crl,
-    uint32_t* flags);
-#endif /* MBEDTLS_X509_CRL_PARSE_C */
+struct mbedtls_x509_crt_profile;
+/* What MbedCrtVerify() checks, and with what */
+typedef struct {
+    struct mbedtls_x509_crt* chain; /* the first one is verified */
+    int chainLen;
+    struct mbedtls_x509_crt* cas;
+    const byte* loaded; /* per CA of cas, whether it may be used, or NULL */
+    int caCount;
+    const struct mbedtls_x509_crl* crls;
+    const struct mbedtls_x509_crt_profile* profile;
+    const uint32_t* found; /* flags already found, per certificate of chain */
+    const char* cn; /* the name to check when found is NULL, or NULL */
+    int (*f_vrfy)(void*, struct mbedtls_x509_crt*, int, uint32_t*);
+    void* p_vrfy;
+} MbedVerifyArgs;
+
+/* As Mbed TLS: finds the path from the first certificate of chain to a CA in
+ * cas, and calls f_vrfy for each certificate on it from the top down, the CA
+ * from cas first. To the flags found, or without them its own for the dates,
+ * signatures and cn, it adds the profile's for the signatures and keys,
+ * those of the CRLs, and NOT_TRUSTED at the top of a path to no CA. Sets
+ * *flags to the flags of all. Without found, the path goes through no CA
+ * with a critical nameConstraints. */
+WOLFSSL_LOCAL int MbedCrtVerify(const MbedVerifyArgs* args, uint32_t* flags);
 
 /* Not in the public headers, as in Mbed TLS: applications declare them */
 struct mbedtls_ssl_context;

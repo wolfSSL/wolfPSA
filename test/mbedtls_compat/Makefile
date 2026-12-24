@@ -68,6 +68,7 @@ PROGRAMS += $(BUILD_DIR)/programs/ssl/ssl_pthread_server
 endif
 PROGRAMS += $(BUILD_DIR)/programs/x509/load_roots \
 	$(BUILD_DIR)/programs/x509/crl_app \
+	$(BUILD_DIR)/programs/x509/cert_app \
 	$(BUILD_DIR)/programs/util/pem2der \
 	$(BUILD_DIR)/tf-psa-crypto/programs/psa/key_ladder_demo \
 	$(BUILD_DIR)/programs/test/udp_proxy
@@ -399,6 +400,10 @@ $(addprefix $(BUILD_DIR)/,x509_crt_test ssl_test mbedtls3_test pk_test \
 	LAYER_FLAGS += $(WOLFSSL_FLAGS) -I$(WOLFPSA_PATH) \
 	-DWOLFSSL_CERTS_DIR='"$(WOLFSSL_PATH)/certs"'
 
+# Our own chains, from certs/gen-certs.sh
+$(addprefix $(BUILD_DIR)/,x509_crt_test ssl_test): \
+	LAYER_FLAGS += -DTEST_CERTS_DIR='"$(CURDIR)/certs"'
+
 # The Mbed TLS 3.6 API, which applications choose with WOLFPSA_MBEDTLS_3
 $(BUILD_DIR)/mbedtls3_test: LAYER_FLAGS += -DWOLFPSA_MBEDTLS_3
 
@@ -406,10 +411,10 @@ $(CLIENT): client-tls-mbedtls.c
 $(UNIT): $(BUILD_DIR)/%: %.c
 $(PROGRAMS): $(BUILD_DIR)/%: $(MBEDTLS_PATH)/%.c
 $(PROGRAMS): override CPPFLAGS += -I$(MBEDTLS_PATH)/tests/include
-# crl_app checks for these, which wolfPSA does not define. It calls no bignum
-# or RSA function.
-$(BUILD_DIR)/programs/x509/crl_app: override CPPFLAGS += -DMBEDTLS_BIGNUM_C \
-	-DMBEDTLS_RSA_C
+# crl_app and cert_app check for these, which wolfPSA does not define. They
+# call no bignum or RSA function.
+$(addprefix $(BUILD_DIR)/programs/x509/,crl_app cert_app): \
+	override CPPFLAGS += -DMBEDTLS_BIGNUM_C -DMBEDTLS_RSA_C
 $(addprefix $(BUILD_DIR)/programs/ssl/,ssl_client1 ssl_server \
 	ssl_fork_server ssl_pthread_server): $(CERTS)
 $(CLIENT) $(UNIT) $(PROGRAMS): $(WOLFPSA_LIB)

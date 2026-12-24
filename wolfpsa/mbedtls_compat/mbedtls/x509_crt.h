@@ -72,6 +72,7 @@ typedef struct mbedtls_x509_crt {
     unsigned int MBEDTLS_PRIVATE(key_usage);
     mbedtls_x509_sequence ext_key_usage;
     unsigned char MBEDTLS_PRIVATE(ns_cert_type);
+    int MBEDTLS_PRIVATE(name_constrained); /* critical nameConstraints */
 
     struct mbedtls_x509_crt* next;
 } mbedtls_x509_crt;
@@ -147,7 +148,10 @@ typedef struct mbedtls_x509_crt {
 /* The bit of an MBEDTLS_MD_*, MBEDTLS_PK_* or MBEDTLS_ECP_DP_* id */
 #define MBEDTLS_X509_ID_FLAG(id) (UINT32_C(1) << ((id) - 1))
 
-/* Only RSA and ML-DSA in allowed_pks, and rsa_min_bitlen, are applied */
+/* As in Mbed TLS, but allowed_pks has the ids of Mbed TLS 3.6, also in a
+ * 4.x build: RSA 1, ECKEY 2, ECKEY_DH 3, ECDSA 4 and RSASSA_PSS 6, with
+ * MBEDTLS_PK_SIGALG_* for those of signatures. Add MBEDTLS_X509_ID_FLAG(24)
+ * for ML-DSA. Ed25519, Ed448, SLH-DSA, LMS and XMSS are always allowed. */
 typedef struct mbedtls_x509_crt_profile {
     uint32_t allowed_mds;
     uint32_t allowed_pks;
@@ -178,6 +182,14 @@ int mbedtls_x509_crt_check_key_usage(const mbedtls_x509_crt* crt,
     unsigned int usage);
 int mbedtls_x509_crt_check_extended_key_usage(const mbedtls_x509_crt* crt,
     const char* usage_oid, size_t usage_len);
+int mbedtls_x509_crt_verify(mbedtls_x509_crt* crt,
+    mbedtls_x509_crt* trust_ca, mbedtls_x509_crl* ca_crl, const char* cn,
+    uint32_t* flags, int (*f_vrfy)(void*, mbedtls_x509_crt*, int, uint32_t*),
+    void* p_vrfy);
+int mbedtls_x509_crt_verify_with_profile(mbedtls_x509_crt* crt,
+    mbedtls_x509_crt* trust_ca, mbedtls_x509_crl* ca_crl,
+    const mbedtls_x509_crt_profile* profile, const char* cn, uint32_t* flags,
+    int (*f_vrfy)(void*, mbedtls_x509_crt*, int, uint32_t*), void* p_vrfy);
 #if defined(MBEDTLS_X509_CRL_PARSE_C)
 int mbedtls_x509_crt_is_revoked(const mbedtls_x509_crt* crt,
     const mbedtls_x509_crl* crl);
