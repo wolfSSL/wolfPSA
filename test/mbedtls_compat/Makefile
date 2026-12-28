@@ -651,8 +651,8 @@ $(OPENVPN_STAMP): $(OPENVPN)/fetch.sh $(wildcard $(OPENVPN)/*.patch)
 	sh $< $(OPENVPN_SRC)
 	touch $@
 
-# A new libwolfpsa.a builds it all again
-$(OPENVPN_DONE): $(OPENVPN_STAMP) $(OPENVPN)/build.sh $(WOLFPSA_LIB)
+# A new libwolfpsa.a or new flags build it all again
+$(OPENVPN_DONE): $(OPENVPN_STAMP) $(OPENVPN)/build.sh $(WOLFPSA_LIB) Makefile
 	+MBEDTLS_CFLAGS="$(LAYER_FLAGS)" MBEDTLS_LIBS="$(LAYER_LIBS)" \
 		CFLAGS="$(OPENVPN_CFLAGS)" \
 		LDFLAGS="$(WOLFPSA_LDFLAGS)" \

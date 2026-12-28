@@ -21,9 +21,12 @@ step() {
 rm -rf "$build"
 mkdir -p "$build"
 cd "$build"
-step configure "$src/configure" --with-crypto-library=mbedtls \
-    MBEDTLS_CFLAGS="${MBEDTLS_CFLAGS:-}" MBEDTLS_LIBS="${MBEDTLS_LIBS:-}" \
-    CFLAGS="${CFLAGS:-}" LDFLAGS="${LDFLAGS:-}"
-step make make
+# Arguments to make too, as the caller's make passes its command line
+# variables down
+set -- CFLAGS="${CFLAGS:-}" LDFLAGS="${LDFLAGS:-}"
+# Without DCO, the kernel does not take over the servers' data channel
+step configure "$src/configure" --with-crypto-library=mbedtls --disable-dco \
+    MBEDTLS_CFLAGS="${MBEDTLS_CFLAGS:-}" MBEDTLS_LIBS="${MBEDTLS_LIBS:-}" "$@"
+step make make "$@"
 # The test programs, without running them
-step make-tests make check TESTS=
+step make-tests make check TESTS= "$@"

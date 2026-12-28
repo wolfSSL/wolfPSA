@@ -1,0 +1,14 @@
+# Clients added by run.sh to those of OpenVPN's t_server_null_default.rc,
+# sourced before this. They call mbedtls_ssl_conf_groups, on TLS 1.3 and 1.2.
+udp_1194="--remote 127.0.0.1 1194 udp --proto udp"
+TEST_RUN_LIST="$TEST_RUN_LIST groups groups12"
+
+TEST_NAME_groups="t_server_null_client.sh-openvpn_current_udp_groups"
+SHOULD_PASS_groups="yes"
+CLIENT_EXEC_groups="${CLIENT_EXEC}"
+CLIENT_CONF_groups="${CLIENT_CONF_BASE} ${udp_1194} --tls-groups secp384r1"
+
+TEST_NAME_groups12="t_server_null_client.sh-openvpn_current_udp_groups_tls12"
+SHOULD_PASS_groups12="yes"
+CLIENT_EXEC_groups12="${CLIENT_EXEC}"
+CLIENT_CONF_groups12="${CLIENT_CONF_groups} --tls-version-max 1.2"

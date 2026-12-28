@@ -826,6 +826,10 @@ Mbed TLS 3.6:
   `MBEDTLS_ERR_PK_TYPE_MISMATCH`, where 3.6 returns
   `MBEDTLS_ERR_ECP_BAD_INPUT_DATA` or `MBEDTLS_ERR_RSA_KEY_CHECK_FAILED`,
   and RSA private keys are not checked as 3.6 checks them.
+- `mbedtls_pk_context` has none of Mbed TLS's private fields, such as
+  `priv_id`, `pub_raw` and `pub_raw_len`. Code that reads them does not
+  compile, such as OpenVPN 2.7.10's workaround for an Mbed TLS 4.1.0 bug in
+  `mbedtls_pk_check_pair`, a bug wolfPSA does not have.
 - `mbedtls_ecp_gen_key` and `mbedtls_rsa_gen_key` do not call `f_rng`: the
   keys come from wolfCrypt's RNG, as for `psa_generate_key`. In builds that
   need `psa_crypto_init`, with memory tracking, crypto callbacks or hardware
@@ -989,20 +993,25 @@ ports 1883 and 8883, AppArmor's mosquitto profile unloaded as for
 
 `mbedtls-compat-openvpn`, not part of `mbedtls-compat-test` either, builds
 the OpenVPN release in `test/mbedtls_compat/openvpn/fetch.sh` with its Mbed
-TLS backend on `libwolfpsa.a`, for the 4.x API, and runs its `make check`:
-unit tests of its crypto, TLS and packet code, each data channel cipher over
-loopback, a TLS client and server, and servers on tun devices with clients
-over UDP and TCP, IPv4 and IPv6 (`t_server_null.sh`). A test that skips
-fails, but for `t_client.sh`, which needs a remote server and skips in
-OpenVPN's CI too. With `ASAN=1`, an ASan report from any process fails,
-the servers' too. `t_server_null.sh` and `t_net.sh` need root, or sudo
-without a password, with `/dev/net/tun` and `CAP_NET_ADMIN`, as on a GitHub
-runner but not in most containers. It needs autoconf, automake, libtool,
-pkg-config, the libraries OpenVPN's CI installs (LZO, LZ4, PAM, libcap-ng,
-libnl-genl-3, cmocka), python3-docutils, and network access to fetch
-OpenVPN. `fetch.sh` applies the patch in the same directory, which removes
-a workaround for an Mbed TLS 4.1.0 bug that reads private fields of
-`mbedtls_pk_context`, fields wolfPSA does not have.
+TLS backend on `libwolfpsa.a`, for the 4.x API, without data channel
+offload, and runs its `make check`: unit tests of its crypto, TLS and packet
+code, each data channel cipher over loopback, a TLS client and server, and
+servers on tun devices with clients over UDP and TCP, IPv4 and IPv6
+(`t_server_null.sh`). Two more clients, in `openvpn/t_server_null.rc`, set
+`--tls-groups`, one of them with TLS 1.2 only. A test script or program
+that skips fails, but for `t_client.sh`, which needs a remote server and
+skips in OpenVPN's CI too. A cmocka `skip()` does not fail, nor do the lwip
+clients of `t_server_null.sh`, skipped without lwipovpn. It fails when the
+crypto, ssl or tls_crypt unit tests did not run, as when OpenVPN's configure
+leaves them out without cmocka. With `ASAN=1`, an ASan report from any
+process fails, the servers' too. `t_server_null.sh` and `t_net.sh` need
+root, or sudo without a password, with `/dev/net/tun` and `CAP_NET_ADMIN`,
+as on a GitHub runner but not in most containers. It needs autoconf,
+automake, libtool, pkg-config, LZO, LZ4, PAM, libcap-ng, cmocka,
+python3-docutils, and network access to fetch OpenVPN. `fetch.sh` applies
+the patch in the same directory, which removes a workaround for an Mbed TLS
+4.1.0 bug that reads private fields of `mbedtls_pk_context`, fields wolfPSA
+does not have. Without it, OpenVPN does not compile.
 
 Notes:
 
