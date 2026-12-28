@@ -110,6 +110,9 @@ of the TF-PSA-Crypto parts that every build has. See
   defines, and on a client no `WOLFSSL_HARDEN_TLS_NO_SCR_CHECK`. Without
   them, `mbedtls_ssl_setup` returns `MBEDTLS_ERR_SSL_FEATURE_UNAVAILABLE`
   for a config with it.
+- `mbedtls_ssl_conf_groups` needs wolfSSL's `HAVE_SUPPORTED_CURVES`, which
+  wolfPSA's `user_settings.h` defines. Without it, `mbedtls_ssl_setup`
+  returns `MBEDTLS_ERR_SSL_FEATURE_UNAVAILABLE` for a config with a list.
 
 ## Currently supported
 
@@ -434,12 +437,15 @@ TLS:
   36 with ML-KEM and 10 without, where Mbed TLS has no limit. Repeats count
   toward it. NULL is the default list, and the list can have wolfSSL's ML-KEM
   hybrid groups, such as 0x11EC for X25519MLKEM768, which a list without them
-  turns off.
+  turns off. ML-KEM groups are left out when `max_tls_version` is TLS 1.2, so
+  a list of only them fails then.
 - In TLS 1.2, a server takes a group of both lists by its size, not by the
   order of its list. When there is none, it returns
   `MBEDTLS_ERR_SSL_HANDSHAKE_FAILURE`, as Mbed TLS does, but sends no alert.
-  A client returns `MBEDTLS_ERR_SSL_ILLEGAL_PARAMETER` for a server's group
-  not in its list, as Mbed TLS does, but may send no alert.
+  It fails then even when a suite without ECDHE, such as a PSK suite, would
+  do, where Mbed TLS takes that suite. A client returns
+  `MBEDTLS_ERR_SSL_ILLEGAL_PARAMETER` for a server's group not in its list,
+  as Mbed TLS does, but may send no alert.
 - A second `mbedtls_ssl_conf_own_cert` replaces the first. Mbed TLS keeps
   both and picks one for each handshake.
 - A host name that wolfSSL does not take as a DNS name, such as `my_host`,

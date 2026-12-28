@@ -395,6 +395,7 @@ typedef struct mbedtls_ssl_context {
     int (*f_vrfy)(void*, mbedtls_x509_crt*, int, uint32_t*);
     void* p_vrfy;
     int verify_ret; /* the verify callback's error */
+    int verify_late; /* only the checks after the chain's failed */
     mbedtls_x509_crt peer_cert; /* the peer's chain, empty without one */
     uint32_t* chain_flags; /* of each certificate, while the chain is checked */
     int chain_len;
@@ -463,7 +464,7 @@ static inline int wolfPSA_MbedConfAlpn(mbedtls_ssl_config* conf,
 #endif /* MBEDTLS_SSL_ALPN */
 void mbedtls_ssl_conf_ciphersuites(mbedtls_ssl_config* conf,
     const int* ciphersuites);
-/* MBEDTLS_SSL_IANA_TLS_GROUP_* values, ended by _NONE */
+/* IANA group IDs or wolfSSL's ML-KEM groups, ended by _NONE. Not copied. */
 void mbedtls_ssl_conf_groups(mbedtls_ssl_config* conf,
     const uint16_t* groups);
 void mbedtls_ssl_conf_cert_profile(mbedtls_ssl_config* conf,
