@@ -2309,7 +2309,8 @@ psa_status_t psa_export_public_key(
         return PSA_ERROR_INVALID_ARGUMENT;
     }
 
-    status = psa_get_key_attributes(key_id, &attributes);
+    status = wolfpsa_get_key_data(key_id, &attributes, &key_data,
+                                  &key_data_length);
     if (status != PSA_SUCCESS) {
         return status;
     }
@@ -2323,12 +2324,8 @@ psa_status_t psa_export_public_key(
         attributes.type != PSA_KEY_TYPE_HSS_PUBLIC_KEY &&
         attributes.type != PSA_KEY_TYPE_XMSS_PUBLIC_KEY &&
         attributes.type != PSA_KEY_TYPE_XMSS_MT_PUBLIC_KEY) {
+        wolfpsa_forcezero_free_key_data(key_data, key_data_length);
         return PSA_ERROR_INVALID_ARGUMENT;
-    }
-
-    status = wolfpsa_get_key_data(key_id, NULL, &key_data, &key_data_length);
-    if (status != PSA_SUCCESS) {
-        return status;
     }
 
     if (PSA_KEY_TYPE_IS_RSA(attributes.type)) {
@@ -2873,19 +2870,16 @@ psa_status_t psa_copy_key(
         return PSA_ERROR_INVALID_ARGUMENT;
     }
 
-    status = psa_get_key_attributes(source_key, &src_attr);
+    status = wolfpsa_get_key_data(source_key, &src_attr, &key_data,
+                                  &key_data_length);
     if (status == PSA_SUCCESS) {
         status = wolfpsa_copy_attributes(&src_attr, attributes, &dst_attr);
     }
     if (status == PSA_SUCCESS) {
-        status = wolfpsa_get_key_data(source_key, NULL, &key_data,
-                                      &key_data_length);
-    }
-    if (status == PSA_SUCCESS) {
         status = psa_import_key(&dst_attr, key_data, key_data_length,
                                 target_key);
-        wolfpsa_forcezero_free_key_data(key_data, key_data_length);
     }
+    wolfpsa_forcezero_free_key_data(key_data, key_data_length);
     return status;
 }
 

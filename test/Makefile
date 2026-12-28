@@ -162,9 +162,9 @@ PSA_TF_PSA_TESTS = psa_tf_psa_extra_test psa_tf_psa_pk_test \
 	psa_tf_psa_md_test
 BINARIES += $(PSA_TF_PSA_TESTS)
 
-# Regression test with a custom link: it replaces the store backend, so it
-# cannot use the recipe above (see PROBE_LIB below).
-BINARIES += psa_import_key_probe_test
+# Tests that replace the store backend, linked below with PROBE_LIB
+PROBE_TESTS = psa_import_key_probe_test psa_key_read_once_test
+BINARIES += $(PROBE_TESTS)
 
 ifdef WOLFSSL_HAS_PSA_TLS
 BINARIES += psa_tls_server
@@ -432,8 +432,8 @@ $(PROBE_LIB): FORCE
 	cp $(WOLFPSA_PATH)/libwolfpsa.a $@
 	$(AR) d $@ psa_store_posix.o psa_store_zephyr.o
 
-psa_import_key_probe_test: require-wolfssl-lib psa_server/psa_import_key_probe_test.o $(PROBE_LIB)
-	$(CC) $(CFLAGS) -o $@ psa_server/psa_import_key_probe_test.o $(PROBE_LIB) \
+$(PROBE_TESTS): %: require-wolfssl-lib psa_server/%.o $(PROBE_LIB)
+	$(CC) $(CFLAGS) -o $@ psa_server/$@.o $(PROBE_LIB) \
 		$(LDFLAGS) -lwolfssl -lpthread -lm $(RPATH_WOLFSSL)
 
 # The public headers in C++, with only their include paths. Its store backend

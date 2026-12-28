@@ -388,6 +388,19 @@ static void test_export_public(psa_key_lifetime_t lifetime)
            PSA_ERROR_NOT_PERMITTED);
     (void)psa_destroy_key(key);
     (void)psa_destroy_key(pair);
+
+    psa_set_key_type(&attrs, PSA_KEY_TYPE_AES);
+    psa_set_key_bits(&attrs, 128);
+    psa_set_key_algorithm(&attrs, PSA_ALG_CTR);
+    psa_set_key_usage_flags(&attrs, PSA_KEY_USAGE_ENCRYPT);
+    if (!PSA_KEY_LIFETIME_IS_VOLATILE(lifetime)) {
+        psa_set_key_id(&attrs, 0x123a);
+    }
+    expect("generate AES key", psa_generate_key(&attrs, &key), PSA_SUCCESS);
+    expect("export public key of an AES key",
+           psa_export_public_key(key, out, sizeof(out), &out_len),
+           PSA_ERROR_INVALID_ARGUMENT);
+    (void)psa_destroy_key(key);
 }
 
 /* Ed25519ctx with context (NULL, 5): INVALID_ARGUMENT */
