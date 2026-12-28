@@ -1689,18 +1689,15 @@ psa_status_t wolfpsa_key_agreement_secret(psa_algorithm_t alg,
         wolfpsa_forcezero_free_key_data(key_data, key_data_length);
         return wc_error_to_psa_status(ret);
     }
+    /* The import and the ECDH scalar multiplication blind with the key's
+     * RNG, so attach it first. */
+    ret = wc_ecc_set_rng(&priv, &rng);
 #endif
 
-    ret = wc_ecc_import_private_key_ex(key_data, (word32)key_data_length,
-                                       NULL, 0, &priv, curve_id);
-#if defined(ECC_TIMING_RESISTANT) && !defined(WC_NO_RNG)
     if (ret == 0) {
-        /* The ECDH scalar multiplication uses the key's RNG for blinding
-         * under ECC_TIMING_RESISTANT, so the imported private key needs
-         * one attached. */
-        ret = wc_ecc_set_rng(&priv, &rng);
+        ret = wc_ecc_import_private_key_ex(key_data, (word32)key_data_length,
+                                           NULL, 0, &priv, curve_id);
     }
-#endif
     if (ret == 0) {
         ret = wolfPSA_EccMakePub(&priv);
     }

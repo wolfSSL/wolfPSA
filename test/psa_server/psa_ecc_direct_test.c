@@ -310,9 +310,10 @@ static void test_sign_cross(const uint8_t *hash)
     (void)psa_destroy_key(id);
 }
 
-/* Each allocation in ECDH fails in turn: none may blame the peer. */
+/* Each allocation in ECDH fails in turn: none may blame the peer, and each
+ * success gives the expected secret. */
 static void test_ecdh_no_memory(psa_key_id_t key, const uint8_t *peer,
-                                size_t peer_len)
+                                size_t peer_len, const uint8_t *expected)
 {
     wolfSSL_Free_cb real_free;
     wolfSSL_Realloc_cb real_realloc;
@@ -325,21 +326,26 @@ static void test_ecdh_no_memory(psa_key_id_t key, const uint8_t *peer,
     (void)wolfSSL_SetAllocators(fail_malloc, real_free, real_realloc);
     for (g_alloc_fail_at = 1; ok; g_alloc_fail_at++) {
         g_alloc_count = 0;
+        memset(z, 0, sizeof(z));
+        len = 0;
         st = psa_raw_key_agreement(PSA_ALG_ECDH, key, peer, peer_len, z,
                                    sizeof(z), &len);
-        if (g_alloc_count < g_alloc_fail_at) {
-            ok = (st == PSA_SUCCESS);
-            break;
+        if (st == PSA_SUCCESS) {
+            ok = (len == sizeof(z) && memcmp(z, expected, sizeof(z)) == 0);
         }
-        if (st != PSA_SUCCESS) {
+        else {
             /* wolfCrypt reports a failed RNG allocation as RNG_FAILURE_E */
-            ok = (st == PSA_ERROR_INSUFFICIENT_MEMORY ||
+            ok = (g_alloc_count >= g_alloc_fail_at) &&
+                 (st == PSA_ERROR_INSUFFICIENT_MEMORY ||
                   st == PSA_ERROR_INSUFFICIENT_ENTROPY);
+        }
+        if (g_alloc_count < g_alloc_fail_at) {
+            break;
         }
     }
     g_alloc_fail_at = 0;
     (void)wolfSSL_SetAllocators(g_real_malloc, real_free, real_realloc);
-    check(ok, "ECDH reports each failed allocation as out of memory");
+    check(ok, "ECDH reports each failed allocation or the right secret");
 }
 
 /* ECDH: PSA against wolfCrypt for the same pair, then off-curve peers. */
@@ -409,7 +415,7 @@ static void test_ecdh(void)
     check(psa_raw_key_agreement(PSA_ALG_ECDH, a, peer_pub, sizeof(peer_pub),
                                 z, 31, &len) == PSA_ERROR_BUFFER_TOO_SMALL,
           "ECDH into 31 bytes refused");
-    test_ecdh_no_memory(a, peer_pub, sizeof(peer_pub));
+    test_ecdh_no_memory(a, peer_pub, sizeof(peer_pub), ref);
     (void)psa_destroy_key(a);
 }
 

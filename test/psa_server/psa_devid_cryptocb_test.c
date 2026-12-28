@@ -565,8 +565,14 @@ static int exercise_keywrap(void)
 #endif /* !NO_AES && HAVE_AES_KEYWRAP */
 
 #if defined(HAVE_ECC_DHE) || defined(HAVE_CURVE448)
-/* RNG dispatches of the last agreement in exercise_ecdh() */
+/* RNG dispatches of the last export and agreement in exercise_ecdh() */
+static int export_rng_seen;
 static int agreement_rng_seen;
+
+static int rng_dispatches(void)
+{
+    return seen[WC_ALGO_TYPE_RNG] + seen[WC_ALGO_TYPE_SEED];
+}
 
 /* Keygen plus agreement, so the key agreement callbacks and the RNG of the
  * agreement are exercised rather than assumed. */
@@ -590,15 +596,17 @@ static int exercise_ecdh(const char *label, psa_ecc_family_t family,
 
     st = psa_generate_key(&attr, &key);
     if (st == PSA_SUCCESS) {
+        int rng_before = rng_dispatches();
+
         st = psa_export_public_key(key, peer, sizeof(peer), &peer_len);
+        export_rng_seen = rng_dispatches() - rng_before;
     }
     if (st == PSA_SUCCESS) {
-        int rng_before = seen[WC_ALGO_TYPE_RNG] + seen[WC_ALGO_TYPE_SEED];
+        int rng_before = rng_dispatches();
 
         st = psa_raw_key_agreement(PSA_ALG_ECDH, key, peer, peer_len,
                                    secret, sizeof(secret), &secret_len);
-        agreement_rng_seen = seen[WC_ALGO_TYPE_RNG] +
-                             seen[WC_ALGO_TYPE_SEED] - rng_before;
+        agreement_rng_seen = rng_dispatches() - rng_before;
     }
     if (st != PSA_SUCCESS) {
         ret = fail(label, st);
@@ -610,11 +618,16 @@ static int exercise_ecdh(const char *label, psa_ecc_family_t family,
 #endif /* HAVE_ECC_DHE || HAVE_CURVE448 */
 
 #if defined(HAVE_ECC_DHE) && defined(ECC_TIMING_RESISTANT)
-/* The blinding RNG of a Weierstrass ECDH uses the selected device, like every
- * other RNG wolfPSA sets up. Called with a device selected. */
+/* The blinding RNGs of a Weierstrass public key export and ECDH use the
+ * selected device, like every other RNG wolfPSA sets up. Called with a device
+ * selected. */
 static int check_ecdh_rng_on_device(void)
 {
     if (exercise_ecdh("ecdh p256", PSA_ECC_FAMILY_SECP_R1, 256) != 0) {
+        return 1;
+    }
+    if (export_rng_seen == 0) {
+        printf("FAIL public key export RNG did not reach the device\n");
         return 1;
     }
     if (agreement_rng_seen == 0) {

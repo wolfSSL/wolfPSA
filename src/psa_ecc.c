@@ -656,9 +656,8 @@ psa_status_t psa_asymmetric_generate_key_ecc(psa_key_type_t key_type,
         wc_ecc_free(&ecc);
         return PSA_ERROR_BUFFER_TOO_SMALL;
     }
-    /* An offload device may keep the scalar and leave ecc.k at zero, which
-     * mp_to_unsigned_bin_len_ct() would happily export as an all-zero private
-     * key. wolfCrypt's own exporters reject that, so check the same way.
+    /* An offload device may keep the scalar and leave ecc.k at zero. Check
+     * the key type as wolfCrypt's exporter does, to report a hardware failure.
      * wc_ecc_make_key_ex() has already succeeded here, so a device holds a
      * key this path cannot reclaim: wc_ecc_free() releases the software
      * struct only, and wolfPSA has no opaque-key model to destroy the device
@@ -669,9 +668,8 @@ psa_status_t psa_asymmetric_generate_key_ecc(psa_key_type_t key_type,
         wc_ecc_free(&ecc);
         return PSA_ERROR_HARDWARE_FAILURE;
     }
-    ret = mp_to_unsigned_bin_len_ct(wc_ecc_key_get_priv(&ecc), private_key,
-                                    priv_len);
-    if (ret != MP_OKAY) {
+    ret = wc_ecc_export_private_only(&ecc, private_key, &priv_len);
+    if (ret != 0) {
         wc_FreeRng(&rng);
         wc_ecc_free(&ecc);
         return wc_error_to_psa_status(ret);
