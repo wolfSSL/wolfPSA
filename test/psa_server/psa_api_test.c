@@ -2425,6 +2425,7 @@ static int test_cipher_cbc_pkcs7_reject_invalid_padding(void)
     uint8_t ciphertext[sizeof(plaintext) + 16];
     uint8_t tampered[sizeof(ciphertext)];
     uint8_t decrypted[sizeof(plaintext) + 16];
+    static const uint8_t zeros[16] = { 0 };
     size_t ciphertext_len = 0;
     size_t part_len = 0;
     size_t finish_len = 0;
@@ -2490,10 +2491,19 @@ static int test_cipher_cbc_pkcs7_reject_invalid_padding(void)
         st = psa_cipher_update(&op, tampered, ciphertext_len,
                                decrypted, sizeof(decrypted), &dec_part_len);
         if (check_status(st, bad_pads[i].name) != TEST_OK) goto cleanup;
+        if (check_true(dec_part_len == sizeof(plaintext),
+                       bad_pads[i].name) != TEST_OK) {
+            goto cleanup;
+        }
+        memset(decrypted + dec_part_len, 0xa5, sizeof(zeros));
+        dec_finish_len = sizeof(zeros);
         st = psa_cipher_finish(&op, decrypted + dec_part_len,
                                sizeof(decrypted) - dec_part_len,
                                &dec_finish_len);
-        if (check_true(st == PSA_ERROR_INVALID_PADDING && dec_finish_len == 0,
+        if (check_true(st == PSA_ERROR_INVALID_PADDING &&
+                       dec_finish_len == 0 &&
+                       memcmp(decrypted + dec_part_len, zeros,
+                              sizeof(zeros)) == 0,
                        bad_pads[i].name) != TEST_OK) {
             goto cleanup;
         }

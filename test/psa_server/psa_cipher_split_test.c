@@ -171,6 +171,27 @@ static int run_all_splits(const split_run_t* r, int cuts)
     return ret;
 }
 
+/* One-shot encrypt to IV and ciphertext, checking the length */
+static int encrypt_msg(const split_case_t* c, psa_key_id_t key,
+                       const uint8_t* msg, size_t len, uint8_t* ct,
+                       size_t ct_size, size_t* ct_len)
+{
+    const size_t block = PSA_BLOCK_CIPHER_BLOCK_LENGTH(c->type);
+    size_t expected = PSA_CIPHER_IV_LENGTH(c->type, c->alg) + len;
+    psa_status_t st;
+
+    if (c->alg == PSA_ALG_CBC_PKCS7) {
+        expected += block - len % block;
+    }
+    st = psa_cipher_encrypt(key, c->alg, msg, len, ct, ct_size, ct_len);
+    if (st != PSA_SUCCESS || *ct_len != expected) {
+        printf("FAIL %s one-shot len=%u status=%d out=%u\n", c->name,
+               (unsigned)len, (int)st, (unsigned)*ct_len);
+        return 1;
+    }
+    return 0;
+}
+
 static int test_splits(const split_case_t* c, psa_key_id_t key,
                        const uint8_t* msg)
 {
@@ -182,17 +203,12 @@ static int test_splits(const split_case_t* c, psa_key_id_t key,
     split_run_t dec = { c, key, 0, ct, ct + iv_len, 0, msg, 0 };
     size_t ct_len = 0;
     size_t len;
-    psa_status_t st;
     int longest;
     int ret = 0;
 
     for (len = 0; ret == 0 && len <= 4 * block + 3; len += len_step) {
         longest = len + len_step > 4 * block + 3;
-        st = psa_cipher_encrypt(key, c->alg, msg, len, ct, sizeof(ct),
-                                &ct_len);
-        if (st != PSA_SUCCESS) {
-            printf("FAIL %s one-shot len=%u status=%d\n", c->name,
-                   (unsigned)len, (int)st);
+        if (encrypt_msg(c, key, msg, len, ct, sizeof(ct), &ct_len) != 0) {
             return 1;
         }
         enc.in_len = dec.expected_len = len;
@@ -224,10 +240,7 @@ static int test_finish_sizes(const split_case_t* c, psa_key_id_t key,
     int ok;
 
     for (len = 0; len < block; len++) {
-        st = psa_cipher_encrypt(key, c->alg, msg, len, ct, sizeof(ct),
-                                &ct_len);
-        if (st != PSA_SUCCESS) {
-            printf("FAIL %s encrypt status=%d\n", c->name, (int)st);
+        if (encrypt_msg(c, key, msg, len, ct, sizeof(ct), &ct_len) != 0) {
             return 1;
         }
         for (size = 0; size <= block + 1; size++) {
@@ -241,10 +254,15 @@ static int test_finish_sizes(const split_case_t* c, psa_key_id_t key,
                 st = psa_cipher_update(&op, dec.in, dec.in_len, out, 0,
                                        &out_len);
             }
-            if (st == PSA_SUCCESS) {
-                st = psa_cipher_finish(&op, size == 0 ? NULL : out, size,
-                                       &out_len);
+            if (st != PSA_SUCCESS || out_len != 0) {
+                printf("FAIL %s update len=%u status=%d out=%u\n", c->name,
+                       (unsigned)len, (int)st, (unsigned)out_len);
+                (void)psa_cipher_abort(&op);
+                return 1;
             }
+            out_len = sizeof(out);
+            st = psa_cipher_finish(&op, size == 0 ? NULL : out, size,
+                                   &out_len);
             (void)psa_cipher_abort(&op);
 
             ok = st == expected &&
