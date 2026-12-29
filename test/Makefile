@@ -402,8 +402,8 @@ DES3_CPPFLAGS := -DWOLFSSL_USER_SETTINGS -DWOLFPSA_DES3 $(VARIANT_INC) \
 $(DES3_LIB): FORCE
 	$(call variant_lib,$(DES3_BUILD_DIR),-DWOLFPSA_DES3)
 
-psa_des3_stack_scrub_test psa_des3_pkcs7_test: %: psa_server/%.c \
-		$(DES3_LIB) FORCE
+psa_des3_stack_scrub_test psa_des3_pkcs7_test psa_cipher_split_test: \
+		%: psa_server/%.c $(DES3_LIB) FORCE
 	$(CC) $(DES3_CPPFLAGS) $(CFLAGS) -o $@ $< $(DES3_LIB) \
 		$(SANITIZE_FLAGS) -lpthread -lm
 
@@ -540,7 +540,8 @@ clean:
 	rm -f $(BINARIES) psa_devid_cryptocb_test psa_kdf_zeroize_output_test *.o *.log
 	rm -f psa_enrollment_alg_test psa_tf_psa_threading_test
 	rm -f psa_track_memory_test psa_store_win_acl_test.exe
-	rm -f psa_des3_stack_scrub_test psa_des3_pkcs7_test
+	rm -f psa_des3_stack_scrub_test psa_des3_pkcs7_test \
+		psa_cipher_split_test
 	rm -f psa_server/*.gcda psa_server/*.gcno
 	rm -rf $(abspath .)/build-secure-set $(abspath .)/build-secure-set-asan \
 		$(abspath .)/build-want-gated $(abspath .)/build-want-gated-asan \
