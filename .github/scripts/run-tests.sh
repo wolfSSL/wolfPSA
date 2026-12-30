@@ -5,7 +5,7 @@
 #
 # Build and run every wolfPSA Zephyr sample and test on native_sim, reporting a
 # pass/fail summary and exiting non-zero on any failure. Used by CI
-# (.github/workflows/zephyr-4.x.yml, via .github/scripts/zephyr-4.x/zephyr-test.sh)
+# (.github/workflows/zephyr-4.x.yml, in the image built from docker/zephyr-ci)
 # and handy locally.
 #
 # Must be invoked from inside a west workspace that has the Zephyr RTOS, the
@@ -19,8 +19,7 @@
 #   EXTRA_MODULE_ARG  CMake arg to locate the wolfPSA module. Defaults to
 #                     -DEXTRA_ZEPHYR_MODULES=<repo root> (for workspaces where
 #                     wolfPSA is NOT in the west manifest). Set it to "" when
-#                     wolfPSA is already a manifest module (e.g. CI, where
-#                     zephyr-test.sh injects it into the manifest), to avoid
+#                     wolfPSA is already a manifest module, to avoid
 #                     registering it twice.
 
 set -u

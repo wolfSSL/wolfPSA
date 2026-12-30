@@ -216,8 +216,8 @@ in and it is discovered automatically (no extra build flags needed):
       # remote: <your remote>
 ```
 
-CI does not use a checked-in manifest: `.github/scripts/zephyr-4.x/zephyr-test.sh`
-runs its own `west init` and injects the wolfSSL and wolfPSA module entries.
+CI does not add them to a manifest: it passes both the wolfSSL and wolfPSA
+checkouts with `EXTRA_ZEPHYR_MODULES`, as below.
 
 Alternatively, for an out-of-manifest checkout, point the build at the module
 explicitly with `EXTRA_ZEPHYR_MODULES` (absolute path to the wolfPSA repo root):
@@ -252,8 +252,16 @@ cd <west-workspace-root>                    # e.g. /home/tobi/wolfssl/zephyr
 ```
 
 CI (`.github/workflows/zephyr-4.x.yml`) runs the same script across a Zephyr 4.x
-matrix via the Docker driver `.github/scripts/zephyr-4.x/zephyr-test.sh`,
-mirroring the wolfSSL module's Zephyr CI.
+matrix, in images with the Zephyr workspace already set up (`docker/zephyr-ci`).
+To run it locally, from a directory with `wolfssl` and `wolfPSA` checkouts (the
+wolfSSL directory must be named `wolfssl`, as Zephyr uses it as the module name):
+
+```sh
+docker run --rm -v "$PWD:/src" \
+  -e EXTRA_MODULE_ARG="-DEXTRA_ZEPHYR_MODULES=/src/wolfssl;/src/wolfPSA" \
+  ghcr.io/wolfssl/wolfpsa-ci-zephyr:v4.5.0 \
+  bash /src/wolfPSA/.github/scripts/run-tests.sh
+```
 
 To run the ztests through twister instead, pass the module as a CMake extra
 arg with twister's `-x` flag (there is no `--extra-module`/`--west-flags`
