@@ -1,0 +1,75 @@
+name: Zephyr CI image
+
+# Publishes docker/zephyr-ci as ghcr.io/wolfssl/wolfpsa-ci-zephyr:<version>.
+# Pull requests build and test the image without pushing it.
+#
+# One-time setup: make the package public after the first push, so that pull
+# requests from forks can pull it.
+
+on:
+  push:
+    branches: [ master ]
+    paths:
+      - 'docker/zephyr-ci/**'
+      - '.github/workflows/zephyr-ci-image.yml'
+  pull_request:
+    paths:
+      - 'docker/zephyr-ci/**'
+      - '.github/workflows/zephyr-ci-image.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    name: ${{ matrix.zephyr-ref }}
+    if: github.repository_owner == 'wolfSSL'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        zephyr-ref: [ v4.3.0, v4.4.0, v4.5.0 ]
+    env:
+      IMAGE: ghcr.io/wolfssl/wolfpsa-ci-zephyr:${{ matrix.zephyr-ref }}
+    steps:
+      - name: Checkout wolfPSA
+        uses: actions/checkout@v5
+        with:
+          path: wolfPSA
+          persist-credentials: false
+
+      - name: Checkout wolfSSL
+        uses: actions/checkout@v5
+        with:
+          repository: wolfSSL/wolfssl
+          path: wolfssl
+          persist-credentials: false
+
+      - name: Build image
+        run: |
+          docker build --build-arg ZEPHYR_VERSION="${{ matrix.zephyr-ref }}" \
+            -t "$IMAGE" wolfPSA/docker/zephyr-ci
+
+      - name: Run the wolfPSA samples/tests in the image
+        run: |
+          docker run --rm -v "$PWD:/src" \
+            -e EXTRA_MODULE_ARG="-DEXTRA_ZEPHYR_MODULES=/src/wolfssl;/src/wolfPSA" \
+            "$IMAGE" bash /src/wolfPSA/.github/scripts/run-tests.sh
+
+      - name: Push image
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" \
+            --password-stdin
+          docker push "$IMAGE"

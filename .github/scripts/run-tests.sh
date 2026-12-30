@@ -57,6 +57,7 @@ psa_persistent_key|${WOLFPSA_ROOT}/zephyr/tests/psa_persistent_key|sample
 mkdir -p "${BUILD_ROOT}"
 
 rc=0
+failed_logs=()
 printf '%-16s %-8s %s\n' "TARGET" "BUILD" "RESULT"
 printf '%-16s %-8s %s\n' "------" "-----" "------"
 
@@ -67,6 +68,7 @@ while IFS='|' read -r name app mode extra; do
             -- ${EXTRA_MODULE_ARG} ${extra} \
             > "${bdir}.build.log" 2>&1; then
         printf '%-16s %-8s %s\n' "${name}" "FAIL" "(build failed; see ${bdir}.build.log)"
+        failed_logs+=("${bdir}.build.log")
         rc=1
         continue
     fi
@@ -83,6 +85,7 @@ while IFS='|' read -r name app mode extra; do
             printf '%-16s %-8s %s\n' "${name}" "ok" "PASS"
         else
             printf '%-16s %-8s %s\n' "${name}" "ok" "FAIL (see ${bdir}.run.log)"
+            failed_logs+=("${bdir}.run.log")
             rc=1
         fi
     else
@@ -91,12 +94,20 @@ while IFS='|' read -r name app mode extra; do
             printf '%-16s %-8s %s\n' "${name}" "ok" "PASS"
         else
             printf '%-16s %-8s %s\n' "${name}" "ok" "FAIL (see ${bdir}.run.log)"
+            failed_logs+=("${bdir}.run.log")
             rc=1
         fi
     fi
 done <<EOF
 ${TARGETS}
 EOF
+
+if [ "${rc}" -ne 0 ]; then
+    for log in "${failed_logs[@]}"; do
+        printf '\n==> last 100 lines of %s\n' "${log}"
+        tail -n 100 "${log}"
+    done
+fi
 
 echo ""
 [ "${rc}" -eq 0 ] && echo "ALL wolfPSA ZEPHYR TARGETS PASSED" || echo "SOME wolfPSA ZEPHYR TARGETS FAILED"
