@@ -508,8 +508,7 @@ static psa_status_t wolfpsa_kdf_validate_step(wolfpsa_kdf_ctx_t *ctx,
  * every one of their error returns.
  *
  * psa_key_derivation_get_capacity() is deliberately not gated: it is a
- * read-only query, and the PSA API test suite reads the capacity back after a
- * verify that failed for insufficient data (arch test c067). */
+ * read-only query. */
 static psa_status_t wolfpsa_kdf_check_state(const wolfpsa_kdf_ctx_t *ctx)
 {
     if (ctx == NULL || ctx->error_state) {
@@ -519,9 +518,11 @@ static psa_status_t wolfpsa_kdf_check_state(const wolfpsa_kdf_ctx_t *ctx)
 }
 
 /* Record the outcome of a call, entering the error state when it failed.
- * Two statuses are excluded, because in both the operation itself completed
+ * Three statuses are excluded, because in each the operation itself completed
  * correctly and nothing it holds became inconsistent:
  *
+ *   PSA_ERROR_INSUFFICIENT_DATA  the request exceeded the capacity, which is
+ *                                now zero.
  *   PSA_ERROR_INVALID_SIGNATURE  a verify step that ran to completion and
  *                                reported a mismatch.
  *   PSA_ERROR_INVALID_HANDLE     the key argument was rejected before the
@@ -539,6 +540,7 @@ static psa_status_t wolfpsa_kdf_done(wolfpsa_kdf_ctx_t *ctx,
                                      psa_status_t status)
 {
     if (ctx != NULL && status != PSA_SUCCESS &&
+        status != PSA_ERROR_INSUFFICIENT_DATA &&
         status != PSA_ERROR_INVALID_SIGNATURE &&
         status != PSA_ERROR_INVALID_HANDLE) {
         ctx->error_state = 1;
@@ -2029,15 +2031,20 @@ static psa_status_t wolfpsa_kdf_output_bytes(psa_key_derivation_operation_t *
     size_t total_output_length;
     psa_status_t status;
 
-    if (ctx == NULL || (output == NULL && output_length != 0)) {
+    if (ctx == NULL) {
         return PSA_ERROR_BAD_STATE;
+    }
+    if (output == NULL && output_length != 0) {
+        return PSA_ERROR_INVALID_ARGUMENT;
     }
 
     if (ctx->is_raw_kdf) {
-        if ((ctx->steps_set & WOLFPSA_KDF_STEP_SECRET) == 0 ||
-            ctx->output_offset > ctx->secret_length ||
+        if ((ctx->steps_set & WOLFPSA_KDF_STEP_SECRET) == 0) {
+            return PSA_ERROR_BAD_STATE;
+        }
+        if (ctx->output_offset > ctx->secret_length ||
             output_length > ctx->secret_length - ctx->output_offset) {
-            return PSA_ERROR_INSUFFICIENT_DATA;
+            ctx->capacity = 0;
         }
     }
     else if (PSA_ALG_IS_ANY_HKDF(ctx->alg)) {
@@ -2103,12 +2110,12 @@ static psa_status_t wolfpsa_kdf_output_bytes(psa_key_derivation_operation_t *
     }
 #endif
 
+    ctx->output_started = 1;
     status = wolfpsa_kdf_require_output(ctx, output_length);
     if (status != PSA_SUCCESS) {
         return status;
     }
 
-    ctx->output_started = 1;
     total_output_length = ctx->output_offset + output_length;
     if (total_output_length < ctx->output_offset) {
         return PSA_ERROR_INVALID_ARGUMENT;
@@ -2159,6 +2166,7 @@ static psa_status_t wolfpsa_kdf_output_bytes(psa_key_derivation_operation_t *
             return PSA_ERROR_INSUFFICIENT_DATA;
         }
         XMEMCPY(output, ctx->output_cache + ctx->output_offset, output_length);
+        wc_ForceZero(ctx->output_cache + ctx->output_offset, output_length);
         status = PSA_SUCCESS;
     }
     else if (ctx->output_offset == 0) {
