@@ -288,6 +288,7 @@ UNIT_TESTS := psa_api_test \
 	psa_xof_no_backend_test \
 	psa_ecc_sig_len_test \
 	psa_rsa_status_test \
+	psa_rsa_no_hash_test \
 	psa_rsa_4096_test \
 	psa_xof_set_context_test \
 	psa_cipher_inplace_test \

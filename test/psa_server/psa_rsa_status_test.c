@@ -3,7 +3,8 @@
  * RSA operations report a bad input with the status PSA defines for the
  * operation: INVALID_SIGNATURE for a signature that does not verify,
  * INVALID_PADDING for a ciphertext that does not decrypt, INVALID_ARGUMENT
- * for a hash or message of the wrong length.
+ * for a hash or message of the wrong length or a salt the algorithm does not
+ * take, NOT_SUPPORTED for a hash that PSS or OAEP cannot use.
  *
  * Copyright (C) 2026 wolfSSL Inc.
  *
@@ -159,6 +160,105 @@ static void check_encrypt(const uint8_t *der, size_t der_len)
     psa_destroy_key(key);
 }
 
+static void check_v15_salt(const uint8_t *der, size_t der_len)
+{
+    const psa_algorithm_t alg = PSA_ALG_RSA_PKCS1V15_CRYPT;
+    static const uint8_t salt[] = { 'a', 'b', 'c' };
+    static const uint8_t msg[] = { 1, 2, 3, 4 };
+    psa_key_id_t key = import_pair(der, der_len, alg);
+    uint8_t out[KEY_BYTES];
+    size_t out_len = 0;
+    uint8_t plain[KEY_BYTES];
+    size_t plain_len = 0;
+    psa_status_t status;
+
+    expect(psa_asymmetric_encrypt(key, alg, msg, sizeof(msg), salt,
+                                  sizeof(salt), out, sizeof(out), &out_len),
+           PSA_ERROR_INVALID_ARGUMENT, "v1.5 encrypt, salt");
+
+    /* A salt of length zero is no salt */
+    status = psa_asymmetric_encrypt(key, alg, msg, sizeof(msg), salt, 0, out,
+                                    sizeof(out), &out_len);
+    expect(status, PSA_SUCCESS, "v1.5 encrypt, empty salt");
+    if (status == PSA_SUCCESS) {
+        expect(psa_asymmetric_decrypt(key, alg, out, out_len, salt,
+                                      sizeof(salt), plain, sizeof(plain),
+                                      &plain_len),
+               PSA_ERROR_INVALID_ARGUMENT, "v1.5 decrypt, salt");
+        expect(psa_asymmetric_decrypt(key, alg, out, out_len, salt, 0, plain,
+                                      sizeof(plain), &plain_len),
+               PSA_SUCCESS, "v1.5 decrypt, empty salt");
+        if (plain_len != sizeof(msg) ||
+            memcmp(plain, msg, sizeof(msg)) != 0) {
+            printf("FAIL: v1.5 decrypt, empty salt: wrong plaintext\n");
+            failures++;
+        }
+    }
+    psa_destroy_key(key);
+}
+
+static void check_unsupported_hash(const uint8_t *der, size_t der_len)
+{
+    static const struct {
+        psa_algorithm_t alg;
+        const char *name;
+    } hashes[] = {
+        { PSA_ALG_MD5,      "MD5" },
+        { PSA_ALG_SHA3_224, "SHA3-224" },
+        { PSA_ALG_SHA3_256, "SHA3-256" },
+        { PSA_ALG_SHA3_384, "SHA3-384" },
+        { PSA_ALG_SHA3_512, "SHA3-512" },
+    #ifdef WOLFSSL_NOSHA512_224
+        { PSA_ALG_SHA_512_224, "SHA-512/224" }
+    #endif
+    };
+    uint8_t in[KEY_BYTES];
+    uint8_t out[KEY_BYTES];
+    char what[64];
+    size_t i;
+
+    memset(in, 0x2a, sizeof(in));
+    for (i = 0; i < sizeof(hashes) / sizeof(hashes[0]); i++) {
+        const psa_algorithm_t pss[] = {
+            PSA_ALG_RSA_PSS(hashes[i].alg),
+            PSA_ALG_RSA_PSS_ANY_SALT(hashes[i].alg)
+        };
+        const psa_algorithm_t oaep = PSA_ALG_RSA_OAEP(hashes[i].alg);
+        const size_t hash_len = PSA_HASH_LENGTH(hashes[i].alg);
+        psa_key_id_t key;
+        size_t out_len = 0;
+        size_t j;
+
+        for (j = 0; j < sizeof(pss) / sizeof(pss[0]); j++) {
+            const char *salt = (j == 0) ? "" : " any salt";
+
+            key = import_pair(der, der_len, pss[j]);
+            snprintf(what, sizeof(what), "PSS%s sign, %s", salt,
+                     hashes[i].name);
+            expect(psa_sign_hash(key, pss[j], in, hash_len, out, sizeof(out),
+                                 &out_len),
+                   PSA_ERROR_NOT_SUPPORTED, what);
+            snprintf(what, sizeof(what), "PSS%s verify, %s", salt,
+                     hashes[i].name);
+            expect(psa_verify_hash(key, pss[j], in, hash_len, in,
+                                   sizeof(in)),
+                   PSA_ERROR_NOT_SUPPORTED, what);
+            psa_destroy_key(key);
+        }
+
+        key = import_pair(der, der_len, oaep);
+        snprintf(what, sizeof(what), "OAEP encrypt, %s", hashes[i].name);
+        expect(psa_asymmetric_encrypt(key, oaep, in, 16, NULL, 0, out,
+                                      sizeof(out), &out_len),
+               PSA_ERROR_NOT_SUPPORTED, what);
+        snprintf(what, sizeof(what), "OAEP decrypt, %s", hashes[i].name);
+        expect(psa_asymmetric_decrypt(key, oaep, in, sizeof(in), NULL, 0, out,
+                                      sizeof(out), &out_len),
+               PSA_ERROR_NOT_SUPPORTED, what);
+        psa_destroy_key(key);
+    }
+}
+
 int main(void)
 {
     psa_key_attributes_t attrs = psa_key_attributes_init();
@@ -190,6 +290,8 @@ int main(void)
     check_v15_raw(der, der_len);
     check_pss(der, der_len);
     check_encrypt(der, der_len);
+    check_v15_salt(der, der_len);
+    check_unsupported_hash(der, der_len);
 
     if (failures == 0) {
         printf("RSA status tests: all passed\n");

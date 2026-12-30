@@ -407,6 +407,19 @@ psa_des3_stack_scrub_test psa_des3_pkcs7_test: %: psa_server/%.c \
 	$(CC) $(DES3_CPPFLAGS) $(CFLAGS) -o $@ $< $(DES3_LIB) \
 		$(SANITIZE_FLAGS) -lpthread -lm
 
+# RSA with a hash that has an MGF1 but is not in the wolfCrypt build
+NOHASH_BUILD_DIR := $(abspath .)/build-no-hash$(if $(SANITIZE_FLAGS),-asan)
+NOHASH_LIB := $(NOHASH_BUILD_DIR)/libwolfpsa-no-hash.a
+NOHASH_CPPFLAGS := -DWOLFSSL_USER_SETTINGS -DWOLFSSL_NOSHA512_224 \
+	$(VARIANT_INC) -I$(NOHASH_BUILD_DIR)/include
+
+$(NOHASH_LIB): FORCE
+	$(call variant_lib,$(NOHASH_BUILD_DIR),-DWOLFSSL_NOSHA512_224)
+
+psa_rsa_no_hash_test: psa_server/psa_rsa_status_test.c $(NOHASH_LIB) FORCE
+	$(CC) $(NOHASH_CPPFLAGS) $(CFLAGS) -o $@ $< $(NOHASH_LIB) \
+		$(SANITIZE_FLAGS) -lpthread -lm
+
 # For Windows: build it and the library with the same MinGW-w64 CC and AR
 psa_store_win_acl_test.exe: psa_server/psa_store_win_acl_test.c \
 		$(WOLFPSA_PATH)/libwolfpsa.a
@@ -535,12 +548,14 @@ clean:
 	rm -rf $(abspath .)/build-probe $(abspath .)/build-probe-asan
 	rm -rf $(abspath .)/build-enroll $(abspath .)/build-enroll-asan
 	rm -rf $(abspath .)/build-des3 $(abspath .)/build-des3-asan
+	rm -rf $(abspath .)/build-no-hash $(abspath .)/build-no-hash-asan
 	rm -rf $(abspath .)/build-threads $(abspath .)/build-threads-asan
 	rm -rf $(abspath .)/build-track $(abspath .)/build-track-asan
 	rm -f $(BINARIES) psa_devid_cryptocb_test psa_kdf_zeroize_output_test *.o *.log
 	rm -f psa_enrollment_alg_test psa_tf_psa_threading_test
 	rm -f psa_track_memory_test psa_store_win_acl_test.exe
 	rm -f psa_des3_stack_scrub_test psa_des3_pkcs7_test
+	rm -f psa_rsa_no_hash_test
 	rm -f psa_server/*.gcda psa_server/*.gcno
 	rm -rf $(abspath .)/build-secure-set $(abspath .)/build-secure-set-asan \
 		$(abspath .)/build-want-gated $(abspath .)/build-want-gated-asan \
