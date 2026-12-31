@@ -70,6 +70,16 @@
     #define MBEDTLS_PK_ALG_ECDSA(hash_alg) PSA_ALG_ECDSA(hash_alg)
 #endif /* PSA_WANT_ALG_DETERMINISTIC_ECDSA */
 
+#if !defined(WOLFPSA_MBEDTLS_3)
+/* For allowed_pks: the ids of Mbed TLS 3.6, not 4.x's 1, 2 and 3 */
+typedef enum {
+    MBEDTLS_PK_SIGALG_NONE = 0,
+    MBEDTLS_PK_SIGALG_RSA_PKCS1V15 = 1,
+    MBEDTLS_PK_SIGALG_ECDSA = 4,
+    MBEDTLS_PK_SIGALG_RSA_PSS = 6
+} mbedtls_pk_sigalg_t;
+#endif /* !WOLFPSA_MBEDTLS_3 */
+
 /* der has a private key's DER, or pub a public key's SubjectPublicKeyInfo */
 typedef struct mbedtls_pk_context {
     unsigned char* der;

@@ -74,6 +74,15 @@ ROOTS="$DATA/test-ca.crt $DATA/test-ca2.crt $DATA/test-ca-sha256.crt"
 # mini_client's built-in CA, test-ca2 from 2013, encodes its name as only the
 # older server5 certs do, and wolfSSL compares encoded names
 SERVER5="-p 4433 -d -c $DATA/server5-expired.crt -k $DATA/server5.key"
+# cert_app verifies these, which test-ca2.crt signed and crl-ec-sha256.pem
+# revokes the second of
+CERT5="mode=file filename=$DATA/server5.crt"
+CERT6="mode=file filename=$DATA/server6.crt"
+CA2="ca_file=$DATA/test-ca2.crt"
+CA1="ca_file=$DATA/test-ca.crt"
+CRL2="crl_file=$DATA/crl-ec-sha256.pem"
+SERVER5_NOW="-p 4433 -d -c $DATA/server5.crt -k $DATA/server5.key"
+SSL5="mode=ssl server_name=localhost $CA2"
 # Inside both validity periods: the CA ends 2023-09-22, the server 2014-03-08
 CA2_DATE="faketime 2014-01-01"
 # Signed by test-ca-sha256.crt, in certs.c's mbedtls_test_cas_pem
@@ -87,8 +96,8 @@ cat "$WOLFSSL_PATH/certs/test/expired/expired-ca.pem" \
     "$WOLFSSL_PATH/certs/ca-cert.pem" > "$BUNDLE"
 
 # name|program|arguments|server options|wrapper|expected exit code|
-# expected output
-while IFS='|' read -r name prog args sopts wrap expect want; do
+# expected output|output not expected
+while IFS='|' read -r name prog args sopts wrap expect want reject; do
     [ -z "$name" ] && continue
     if [ -n "$wrap" ] && ! command -v "${wrap%% *}" >/dev/null; then
         echo "SKIP: $name: ${wrap%% *} not found"
@@ -101,7 +110,8 @@ while IFS='|' read -r name prog args sopts wrap expect want; do
     rc=$?
     if [ $rc -eq "$expect" ] &&
             ! echo "$out" | grep -q -e "not defined" -e "$SANITIZER" &&
-            echo "$out" | grep -qF -- "$want"; then
+            echo "$out" | grep -qF -- "$want" &&
+            { [ -z "$reject" ] || ! echo "$out" | grep -qF -- "$reject"; }; then
         echo "PASS: $name"
     else
         echo "FAIL: $name: exit $rc: $out"
@@ -129,6 +139,11 @@ IPv6 address host, VERIFY_FAILED|$C|-S ::1 $LO|$TLS13||1|$GOT -9984
 load_roots|$X/load_roots|iterations=10 $ROOTS|||0|10 iterations ->
 crl_app|$X/crl_app|filename=$DATA/crl.pem|||0|serial number: 03 revocation
 crl_app, INVALID_FORMAT|$X/crl_app|filename=$DATA/server5.crt|||1|returned -8576
+cert_app|$X/cert_app|$CERT5 $CA2|||0|Verify requested for (Depth 1)|failed
+cert_app, untrusted|$X/cert_app|$CERT5 $CA1|||0|not correctly signed by the
+cert_app, revoked|$X/cert_app|$CERT6 $CA2 $CRL2|||0|revoked (is on a CRL)
+cert_app ssl|$X/cert_app|$SSL5|$SERVER5_NOW||0|Peer certificate information
+cert_app ssl, untrusted|$X/cert_app|$SSL5|$SERVER_WOLF||0|returned -9984
 pem2der|$U/pem2der|$PEM2DER|||0|DER file ... ok
 key_ladder_demo generate|$K|generate $KL_KEY|||0|
 key_ladder_demo wrap|$K|$KL_WRAP|||0|

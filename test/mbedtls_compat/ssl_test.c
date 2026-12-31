@@ -97,6 +97,15 @@ int mbedtls_ssl_flush_output(mbedtls_ssl_context* ssl);
 /* Issued by ROOT_FILE's CA, without an authority key identifier */
 #define NO_AKID_FILE "server1.noauthid.crt"
 #define NO_AKID_KEY_FILE "server1.key"
+/* Issued by ROOT_FILE's CA, signed with SHA-1 as ROOT_FILE is */
+#define SHA1_FILE "server1.crt"
+#define SHA1_KEY_FILE "server1.key"
+/* Issued by ROOT_FILE's CA, signed with SHA-256 */
+#define SHA256_FILE "server2-sha256.crt"
+#define SHA256_KEY_FILE "server2.key"
+/* A P-521 key, issued by CA_FILE's CA */
+#define P521_FILE "ecdsa_secp521r1.crt"
+#define P521_KEY_FILE "ecdsa_secp521r1.key"
 /* CHAIN_FILE with a CA that issued none of them before its last one */
 #define SPURIOUS_FILE "server10_int3_spurious_int-ca2.crt"
 /* Self-signed with server5.key, IP address SANs 97.98.99.100 and
@@ -151,6 +160,11 @@ int mbedtls_ssl_flush_output(mbedtls_ssl_context* ssl);
 #define RSA4096_CA_FILE "test-int-ca.crt"
 #define RSA4096_LEAF_FILE "server7.crt"
 #define RSA4096_LEAF_KEY_FILE "server7.key"
+/* A root with a critical nameConstraints for example.com, and its leaf */
+#define NC_CA_FILE TEST_CERTS_DIR "/nc-root-ca.pem"
+#define NC_LEAF_FILE TEST_CERTS_DIR "/nc-root-leaf.pem"
+#define NC_LEAF_KEY_FILE TEST_CERTS_DIR "/nc-root-leaf.key"
+#define NC_HOST "www.example.com"
 /* ML-DSA is TLS 1.3 only, and the server key's seed needs ASN template */
 #if defined(WOLFSSL_HAVE_MLDSA) && !defined(WOLFSSL_MLDSA_NO_ASN1) && \
     !defined(WOLFSSL_NO_ML_DSA_44) && !defined(WOLFSSL_NO_ML_DSA_65) && \
@@ -641,9 +655,23 @@ static int HostAfterHandshake(void)
     return ok;
 }
 
+/* mbedtls_x509_crt_verify of the certificates of certs, with its CAs and
+ * CRLs, gives flags, the client's verify result in a handshake */
+static int StandaloneSame(const Certs* certs, const char* host,
+    uint32_t flags, int (*f_vrfy)(void*, mbedtls_x509_crt*, int, uint32_t*),
+    void* p_vrfy)
+{
+    uint32_t got = 0;
+    const int ret = mbedtls_x509_crt_verify(certs->own, certs->ca, certs->crl,
+        host, &got, f_vrfy, p_vrfy);
+
+    return ret == ((flags == 0) ? 0 : MBEDTLS_ERR_X509_CERT_VERIFY_FAILED) &&
+        got == flags;
+}
+
 /* A client that verifies with the CAs of certs, and a server that sends the
  * certificates of certs. flags is the client's verify result. */
-static int ClientVerify(const Certs* certs, const char* host, int want,
+static int ClientHandshake(const Certs* certs, const char* host, int want,
     uint32_t flags)
 {
     int s;
@@ -657,6 +685,14 @@ static int ClientVerify(const Certs* certs, const char* host, int want,
     PeerFree(&cli);
     PeerFree(&srv);
     return ok;
+}
+
+/* ClientHandshake(), and a verify without a handshake gives the same */
+static int ClientVerify(const Certs* certs, const char* host, int want,
+    uint32_t flags)
+{
+    return ClientHandshake(certs, host, want, flags) &&
+        StandaloneSame(certs, host, flags, NULL, NULL);
 }
 
 static int VerifyChain(void)
@@ -731,20 +767,24 @@ static int SingleLabel(void)
         const char* host;
         int want;
         uint32_t flags;
+        uint32_t alone; /* without a handshake */
     } hosts[] = {
-        { "garbage", 0, 0 },
-        { "GARBAGE", 0, 0 },
-        /* Mbed TLS compares the trailing dot too */
-        { "garbage.", 0, 0 },
+        { "garbage", 0, 0, 0 },
+        { "GARBAGE", 0, 0, 0 },
+        /* Mbed TLS compares the trailing dot too, and so does the verify
+         * without a handshake */
+        { "garbage.", 0, 0, MBEDTLS_X509_BADCERT_CN_MISMATCH },
         { "router", MBEDTLS_ERR_X509_CERT_VERIFY_FAILED,
+            MBEDTLS_X509_BADCERT_CN_MISMATCH,
             MBEDTLS_X509_BADCERT_CN_MISMATCH }
     };
     size_t i;
     int ok = 1;
 
     for (i = 0; ok && i < sizeof(hosts) / sizeof(hosts[0]); i++) {
-        ok = ClientVerify(&singleLabelCerts, hosts[i].host, hosts[i].want,
-            hosts[i].flags);
+        ok = ClientHandshake(&singleLabelCerts, hosts[i].host, hosts[i].want,
+            hosts[i].flags) && StandaloneSame(&singleLabelCerts,
+                hosts[i].host, hosts[i].alone, NULL, NULL);
     }
     return ok;
 }
@@ -787,6 +827,31 @@ static int ClientVerifyFiles(const char* caFile, const char* ownFile,
 {
     return ClientVerifyCrlFiles(caFile, NULL, ownFile, NULL, keyFile, host,
         want, flags);
+}
+
+/* wolfSSL checks name constraints in a handshake. Verify without one does
+ * not, so it does not use the CA. */
+static int NameConstraints(void)
+{
+    mbedtls_x509_crt cas;
+    mbedtls_x509_crt own;
+    mbedtls_pk_context ownKey;
+    const Certs certs = { &cas, &own, &ownKey };
+    int ok;
+
+    mbedtls_x509_crt_init(&cas);
+    mbedtls_x509_crt_init(&own);
+    mbedtls_pk_init(&ownKey);
+    ok = mbedtls_x509_crt_parse_file(&cas, NC_CA_FILE) == 0 &&
+        mbedtls_x509_crt_parse_file(&own, NC_LEAF_FILE) == 0 &&
+        mbedtls_pk_parse_keyfile(&ownKey, NC_LEAF_KEY_FILE, NULL) == 0 &&
+        ClientHandshake(&certs, NC_HOST, 0, 0) &&
+        StandaloneSame(&certs, NC_HOST, MBEDTLS_X509_BADCERT_NOT_TRUSTED,
+            NULL, NULL);
+    mbedtls_pk_free(&ownKey);
+    mbedtls_x509_crt_free(&own);
+    mbedtls_x509_crt_free(&cas);
+    return ok;
 }
 
 #ifdef TEST_RSA_4096
@@ -1028,6 +1093,23 @@ static void VerifyInit(Verify* v)
 {
     memset(v, 0, sizeof(*v));
     v->same = 1;
+}
+
+/* StandaloneSame(), and the verify callback runs as it did in a handshake,
+ * which tls has */
+static int StandaloneCalls(const Certs* certs, uint32_t flags,
+    const Verify* tls)
+{
+    Verify v = *tls;
+
+    v.calls = 0;
+    v.same = 1;
+    memset(v.depth, 0, sizeof(v.depth));
+    memset(v.flags, 0, sizeof(v.flags));
+    return StandaloneSame(certs, NULL, flags, VerifyCb, &v) &&
+        v.calls == tls->calls && v.same == tls->same &&
+        memcmp(v.depth, tls->depth, sizeof(v.depth)) == 0 &&
+        memcmp(v.flags, tls->flags, sizeof(v.flags)) == 0;
 }
 
 /* The callback ran n times, from depth n - 1 down to 0 */
@@ -3702,27 +3784,6 @@ static int AuthmodeAfterSetup(void)
     return ok;
 }
 
-/* An application's profile, by value. The chain has no key it checks. */
-static int OwnCertProfile(void)
-{
-    mbedtls_x509_crt_profile profile = mbedtls_x509_crt_profile_none;
-    int s = 0;
-    int ok = PeerNew(&cli, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_VERIFY_REQUIRED,
-            1, HOST_NAME) == 0 &&
-        PeerNew(&srv, MBEDTLS_SSL_IS_SERVER, MBEDTLS_SSL_VERIFY_NONE, 0,
-            NULL) == 0;
-
-    /* Allows none of the test certificates in Mbed TLS */
-    profile.allowed_mds = MBEDTLS_X509_ID_FLAG(MBEDTLS_MD_SHA224);
-    if (ok) {
-        mbedtls_ssl_conf_cert_profile(&cli.conf, &profile);
-        ok = Handshake(&s) == 0 && s == 0;
-    }
-    PeerFree(&cli);
-    PeerFree(&srv);
-    return ok;
-}
-
 /* VerifyPeers with VERIFY_REQUIRED and the client's profile */
 static int VerifyPeersProfile(const mbedtls_x509_crt_profile* profile,
     const Certs* certs, const char* host, Verify* v)
@@ -3732,6 +3793,28 @@ static int VerifyPeersProfile(const mbedtls_x509_crt_profile* profile,
     if (ok) {
         mbedtls_ssl_conf_cert_profile(&cli.conf, profile);
     }
+    return ok;
+}
+
+/* An application's profile, by value. It allows none of the chain: the
+ * peer's signature, the CA's key, and the peer's own key. */
+static int OwnCertProfile(void)
+{
+    const uint32_t flags = MBEDTLS_X509_BADCERT_BAD_MD |
+        MBEDTLS_X509_BADCERT_BAD_PK | MBEDTLS_X509_BADCERT_BAD_KEY;
+    mbedtls_x509_crt_profile profile = mbedtls_x509_crt_profile_none;
+    Verify v;
+    int s;
+    int ok;
+
+    profile.allowed_mds = MBEDTLS_X509_ID_FLAG(MBEDTLS_MD_SHA224);
+    VerifyInit(&v);
+    ok = VerifyPeersProfile(&profile, &defaultCerts, HOST_NAME, &v) &&
+        Handshake(&s) == MBEDTLS_ERR_X509_CERT_VERIFY_FAILED &&
+        TopDown(&v, 2) && v.flags[0] == 0 && v.flags[1] == flags &&
+        mbedtls_ssl_get_verify_result(&cli.ssl) == flags;
+    PeerFree(&cli);
+    PeerFree(&srv);
     return ok;
 }
 
@@ -3801,6 +3884,77 @@ static int CertProfileDefault(void)
     return ClientVerifyFiles(RSA1024_CA_FILE, RSA1024_FILE, RSA1024_KEY_FILE,
         RSA1024_HOST, MBEDTLS_ERR_X509_CERT_VERIFY_FAILED,
         MBEDTLS_X509_BADCERT_BAD_KEY);
+}
+
+/* With the CA, certificate and key in these files, in TLS 1.2 if tls12, the
+ * certificate has flags and the CA none */
+static int FilesProfileFlag(const mbedtls_x509_crt_profile* profile,
+    const char* caFile, const char* ownFile, const char* keyFile, int tls12,
+    uint32_t flags)
+{
+    mbedtls_x509_crt cas;
+    mbedtls_x509_crt own;
+    mbedtls_pk_context ownKey;
+    const Certs certs = { &cas, &own, &ownKey };
+    Verify v;
+    int s;
+    int ok;
+
+    mbedtls_x509_crt_init(&cas);
+    mbedtls_x509_crt_init(&own);
+    mbedtls_pk_init(&ownKey);
+    VerifyInit(&v);
+    ok = mbedtls_x509_crt_parse_file(&cas, caFile) == 0 &&
+        mbedtls_x509_crt_parse_file(&own, ownFile) == 0 &&
+        mbedtls_pk_parse_keyfile(&ownKey, keyFile, NULL) == 0 &&
+        VerifyPeersProfile(profile, &certs, NULL, &v);
+    if (ok && tls12) {
+        mbedtls_ssl_conf_max_tls_version(&cli.conf, MBEDTLS_SSL_VERSION_TLS1_2);
+    }
+    ok = ok && Handshake(&s) ==
+            ((flags == 0) ? 0 : MBEDTLS_ERR_X509_CERT_VERIFY_FAILED) &&
+        TopDown(&v, 2) && v.flags[0] == 0 && v.flags[1] == flags &&
+        mbedtls_ssl_get_verify_result(&cli.ssl) == flags;
+    PeerFree(&cli);
+    PeerFree(&srv);
+    mbedtls_pk_free(&ownKey);
+    mbedtls_x509_crt_free(&own);
+    mbedtls_x509_crt_free(&cas);
+    return ok;
+}
+
+/* SHA-1 is flagged, but not on the trusted root. In TLS 1.2: in TLS 1.3 the
+ * server does not send a chain signed with SHA-1. */
+static int CertProfileSha1(void)
+{
+    const mbedtls_x509_crt_profile* profile =
+        &mbedtls_x509_crt_profile_default;
+
+    return FilesProfileFlag(profile, ROOT_FILE, SHA1_FILE, SHA1_KEY_FILE, 1,
+            MBEDTLS_X509_BADCERT_BAD_MD) &&
+        FilesProfileFlag(profile, ROOT_FILE, SHA256_FILE, SHA256_KEY_FILE, 1,
+            0);
+}
+
+/* The peer's P-521 key, in the default's curves but not Suite B's */
+static int CertProfileCurve(void)
+{
+    return FilesProfileFlag(&mbedtls_x509_crt_profile_default, CA_FILE,
+            P521_FILE, P521_KEY_FILE, 0, 0) &&
+        FilesProfileFlag(&mbedtls_x509_crt_profile_suiteb, CA_FILE,
+            P521_FILE, P521_KEY_FILE, 0, MBEDTLS_X509_BADCERT_BAD_KEY);
+}
+
+/* The hash in the parameters of an RSASSA-PSS signature, SHA-256 */
+static int CertProfilePss(void)
+{
+    mbedtls_x509_crt_profile profile = mbedtls_x509_crt_profile_default;
+
+    profile.allowed_mds = MBEDTLS_X509_ID_FLAG(MBEDTLS_MD_SHA384);
+    return FilesProfileFlag(&mbedtls_x509_crt_profile_default,
+            RSAPSS_CA_FILE, RSAPSS_LEAF_FILE, RSAPSS_LEAF_KEY_FILE, 0, 0) &&
+        FilesProfileFlag(&profile, RSAPSS_CA_FILE, RSAPSS_LEAF_FILE,
+            RSAPSS_LEAF_KEY_FILE, 0, MBEDTLS_X509_BADCERT_BAD_MD);
 }
 
 /* Ranges other than TLS 1.2, TLS 1.3 or both */
@@ -7480,14 +7634,16 @@ static const struct {
         "ecdsa_secp256r1.key", MBEDTLS_X509_BADCRL_NOT_TRUSTED },
     { "test-ca2.ku-crt.crt", "crl.pem", "ecdsa_secp256r1.crt",
         "ecdsa_secp256r1.key", 0 },
-    /* A future CRL still revokes. Its issuer has other string types. */
+    /* A future CRL still revokes. Its issuer has other string types. It and
+     * the root's CRLs are signed with SHA-1. */
     { "test-ca2.crt", "crl-future.pem", "server5.crt", "server5.key",
-        MBEDTLS_X509_BADCRL_FUTURE },
+        MBEDTLS_X509_BADCRL_FUTURE | MBEDTLS_X509_BADCRL_BAD_MD },
     { "test-ca2.crt", "crl-future.pem", "server6.crt", "server6.key",
-        MBEDTLS_X509_BADCERT_REVOKED | MBEDTLS_X509_BADCRL_FUTURE },
+        MBEDTLS_X509_BADCERT_REVOKED | MBEDTLS_X509_BADCRL_FUTURE |
+        MBEDTLS_X509_BADCRL_BAD_MD },
     /* The root's expired CRL, for intermediate CA 2 */
     { ROOT_FILE, ROOT_CRL_FILE, CHAIN_FILE, LEAF_KEY_FILE,
-        MBEDTLS_X509_BADCRL_EXPIRED },
+        MBEDTLS_X509_BADCRL_EXPIRED | MBEDTLS_X509_BADCRL_BAD_MD },
     /* RSASSA-PSS, from wolfSSL: Mbed TLS's salts are longer than the hash */
     { RSAPSS_CA_FILE, RSAPSS_CRL_FILE, RSAPSS_LEAF_FILE, RSAPSS_LEAF_KEY_FILE,
         0 },
@@ -7497,8 +7653,8 @@ static const struct {
     { "test-ca_cat12.crt", "crl_cat_rsa-ec.pem", "server6.crt", "server6.key",
         MBEDTLS_X509_BADCERT_REVOKED },
     { "test-ca_cat12.crt", "crl_cat_ecfut-rsa.pem", "server6.crt",
-        "server6.key",
-        MBEDTLS_X509_BADCERT_REVOKED | MBEDTLS_X509_BADCRL_FUTURE },
+        "server6.key", MBEDTLS_X509_BADCERT_REVOKED |
+        MBEDTLS_X509_BADCRL_FUTURE | MBEDTLS_X509_BADCRL_BAD_MD },
     /* The other CA from the list, sent after the certificate, is not its
      * issuer */
     { "test-ca_cat12.crt", CRL_FILE, REVOKED_FILE, REVOKED_KEY_FILE,
@@ -7575,7 +7731,8 @@ static int CrlChain(const char* rootCrl, int int2BadSig, int depth,
         VerifyPeers(MBEDTLS_SSL_VERIFY_REQUIRED, &certs, NULL, &v) &&
         Handshake(&s) ==
             ((flag == 0) ? 0 : MBEDTLS_ERR_X509_CERT_VERIFY_FAILED) &&
-        TopDown(&v, 4) && mbedtls_ssl_get_verify_result(&cli.ssl) == flag;
+        TopDown(&v, 4) && mbedtls_ssl_get_verify_result(&cli.ssl) == flag &&
+        StandaloneCalls(&certs, flag, &v);
     for (i = 0; ok && i < 4; i++) {
         ok = v.flags[i] == ((i == 3 - depth) ? flag : 0);
     }
@@ -7696,7 +7853,8 @@ static int VerifyPath(mbedtls_x509_crt* cas, int caAt, mbedtls_x509_crl* crls,
     ok = mbedtls_pk_parse_keyfile(&ownKey, keyFile, NULL) == 0 &&
         VerifyPeers(MBEDTLS_SSL_VERIFY_REQUIRED, &certs, NULL, &v) &&
         Handshake(&s) == want && TopDown(&v, calls) && v.same &&
-        mbedtls_ssl_get_verify_result(&cli.ssl) == flags;
+        mbedtls_ssl_get_verify_result(&cli.ssl) == flags &&
+        StandaloneCalls(&certs, flags, &v);
     PeerFree(&cli);
     PeerFree(&srv);
     mbedtls_pk_free(&ownKey);
@@ -7716,7 +7874,8 @@ static const struct {
     /* A CA sent with CA 3's name but another key is not on the path */
     { { ROOT_FILE }, ROOT_CRL_FILE,
         { LEAF_FILE, FORGED_CA3_FILE, INT_CA3_FILE, INT_CA2_FILE },
-        LEAF_KEY_FILE, 3, { 0, 2, 3 }, MBEDTLS_X509_BADCRL_EXPIRED },
+        LEAF_KEY_FILE, 3, { 0, 2, 3 },
+        MBEDTLS_X509_BADCRL_EXPIRED | MBEDTLS_X509_BADCRL_BAD_MD },
     /* A server certificate in the CA list is checked against its CA's CRL */
     { { CA_FILE, REVOKED_FILE }, CRL_FILE, { REVOKED_FILE },
         REVOKED_KEY_FILE, 1, { 0 }, MBEDTLS_X509_BADCERT_REVOKED },
@@ -7864,9 +8023,11 @@ static int PathSameName(void)
             &root.subject_key_id) &&
         /* The first in the CA list, the second sent and issued by it */
         VerifyPath(&cas, 0, NULL, &own, NO_AKID_KEY_FILE, path, 2, 0) &&
-        /* Revoked by the first's CRL, which has the second's name too */
+        /* Revoked by the first's CRL, which has the second's name too and
+         * SHA-1 */
         VerifyPath(&cas, 0, &crls, &own, NO_AKID_KEY_FILE, path, 2,
-            MBEDTLS_X509_BADCERT_REVOKED | MBEDTLS_X509_BADCRL_NOT_TRUSTED) &&
+            MBEDTLS_X509_BADCERT_REVOKED | MBEDTLS_X509_BADCRL_NOT_TRUSTED |
+            MBEDTLS_X509_BADCRL_BAD_MD) &&
         /* Both in the CA list */
         mbedtls_x509_crt_parse_file(&cas, ALT_ROOT_FILE) == 0 &&
         VerifyPath(&cas, 1, NULL, &own, NO_AKID_KEY_FILE, path, 1, 0);
@@ -9018,6 +9179,7 @@ static const struct {
     { "IP address SANs", IpSan },
     { "wrong IP address or DNS name", IpSanWrong },
     { "host name without a dot", SingleLabel },
+    { "critical nameConstraints", NameConstraints },
 #ifdef TEST_RSA_4096
     { "RSA-4096 server key", Rsa4096Key },
     { "RSA-4096 CA", Rsa4096Ca },
@@ -9146,10 +9308,13 @@ static const struct {
     { "server certificate replaced after setup", ServerCertReplaced },
     { "cipher suites set after setup", SuitesAfterSetup },
     { "authmode set after setup", AuthmodeAfterSetup },
-    { "own cert profile, no checked key in the chain", OwnCertProfile },
+    { "own cert profile, which allows none of the chain", OwnCertProfile },
     { "cert profile, RSA key that signed the chain", CertProfileChain },
     { "cert profile, the peer's own RSA key", CertProfileOwnKey },
     { "cert profile, the default's RSA minimum", CertProfileDefault },
+    { "cert profile, a certificate signed with SHA-1", CertProfileSha1 },
+    { "cert profile, the curve of the peer's key", CertProfileCurve },
+    { "cert profile, the hash of RSASSA-PSS", CertProfilePss },
     { "bad version range at setup", VersionsAtSetup },
     { "bad version range set after setup", VersionsAfterSetup },
     { "version ranges", VersionRanges },

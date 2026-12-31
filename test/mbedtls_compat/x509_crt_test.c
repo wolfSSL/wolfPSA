@@ -19,11 +19,12 @@
  * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1335, USA
  */
 
-/* Certificate and CRL parsing through the Mbed TLS 4.x API, one node per
- * certificate or CRL. The cases of mbedtls_x509_crt_parse_file and
- * mbedtls_x509_crt_parse_path come from Mbed TLS's
- * tests/suites/test_suite_x509parse.data, and the info and CRL cases are
- * read from it. Run from framework/data_files in an Mbed TLS checkout. */
+/* Certificate and CRL parsing, and certificate verify, through the Mbed TLS
+ * 4.x API, one node per certificate or CRL. The cases of
+ * mbedtls_x509_crt_parse_file and mbedtls_x509_crt_parse_path come from Mbed
+ * TLS's tests/suites/test_suite_x509parse.data, and the info, CRL and verify
+ * cases are read from it. Run from framework/data_files in an Mbed TLS
+ * checkout. */
 
 #include <limits.h>
 #include <stdio.h>
@@ -1152,6 +1153,8 @@ static int TimeThreads(void)
 #define CRL_PARSE "mbedtls_x509_crl_parse:\"../framework/data_files/"
 #define CRL_HEX "x509parse_crl:\""
 #define INFO_PREFIX "  | "
+/* Without it, no hash after RSASSA-PSS in the info */
+#define PSS_HASH "MBEDTLS_X509_RSASSA_PSS_SUPPORT"
 
 /* mbedtls_x509_crt_info() or mbedtls_x509_crl_info() */
 typedef int (*Info)(char* buf, size_t size, const char* prefix,
@@ -1274,15 +1277,15 @@ static char* SplitCase(char* line, char** rest)
     return text + 3;
 }
 
-/* Runs each case of function in the test data, but those that need
- * RSASSA-PSS hashes. Returns the number that failed. */
-static int DataCases(const char* function, DataCase run)
+/* Runs each case of function in the test data, but those that depend on
+ * skip, if set. Returns the number that failed. */
+static int DataCases(const char* function, DataCase run, const char* skip)
 {
     char line[4096];
     char name[256] = "";
     const size_t len = strlen(function);
     FILE* f;
-    int skip = 0;
+    int skipped = 0;
     int cases = 0;
     int fails = 0;
 
@@ -1293,11 +1296,10 @@ static int DataCases(const char* function, DataCase run)
     }
     while (fgets(line, sizeof(line), f) != NULL) {
         if (strncmp(line, "depends_on:", 11) == 0) {
-            /* Without it, no hash after RSASSA-PSS */
-            skip = strstr(line, "MBEDTLS_X509_RSASSA_PSS_SUPPORT") != NULL;
+            skipped = skip != NULL && strstr(line, skip) != NULL;
             continue;
         }
-        if (!skip && strncmp(line, function, len) == 0) {
+        if (!skipped && strncmp(line, function, len) == 0) {
             fails += run(name, line + len);
             cases++;
         }
@@ -1305,7 +1307,7 @@ static int DataCases(const char* function, DataCase run)
             (void)snprintf(name, sizeof(name), "%.*s",
                 (int)strcspn(line, "\n"), line);
         }
-        skip = 0;
+        skipped = 0;
     }
     (void)fclose(f);
     if (cases == 0) {
@@ -1339,7 +1341,7 @@ static int CertInfoCase(const char* name, char* line)
 static int CertInfo(void)
 {
     char buf[64];
-    int fails = DataCases(CERT_INFO, CertInfoCase);
+    int fails = DataCases(CERT_INFO, CertInfoCase, PSS_HASH);
 
     if (mbedtls_x509_crt_info(buf, sizeof(buf), "", NULL) < 0) {
         buf[0] = '\0';
@@ -1456,14 +1458,750 @@ static int CrlHexCase(const char* name, char* line)
 static int CrlData(void)
 {
     char buf[64];
-    int fails = DataCases(CRL_INFO, CrlInfoCase);
+    int fails = DataCases(CRL_INFO, CrlInfoCase, PSS_HASH);
 
-    fails += DataCases(CRL_PARSE, CrlParseCase);
-    fails += DataCases(CRL_HEX, CrlHexCase);
+    fails += DataCases(CRL_PARSE, CrlParseCase, PSS_HASH);
+    fails += DataCases(CRL_HEX, CrlHexCase, PSS_HASH);
     fails += Expect("info, no CRL",
         mbedtls_x509_crl_info(buf, sizeof(buf), "", NULL),
         MBEDTLS_ERR_X509_BAD_INPUT_DATA);
     return fails;
+}
+
+#define DATA_DIR "../framework/data_files/"
+#define CASE_FIELDS 8
+
+/* The profiles of Mbed TLS's verify cases */
+static const mbedtls_x509_crt_profile profileAll = {
+    0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 1024
+};
+static const mbedtls_x509_crt_profile profileCompat = {
+    MBEDTLS_X509_ID_FLAG(MBEDTLS_MD_SHA1) |
+        MBEDTLS_X509_ID_FLAG(MBEDTLS_MD_RIPEMD160) |
+        MBEDTLS_X509_ID_FLAG(MBEDTLS_MD_SHA224) |
+        MBEDTLS_X509_ID_FLAG(MBEDTLS_MD_SHA256) |
+        MBEDTLS_X509_ID_FLAG(MBEDTLS_MD_SHA384) |
+        MBEDTLS_X509_ID_FLAG(MBEDTLS_MD_SHA512),
+    0xFFFFFFFF, 0xFFFFFFFF, 1024
+};
+static const mbedtls_x509_crt_profile profileRsa3072 = {
+    MBEDTLS_X509_ID_FLAG(MBEDTLS_MD_SHA256) |
+        MBEDTLS_X509_ID_FLAG(MBEDTLS_MD_SHA384) |
+        MBEDTLS_X509_ID_FLAG(MBEDTLS_MD_SHA512),
+    MBEDTLS_X509_ID_FLAG(1), 0, 3072 /* 1 is MBEDTLS_PK_RSA */
+};
+static const mbedtls_x509_crt_profile profileSha512 = {
+    MBEDTLS_X509_ID_FLAG(MBEDTLS_MD_SHA512), 0xFFFFFFFF, 0xFFFFFFFF, 1024
+};
+
+/* The profile a case names, or NULL */
+static const mbedtls_x509_crt_profile* CaseProfile(const char* name)
+{
+    static const struct {
+        const char* name;
+        const mbedtls_x509_crt_profile* profile;
+    } profiles[] = {
+        { "", &mbedtls_x509_crt_profile_default },
+        { "next", &mbedtls_x509_crt_profile_next },
+        { "suite_b", &mbedtls_x509_crt_profile_suiteb },
+        { "suiteb", &mbedtls_x509_crt_profile_suiteb },
+        { "compat", &profileCompat },
+        { "all", &profileAll },
+        { "rsa3072", &profileRsa3072 },
+        { "sha512", &profileSha512 }
+    };
+    size_t i;
+
+    for (i = 0; i < sizeof(profiles) / sizeof(profiles[0]); i++) {
+        if (strcmp(profiles[i].name, name) == 0) {
+            return profiles[i].profile;
+        }
+    }
+    return NULL;
+}
+
+/* The names in the numbers of the verify cases */
+static const struct {
+    const char* name;
+    int value;
+} caseNames[] = {
+    ERR_NAME(MBEDTLS_ERR_X509_CERT_VERIFY_FAILED),
+    ERR_NAME(MBEDTLS_ERR_X509_FATAL_ERROR),
+    ERR_NAME(MBEDTLS_ERR_X509_BAD_INPUT_DATA),
+    ERR_NAME(MBEDTLS_X509_BADCERT_EXPIRED),
+    ERR_NAME(MBEDTLS_X509_BADCERT_REVOKED),
+    ERR_NAME(MBEDTLS_X509_BADCERT_CN_MISMATCH),
+    ERR_NAME(MBEDTLS_X509_BADCERT_NOT_TRUSTED),
+    ERR_NAME(MBEDTLS_X509_BADCRL_NOT_TRUSTED),
+    ERR_NAME(MBEDTLS_X509_BADCRL_EXPIRED),
+    ERR_NAME(MBEDTLS_X509_BADCERT_OTHER),
+    ERR_NAME(MBEDTLS_X509_BADCERT_FUTURE),
+    ERR_NAME(MBEDTLS_X509_BADCRL_FUTURE),
+    ERR_NAME(MBEDTLS_X509_BADCERT_BAD_MD),
+    ERR_NAME(MBEDTLS_X509_BADCERT_BAD_PK),
+    ERR_NAME(MBEDTLS_X509_BADCERT_BAD_KEY),
+    ERR_NAME(MBEDTLS_X509_BADCRL_BAD_MD),
+    ERR_NAME(MBEDTLS_X509_BADCRL_BAD_PK),
+    ERR_NAME(MBEDTLS_X509_MAX_INTERMEDIATE_CA)
+};
+
+#define WHY_PSS "an RSASSA-PSS salt longer than the hash, see the docs"
+#define WHY_MD5 "wolfSSL verifies no MD5 signatures, see the docs"
+#define WHY_BOOL "CA:TRUE as 01, not FF, which wolfSSL does not parse"
+#define VERIFY "X509 CRT verification #"
+#define CHAIN "X509 CRT verify chain #"
+
+/* Cases left out, and why */
+static const struct {
+    const char* name;
+    const char* why;
+} verifySkips[] = {
+    { VERIFY "13 (Valid Cert MD5 Digest, MD5 forbidden)", WHY_MD5 },
+    { VERIFY "13 (Valid Cert MD5 Digest, MD5 allowed)", WHY_MD5 },
+    { VERIFY "57 (Valid, RSASSA-PSS, SHA-1)", WHY_PSS },
+    { VERIFY "58 (Valid, RSASSA-PSS, SHA-224)", WHY_PSS },
+    { VERIFY "59 (Valid, RSASSA-PSS, SHA-256)", WHY_PSS },
+    { VERIFY "60 (Valid, RSASSA-PSS, SHA-384)", WHY_PSS },
+    { VERIFY "61 (Valid, RSASSA-PSS, SHA-512)", WHY_PSS },
+    { VERIFY "62 (Revoked, RSASSA-PSS, SHA-1)", WHY_PSS },
+    { VERIFY "63 (Revoked, RSASSA-PSS, SHA-1, CRL badsign)", WHY_PSS },
+    { VERIFY "64 (Valid, RSASSA-PSS, SHA-1, not top)", WHY_PSS },
+    { VERIFY "67 (Valid, RSASSA-PSS, all defaults)", WHY_PSS },
+    { VERIFY "68 (RSASSA-PSS, wrong salt_len, USE_PSA)", WHY_PSS },
+    { VERIFY "99 (Revoked Cert, revocation date in the future, _without_ "
+        "MBEDTLS_HAVE_TIME_DATE)", "for builds without a clock" },
+    { CHAIN "1 (zero pathlen intermediate)", WHY_BOOL },
+    { CHAIN "2 (zero pathlen root)", WHY_BOOL },
+    { CHAIN "3 (nonzero pathlen root)", WHY_BOOL },
+    { CHAIN "4 (nonzero pathlen intermediate)", WHY_BOOL },
+    { CHAIN "5 (nonzero maxpathlen intermediate)", WHY_BOOL },
+    { CHAIN "6 (nonzero maxpathlen root)", WHY_BOOL },
+    { CHAIN "7 (maxpathlen root, self signed in path)", WHY_BOOL },
+    { CHAIN "8 (self signed maxpathlen root)", WHY_BOOL },
+    { NULL, NULL }
+};
+
+/* Whether the case is left out, saying so */
+static int CaseSkipped(const char* name)
+{
+    size_t i;
+
+    for (i = 0; verifySkips[i].name != NULL; i++) {
+        if (strcmp(verifySkips[i].name, name) == 0) {
+            printf("SKIP: %s: %s\n", name, verifySkips[i].why);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* Splits a case's line at the colons, with the quotes and .data escapes
+ * removed and DATA_DIR taken off the paths. Returns the number of fields,
+ * or 0 for more than CASE_FIELDS. */
+static int CaseFields(char* line, char** f)
+{
+    const size_t dirLen = strlen(DATA_DIR);
+    char* out = line;
+    char* p = line;
+    int n = 1;
+
+    f[0] = line;
+    while (*p != '\0' && *p != '\n') {
+        if (strncmp(p, DATA_DIR, dirLen) == 0) {
+            p += dirLen;
+        }
+        else if (*p == '"') {
+            p++;
+        }
+        else if (*p == '\\' && p[1] != '\0') {
+            *out++ = (p[1] == 'n') ? '\n' : p[1];
+            p += 2;
+        }
+        else if (*p == ':') {
+            if (n == CASE_FIELDS) {
+                return 0;
+            }
+            *out++ = '\0';
+            f[n++] = out;
+            p++;
+        }
+        else {
+            *out++ = *p++;
+        }
+    }
+    *out = '\0';
+    return n;
+}
+
+/* Sets *value to a case's number, of names and numbers joined by |, + and
+ * -. Returns 1, saying so, when it cannot be read. */
+static int CaseInt(const char* name, const char* s, int* value)
+{
+    const size_t count = sizeof(caseNames) / sizeof(caseNames[0]);
+    char op = '|';
+    char* end;
+    long term;
+    size_t n;
+    size_t i;
+
+    *value = 0;
+    while (op != '\0') {
+        s += strspn(s, " ");
+        term = strtol(s, &end, 10);
+        if (end == s) {
+            n = strcspn(s, " |+-");
+            for (i = 0; i < count && (strlen(caseNames[i].name) != n ||
+                    strncmp(caseNames[i].name, s, n) != 0); i++) {
+            }
+            if (n == 0 || i == count) {
+                printf("FAIL: %s: cannot read %s\n", name, s);
+                return 1;
+            }
+            term = caseNames[i].value;
+            end = (char*)s + n;
+        }
+        *value = (op == '|') ? (*value | (int)term) :
+            (op == '+') ? *value + (int)term : *value - (int)term;
+        s = end + strspn(end, " ");
+        op = *s;
+        if (op != '\0' && strchr("|+-", op) == NULL) {
+            printf("FAIL: %s: cannot read %s\n", name, s);
+            return 1;
+        }
+        s += (op != '\0');
+    }
+    return 0;
+}
+
+/* Returns 1, saying so, when got is not want */
+static int CaseExpect(const char* name, const char* what, long got,
+    long want)
+{
+    if (got == want) {
+        return 0;
+    }
+    printf("FAIL: %s: %s %ld, expected %ld\n", name, what, got, want);
+    return 1;
+}
+
+/* Parses each file of the list, separated by spaces, into crt */
+static int CaseParse(const char* name, mbedtls_x509_crt* crt, char* files)
+{
+    char* file;
+    int fails = 0;
+
+    for (file = strtok(files, " "); fails == 0 && file != NULL;
+            file = strtok(NULL, " ")) {
+        fails = CaseExpect(name, file, mbedtls_x509_crt_parse_file(crt, file),
+            0);
+    }
+    return fails;
+}
+
+/* The verify callbacks of Mbed TLS's cases */
+static int VerifyNone(void* data, mbedtls_x509_crt* crt, int depth,
+    uint32_t* flags)
+{
+    (void)data;
+    (void)crt;
+    (void)depth;
+    *flags |= MBEDTLS_X509_BADCERT_OTHER;
+    return 0;
+}
+
+static int VerifyAll(void* data, mbedtls_x509_crt* crt, int depth,
+    uint32_t* flags)
+{
+    (void)data;
+    (void)crt;
+    (void)depth;
+    *flags = 0;
+    return 0;
+}
+
+/* Fails at each depth whose bit is set in *data */
+static int VerifyFatal(void* data, mbedtls_x509_crt* crt, int depth,
+    uint32_t* flags)
+{
+    (void)crt;
+    if ((*(const int*)data & (1 << depth)) != 0) {
+        *flags |= 1u << depth;
+        return -1 - depth;
+    }
+    return 0;
+}
+
+typedef struct {
+    char buf[512];
+    size_t len;
+} VerifyText;
+
+/* A line for each call, as Mbed TLS's verify_print writes */
+static int VerifyPrint(void* data, mbedtls_x509_crt* crt, int depth,
+    uint32_t* flags)
+{
+    VerifyText* text = (VerifyText*)data;
+    const size_t left = sizeof(text->buf) - text->len;
+    char serial[128];
+    char subject[512];
+    int n;
+
+    if (mbedtls_x509_serial_gets(serial, sizeof(serial), &crt->serial) < 0 ||
+            mbedtls_x509_dn_gets(subject, sizeof(subject),
+                &crt->subject) < 0) {
+        return MBEDTLS_ERR_X509_BUFFER_TOO_SMALL;
+    }
+    n = snprintf(text->buf + text->len, left,
+        "depth %d - serial %s - subject %s - flags 0x%08x\n", depth, serial,
+        subject, (unsigned)*flags);
+    if (n < 0 || (size_t)n >= left) {
+        return MBEDTLS_ERR_X509_BUFFER_TOO_SMALL;
+    }
+    text->len += (size_t)n;
+    return 0;
+}
+
+/* As x509_verify: the certificates, CAs, CRLs, name, result, flags,
+ * profile and callback */
+static int VerifyCase(const char* name, char* line)
+{
+    char* f[CASE_FIELDS];
+    mbedtls_x509_crt crt;
+    mbedtls_x509_crt ca;
+    mbedtls_x509_crl crl;
+    int (*vrfy)(void*, mbedtls_x509_crt*, int, uint32_t*) = NULL;
+    uint32_t flags = 0;
+    int want = 0;
+    int wantFlags = 0;
+    int fails;
+
+    if (CaseSkipped(name)) {
+        return 0;
+    }
+    mbedtls_x509_crt_init(&crt);
+    mbedtls_x509_crt_init(&ca);
+    mbedtls_x509_crl_init(&crl);
+    fails = CaseFields(line, f) != 8 || CaseInt(name, f[4], &want) ||
+        CaseInt(name, f[5], &wantFlags);
+    if (!fails) {
+        vrfy = (strcmp(f[7], "verify_none") == 0) ? VerifyNone :
+            (strcmp(f[7], "verify_all") == 0) ? VerifyAll : NULL;
+        fails = CaseParse(name, &crt, f[0]) + CaseParse(name, &ca, f[1]) +
+            CaseExpect(name, f[2], mbedtls_x509_crl_parse_file(&crl, f[2]),
+                0);
+    }
+    if (!fails) {
+        fails = CaseExpect(name, "returned",
+            mbedtls_x509_crt_verify_with_profile(&crt, &ca, &crl,
+                CaseProfile(f[6]), (strcmp(f[3], "NULL") == 0) ? NULL : f[3],
+                &flags, vrfy, NULL), want);
+        fails += CaseExpect(name, "flags", (long)flags,
+            (long)(uint32_t)wantFlags);
+    }
+    mbedtls_x509_crl_free(&crl);
+    mbedtls_x509_crt_free(&ca);
+    mbedtls_x509_crt_free(&crt);
+    return fails != 0;
+}
+
+/* As x509_verify_callback: the certificates, CAs, name, result and what
+ * VerifyPrint() wrote, with the compat profile */
+static int VerifyCallbackCase(const char* name, char* line)
+{
+    char* f[CASE_FIELDS];
+    VerifyText text;
+    mbedtls_x509_crt crt;
+    mbedtls_x509_crt ca;
+    uint32_t flags = 0;
+    int want = 0;
+    int fails;
+
+    if (CaseSkipped(name)) {
+        return 0;
+    }
+    memset(&text, 0, sizeof(text));
+    mbedtls_x509_crt_init(&crt);
+    mbedtls_x509_crt_init(&ca);
+    fails = CaseFields(line, f) != 5 || CaseInt(name, f[3], &want);
+    if (!fails) {
+        fails = CaseParse(name, &crt, f[0]) + CaseParse(name, &ca, f[1]);
+    }
+    if (!fails) {
+        fails = CaseExpect(name, "returned",
+            mbedtls_x509_crt_verify_with_profile(&crt, &ca, NULL,
+                &profileCompat, (strcmp(f[2], "NULL") == 0) ? NULL : f[2],
+                &flags, VerifyPrint, &text), want);
+        if (strcmp(text.buf, f[4]) != 0) {
+            printf("FAIL: %s: callback\n%sexpected\n%s", name, text.buf,
+                f[4]);
+            fails++;
+        }
+    }
+    mbedtls_x509_crt_free(&ca);
+    mbedtls_x509_crt_free(&crt);
+    return fails != 0;
+}
+
+/* As mbedtls_x509_crt_verify_chain: the chain's files, the CA, flags,
+ * result, profile and the depths at which VerifyFatal() fails */
+static int VerifyChainCase(const char* name, char* line)
+{
+    char* f[CASE_FIELDS];
+    mbedtls_x509_crt chain;
+    mbedtls_x509_crt ca;
+    uint32_t flags = 0;
+    int levels = 0;
+    int want = 0;
+    int wantFlags = 0;
+    int fails;
+
+    if (CaseSkipped(name)) {
+        return 0;
+    }
+    mbedtls_x509_crt_init(&chain);
+    mbedtls_x509_crt_init(&ca);
+    fails = CaseFields(line, f) != 6 || CaseInt(name, f[2], &wantFlags) ||
+        CaseInt(name, f[3], &want) || CaseInt(name, f[5], &levels);
+    if (!fails) {
+        fails = CaseParse(name, &chain, f[0]) + CaseParse(name, &ca, f[1]);
+    }
+    if (!fails) {
+        fails = CaseExpect(name, "returned",
+            mbedtls_x509_crt_verify_with_profile(&chain, &ca, NULL,
+                CaseProfile(f[4]), NULL, &flags, VerifyFatal, &levels), want);
+        fails += CaseExpect(name, "flags", (long)flags,
+            (long)(uint32_t)wantFlags);
+    }
+    mbedtls_x509_crt_free(&ca);
+    mbedtls_x509_crt_free(&chain);
+    return fails != 0;
+}
+
+/* As mbedtls_x509_crt_verify_max: the CA, a directory of chains, the
+ * number of intermediates, result and flags */
+static int VerifyMaxCase(const char* name, char* line)
+{
+    char* f[CASE_FIELDS];
+    char file[256];
+    mbedtls_x509_crt chain;
+    mbedtls_x509_crt ca;
+    uint32_t flags = 0;
+    int ints = 0;
+    int want = 0;
+    int wantFlags = 0;
+    int fails;
+
+    if (CaseSkipped(name)) {
+        return 0;
+    }
+    mbedtls_x509_crt_init(&chain);
+    mbedtls_x509_crt_init(&ca);
+    fails = CaseFields(line, f) != 5 || CaseInt(name, f[2], &ints) ||
+        CaseInt(name, f[3], &want) || CaseInt(name, f[4], &wantFlags);
+    if (!fails) {
+        (void)snprintf(file, sizeof(file), "%s/c%02d.pem", f[1], ints + 1);
+        fails = CaseParse(name, &ca, f[0]) + CaseParse(name, &chain, file);
+    }
+    if (!fails) {
+        fails = CaseExpect(name, "returned", mbedtls_x509_crt_verify(&chain,
+            &ca, NULL, NULL, &flags, NULL, NULL), want);
+        fails += CaseExpect(name, "flags", (long)flags,
+            (long)(uint32_t)wantFlags);
+    }
+    mbedtls_x509_crt_free(&ca);
+    mbedtls_x509_crt_free(&chain);
+    return fails != 0;
+}
+
+/* As x509_crt_parse_cn_inet_pton: the text, the address in hex and its
+ * length */
+static int InetPtonCase(const char* name, char* line)
+{
+    char* f[CASE_FIELDS];
+    unsigned char want[16];
+    uint32_t addr[4];
+    size_t len = 0;
+    int wantLen = 0;
+    int fails;
+
+    fails = CaseFields(line, f) != 3 || CaseInt(name, f[2], &wantLen);
+    if (!fails) {
+        len = mbedtls_x509_crt_parse_cn_inet_pton(f[0], addr);
+        fails = CaseExpect(name, "length", (long)len, wantLen);
+    }
+    if (!fails && len > 0 && (FromHex(f[1], want, sizeof(want)) != len ||
+            memcmp(want, addr, len) != 0)) {
+        printf("FAIL: %s: address\n", name);
+        fails = 1;
+    }
+    return fails;
+}
+
+/* IPv6 forms not in Mbed TLS's cases. "::" may be one group, as inet_pton()
+ * allows. */
+static int InetPtonForms(void)
+{
+    static const struct {
+        const char* text;
+        const char* hex; /* empty when not an address */
+    } forms[] = {
+        { "1::", "00010000000000000000000000000000" },
+        { "ABCD::1", "ABCD0000000000000000000000000001" },
+        { "1:2:3:4:5:6::7", "00010002000300040005000600000007" },
+        { "1:2:3:4:5:6:1.2.3.4", "00010002000300040005000601020304" },
+        { "::1.2.3.4", "00000000000000000000000001020304" },
+        { "1:2:3:4:5:6:7::8", "" },
+        { "1:2:3:4:5:6::1.2.3.4", "" },
+        { "1::2::3", "" }
+    };
+    unsigned char want[16];
+    uint32_t addr[4];
+    size_t len;
+    size_t i;
+    int fails = 0;
+
+    for (i = 0; i < sizeof(forms) / sizeof(forms[0]); i++) {
+        len = mbedtls_x509_crt_parse_cn_inet_pton(forms[i].text, addr);
+        if (len != FromHex(forms[i].hex, want, sizeof(want)) ||
+                memcmp(want, addr, len) != 0) {
+            printf("FAIL: inet_pton of %s\n", forms[i].text);
+            fails++;
+        }
+    }
+    if (fails == 0) {
+        printf("PASS: inet_pton forms\n");
+    }
+    return fails;
+}
+
+/* wolfSSL's chains for path length, in place of those Mbed TLS's cases
+ * have with CA:TRUE as 01 */
+static int PathLength(void)
+{
+    static const struct {
+        const char* chain;
+        uint32_t flags;
+    } chains[] = {
+        { "chainA", 0 },
+        { "chainB", 0 },
+        { "chainF", MBEDTLS_X509_BADCERT_NOT_TRUSTED },
+        { "chainH", MBEDTLS_X509_BADCERT_NOT_TRUSTED },
+        { "chainI", 0 },
+        { "chainJ", MBEDTLS_X509_BADCERT_NOT_TRUSTED }
+    };
+    char file[256];
+    mbedtls_x509_crt chain;
+    mbedtls_x509_crt ca;
+    uint32_t flags = 0;
+    size_t i;
+    int fails;
+    int ret;
+
+    mbedtls_x509_crt_init(&ca);
+    fails = Expect("path length, CA", mbedtls_x509_crt_parse_file(&ca,
+        WOLFSSL_CERTS_DIR "/ca-cert.pem"), 0);
+    for (i = 0; i < sizeof(chains) / sizeof(chains[0]); i++) {
+        (void)snprintf(file, sizeof(file), "%s/test-pathlen/%s-assembled.pem",
+            WOLFSSL_CERTS_DIR, chains[i].chain);
+        mbedtls_x509_crt_init(&chain);
+        ret = mbedtls_x509_crt_parse_file(&chain, file);
+        if (ret == 0) {
+            ret = mbedtls_x509_crt_verify(&chain, &ca, NULL, NULL, &flags,
+                NULL, NULL);
+        }
+        fails += CaseExpect(chains[i].chain, "path length, returned", ret,
+            (chains[i].flags == 0) ? 0 : MBEDTLS_ERR_X509_CERT_VERIFY_FAILED);
+        fails += CaseExpect(chains[i].chain, "path length, flags",
+            (long)flags, (long)chains[i].flags);
+        mbedtls_x509_crt_free(&chain);
+    }
+    mbedtls_x509_crt_free(&ca);
+    if (fails == 0) {
+        printf("PASS: path length\n");
+    }
+    return fails;
+}
+
+/* Returns MBEDTLS_ERR_X509_CERT_VERIFY_FAILED */
+static int VerifyFailed(void* data, mbedtls_x509_crt* crt, int depth,
+    uint32_t* flags)
+{
+    (void)data;
+    (void)crt;
+    (void)depth;
+    (void)flags;
+    return MBEDTLS_ERR_X509_CERT_VERIFY_FAILED;
+}
+
+/* One verify of wolfSSL's chain file under the CAs of caFile */
+static int VerifyFiles(const char* what, const char* file, const char* caFile,
+    const mbedtls_x509_crt_profile* profile, const char* cn, int want,
+    uint32_t wantFlags)
+{
+    mbedtls_x509_crt crt;
+    mbedtls_x509_crt ca;
+    uint32_t flags = 0;
+    int fails;
+
+    mbedtls_x509_crt_init(&crt);
+    mbedtls_x509_crt_init(&ca);
+    fails = CaseExpect(what, file, mbedtls_x509_crt_parse_file(&crt, file),
+        0) || CaseExpect(what, caFile, mbedtls_x509_crt_parse_file(&ca,
+            caFile), 0);
+    if (!fails) {
+        fails = CaseExpect(what, "returned",
+            mbedtls_x509_crt_verify_with_profile(&crt, &ca, NULL, profile, cn,
+                &flags, NULL, NULL), want);
+        fails += CaseExpect(what, "flags", (long)flags, (long)wantFlags);
+    }
+    if (!fails) {
+        printf("PASS: %s\n", what);
+    }
+    mbedtls_x509_crt_free(&ca);
+    mbedtls_x509_crt_free(&crt);
+    return fails != 0;
+}
+
+#define SERVER_FILE WOLFSSL_CERTS_DIR "/server-cert.pem"
+#define CA_FILE WOLFSSL_CERTS_DIR "/ca-cert.pem"
+
+/* What Mbed TLS's verify cases do not cover */
+static int VerifyApi(void)
+{
+    const int failed = MBEDTLS_ERR_X509_CERT_VERIFY_FAILED;
+    mbedtls_x509_crt crt;
+    mbedtls_x509_crt ca;
+    uint32_t flags = 0;
+    int fails = 0;
+
+    mbedtls_x509_crt_init(&crt);
+    mbedtls_x509_crt_init(&ca);
+    fails += Expect("verify, no flags", mbedtls_x509_crt_verify(&crt, &ca,
+        NULL, NULL, NULL, NULL, NULL), MBEDTLS_ERR_X509_BAD_INPUT_DATA);
+    fails += Expect("verify, no certificate", mbedtls_x509_crt_verify(NULL,
+        &ca, NULL, NULL, &flags, NULL, NULL), MBEDTLS_ERR_X509_BAD_INPUT_DATA);
+    fails += Expect("verify, no certificate, flags", (int)flags, -1);
+    flags = 0;
+    fails += Expect("verify, empty certificate", mbedtls_x509_crt_verify(&crt,
+        &ca, NULL, NULL, &flags, NULL, NULL), MBEDTLS_ERR_X509_BAD_INPUT_DATA);
+    fails += Expect("verify, empty certificate, flags", (int)flags, -1);
+    if (mbedtls_x509_crt_parse_file(&crt, SERVER_FILE) == 0 &&
+            mbedtls_x509_crt_parse_file(&ca, CA_FILE) == 0) {
+        fails += Expect("verify, no CAs", mbedtls_x509_crt_verify(&crt, NULL,
+            NULL, NULL, &flags, NULL, NULL), failed);
+        fails += Expect("verify, no CAs, flags", (int)flags,
+            MBEDTLS_X509_BADCERT_NOT_TRUSTED);
+        /* As Mbed TLS, so it does not read as a failed verify */
+        fails += Expect("verify, callback returns CERT_VERIFY_FAILED",
+            mbedtls_x509_crt_verify(&crt, &ca, NULL, NULL, &flags,
+                VerifyFailed, NULL), MBEDTLS_ERR_X509_FATAL_ERROR);
+        fails += Expect("verify, callback returns CERT_VERIFY_FAILED, flags",
+            (int)flags, -1);
+    }
+    else {
+        printf("FAIL: verify, parsing %s and %s\n", SERVER_FILE, CA_FILE);
+        fails++;
+    }
+    mbedtls_x509_crt_free(&ca);
+    mbedtls_x509_crt_free(&crt);
+
+    /* Only the SANs count when there are any, DNS names in any case */
+    fails += VerifyFiles("verify, DNS name", SERVER_FILE, CA_FILE,
+        &mbedtls_x509_crt_profile_default, "EXAMPLE.com", 0, 0);
+    fails += VerifyFiles("verify, IP address", SERVER_FILE, CA_FILE,
+        &mbedtls_x509_crt_profile_default, "127.0.0.1", 0, 0);
+    fails += VerifyFiles("verify, CN with SANs", SERVER_FILE, CA_FILE,
+        &mbedtls_x509_crt_profile_default, "www.wolfssl.com", failed,
+        MBEDTLS_X509_BADCERT_CN_MISMATCH);
+#ifdef HAVE_ED25519
+    /* No profile can name Ed25519 */
+    fails += VerifyFiles("verify, Ed25519, suiteb profile",
+        WOLFSSL_CERTS_DIR "/ed25519/server-ed25519.pem",
+        WOLFSSL_CERTS_DIR "/ed25519/root-ed25519.pem",
+        &mbedtls_x509_crt_profile_suiteb, NULL, 0, 0);
+    fails += VerifyFiles("verify, Ed25519, none profile",
+        WOLFSSL_CERTS_DIR "/ed25519/server-ed25519.pem",
+        WOLFSSL_CERTS_DIR "/ed25519/root-ed25519.pem",
+        &mbedtls_x509_crt_profile_none, NULL, 0, 0);
+#endif /* HAVE_ED25519 */
+    return fails;
+}
+
+#define TEST_CERT(file) TEST_CERTS_DIR "/" file
+#define SLHDSA_CERT(file) WOLFSSL_CERTS_DIR "/slhdsa/" file
+
+/* Chains for what Mbed TLS's verify cases do not have */
+static int VerifyChains(void)
+{
+    const int failed = MBEDTLS_ERR_X509_CERT_VERIFY_FAILED;
+    mbedtls_x509_crt_profile profile;
+    int fails = 0;
+
+    /* The trusted CA's limit counts, a self-issued intermediate does not */
+    fails += VerifyFiles("verify, pathlen 0 on the trusted CA",
+        TEST_CERT("pathlen-root0-chain.pem"), TEST_CERT("pathlen-root0-ca.pem"),
+        &mbedtls_x509_crt_profile_default, NULL, failed,
+        MBEDTLS_X509_BADCERT_NOT_TRUSTED);
+    fails += VerifyFiles("verify, self-issued intermediate",
+        TEST_CERT("self-issued-chain.pem"), TEST_CERT("self-issued-ca.pem"),
+        &mbedtls_x509_crt_profile_default, NULL, 0, 0);
+    /* Name constraints are not checked, so a critical one stops the path */
+    fails += VerifyFiles("verify, critical nameConstraints on the root",
+        TEST_CERT("nc-root-leaf.pem"), TEST_CERT("nc-root-ca.pem"),
+        &mbedtls_x509_crt_profile_default, NULL, failed,
+        MBEDTLS_X509_BADCERT_NOT_TRUSTED);
+    fails += VerifyFiles("verify, critical nameConstraints on an intermediate",
+        TEST_CERT("nc-int-chain.pem"), TEST_CERT("nc-int-ca.pem"),
+        &mbedtls_x509_crt_profile_default, NULL, failed,
+        MBEDTLS_X509_BADCERT_NOT_TRUSTED);
+    fails += VerifyFiles("verify, nameConstraints not critical",
+        TEST_CERT("nc-noncrit-leaf.pem"), TEST_CERT("nc-noncrit-ca.pem"),
+        &mbedtls_x509_crt_profile_default, NULL, 0, 0);
+#ifdef HAVE_ECC
+    /* MBEDTLS_PK_SIGALG_ECDSA is the id the profile checks */
+    profile = mbedtls_x509_crt_profile_default;
+    profile.allowed_pks &= ~MBEDTLS_X509_ID_FLAG(MBEDTLS_PK_SIGALG_ECDSA);
+    fails += VerifyFiles("verify, ECDSA not allowed",
+        WOLFSSL_CERTS_DIR "/server-ecc.pem",
+        WOLFSSL_CERTS_DIR "/ca-ecc-cert.pem", &profile, NULL, failed,
+        MBEDTLS_X509_BADCERT_BAD_PK);
+#ifdef WOLFSSL_SHA3
+    fails += VerifyFiles("verify, ECDSA with SHA3-256",
+        TEST_CERT("sha3-leaf.pem"), TEST_CERT("sha3-ca.pem"),
+        &mbedtls_x509_crt_profile_default, NULL, 0, 0);
+    fails += VerifyFiles("verify, ECDSA with SHA3-256, next profile",
+        TEST_CERT("sha3-leaf.pem"), TEST_CERT("sha3-ca.pem"),
+        &mbedtls_x509_crt_profile_next, NULL, failed,
+        MBEDTLS_X509_BADCERT_BAD_MD);
+#endif /* WOLFSSL_SHA3 */
+#endif /* HAVE_ECC */
+#if defined(WOLFSSL_HAVE_SLHDSA) && defined(WOLFSSL_SLHDSA_SHA2)
+    /* No profile can name SLH-DSA */
+    fails += VerifyFiles("verify, SLH-DSA, suiteb profile",
+        SLHDSA_CERT("server-slhdsa-sha2-128s.pem"),
+        SLHDSA_CERT("root-slhdsa-sha2-128s.pem"),
+        &mbedtls_x509_crt_profile_suiteb, NULL, 0, 0);
+    fails += VerifyFiles("verify, ML-DSA key signed with SLH-DSA",
+        SLHDSA_CERT("server-mldsa44-sha2.pem"),
+        SLHDSA_CERT("root-slhdsa-sha2-128s.pem"),
+        &mbedtls_x509_crt_profile_default, NULL, 0, 0);
+#endif /* WOLFSSL_HAVE_SLHDSA && WOLFSSL_SLHDSA_SHA2 */
+    (void)profile;
+    return fails;
+}
+
+/* Mbed TLS's verify cases, read from its test data */
+static int VerifyData(void)
+{
+    int fails = DataCases("x509_verify:", VerifyCase, NULL);
+
+    fails += DataCases("x509_verify_callback:", VerifyCallbackCase, NULL);
+    fails += DataCases("mbedtls_x509_crt_verify_chain:", VerifyChainCase,
+        NULL);
+    fails += DataCases("mbedtls_x509_crt_verify_max:", VerifyMaxCase, NULL);
+    fails += DataCases("x509_crt_parse_cn_inet_pton:", InetPtonCase, NULL);
+    return fails + InetPtonForms() + PathLength() + VerifyApi() +
+        VerifyChains();
 }
 
 /* Subject alternative names not in Mbed TLS's x509_cert_info cases */
@@ -2106,6 +2844,7 @@ int main(void)
 #if !defined(MBEDTLS_X509_REMOVE_INFO)
     fails += CertInfo();
     fails += CrlData();
+    fails += VerifyData();
     fails += SanInfo();
     fails += VerifyInfo();
 #endif /* !MBEDTLS_X509_REMOVE_INFO */

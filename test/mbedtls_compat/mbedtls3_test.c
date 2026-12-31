@@ -1394,11 +1394,26 @@ static int OidNumericTooSmall(void)
 static int OidPkAlgs(void)
 {
     static const int noOid[] = {
-        MBEDTLS_PK_NONE, MBEDTLS_PK_ECDSA, MBEDTLS_PK_RSASSA_PSS
+        MBEDTLS_PK_NONE, MBEDTLS_PK_ECDSA, MBEDTLS_PK_RSASSA_PSS,
+        MBEDTLS_PK_ML_DSA
     };
-
-    return OidTable(pkAlgs, ARRAY_LEN(pkAlgs), noOid, ARRAY_LEN(noOid),
+    /* Key OIDs that 3.6 does not name: RSASSA-PSS, X25519 and ML-DSA-44 */
+    static const TestOid notIn[] = {
+        TEST_OID("\x2A\x86\x48\x86\xF7\x0D\x01\x01\x0A", 0),
+        TEST_OID("\x2B\x65\x6E", 0),
+        TEST_OID("\x60\x86\x48\x01\x65\x03\x04\x03\x11", 0)
+    };
+    mbedtls_asn1_buf buf;
+    size_t i;
+    int id;
+    int ok = OidTable(pkAlgs, ARRAY_LEN(pkAlgs), noOid, ARRAY_LEN(noOid),
         &ecGrps[0], PkAlgOf, PkAlgOid);
+
+    for (i = 0; ok && i < ARRAY_LEN(notIn); i++) {
+        buf = TestOidBuf(&notIn[i]);
+        ok = PkAlgOf(&buf, &id) == MBEDTLS_ERR_OID_NOT_FOUND;
+    }
+    return ok;
 }
 
 static int OidEcGrps(void)
@@ -1413,7 +1428,7 @@ static int OidEcGrps(void)
 
 #define TEST_SIG(s, md, pk) { s, sizeof(s) - 1, md, pk }
 
-/* The signature algorithms of 3.6, and ML-DSA */
+/* The signature algorithms of 3.6, SHA-3 with RSA and ECDSA, and ML-DSA */
 static const struct {
     const char* oid;
     size_t len;
@@ -1445,6 +1460,22 @@ static const struct {
         MBEDTLS_PK_ECDSA),
     TEST_SIG("\x2A\x86\x48\x86\xF7\x0D\x01\x01\x0A", MBEDTLS_MD_NONE,
         MBEDTLS_PK_RSASSA_PSS),
+    TEST_SIG("\x60\x86\x48\x01\x65\x03\x04\x03\x0D", MBEDTLS_MD_SHA3_224,
+        MBEDTLS_PK_RSA),
+    TEST_SIG("\x60\x86\x48\x01\x65\x03\x04\x03\x0E", MBEDTLS_MD_SHA3_256,
+        MBEDTLS_PK_RSA),
+    TEST_SIG("\x60\x86\x48\x01\x65\x03\x04\x03\x0F", MBEDTLS_MD_SHA3_384,
+        MBEDTLS_PK_RSA),
+    TEST_SIG("\x60\x86\x48\x01\x65\x03\x04\x03\x10", MBEDTLS_MD_SHA3_512,
+        MBEDTLS_PK_RSA),
+    TEST_SIG("\x60\x86\x48\x01\x65\x03\x04\x03\x09", MBEDTLS_MD_SHA3_224,
+        MBEDTLS_PK_ECDSA),
+    TEST_SIG("\x60\x86\x48\x01\x65\x03\x04\x03\x0A", MBEDTLS_MD_SHA3_256,
+        MBEDTLS_PK_ECDSA),
+    TEST_SIG("\x60\x86\x48\x01\x65\x03\x04\x03\x0B", MBEDTLS_MD_SHA3_384,
+        MBEDTLS_PK_ECDSA),
+    TEST_SIG("\x60\x86\x48\x01\x65\x03\x04\x03\x0C", MBEDTLS_MD_SHA3_512,
+        MBEDTLS_PK_ECDSA),
     TEST_SIG("\x60\x86\x48\x01\x65\x03\x04\x03\x11", MBEDTLS_MD_NONE,
         MBEDTLS_PK_ML_DSA),
     TEST_SIG("\x60\x86\x48\x01\x65\x03\x04\x03\x12", MBEDTLS_MD_NONE,

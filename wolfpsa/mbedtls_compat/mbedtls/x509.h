@@ -119,6 +119,10 @@ typedef mbedtls_asn1_buf mbedtls_x509_buf;
 
 #define MBEDTLS_X509_MAX_DN_NAME_SIZE 256
 
+#if !defined(MBEDTLS_X509_MAX_INTERMEDIATE_CA)
+#define MBEDTLS_X509_MAX_INTERMEDIATE_CA 8
+#endif
+
 typedef mbedtls_asn1_named_data mbedtls_x509_name;
 typedef mbedtls_asn1_sequence mbedtls_x509_sequence;
 
@@ -144,6 +148,7 @@ int mbedtls_x509_serial_gets(char* buf, size_t size,
     const mbedtls_x509_buf* serial);
 int mbedtls_x509_time_is_past(const mbedtls_x509_time* to);
 int mbedtls_x509_time_is_future(const mbedtls_x509_time* from);
+size_t mbedtls_x509_crt_parse_cn_inet_pton(const char* cn, void* dst);
 #endif /* MBEDTLS_X509_CRT_PARSE_C */
 
 /* The first entry of the next RDN, or NULL */
