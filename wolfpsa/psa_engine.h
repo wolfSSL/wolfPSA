@@ -63,6 +63,12 @@ extern "C" {
 /* wolfCrypt error code to PSA status code conversion */
 WOLFSSL_LOCAL psa_status_t wc_error_to_psa_status(int ret);
 
+#ifdef HAVE_ECC
+struct ecc_key;
+/* Computes the public point of an ECC private key, blinded when possible */
+WOLFSSL_LOCAL int wolfPSA_EccMakePub(struct ecc_key* key);
+#endif /* HAVE_ECC */
+
 /* Undoes psa_crypto_init(), for mbedtls_psa_crypto_free() */
 WOLFSSL_LOCAL void wolfPSA_CryptoCleanup(void);
 

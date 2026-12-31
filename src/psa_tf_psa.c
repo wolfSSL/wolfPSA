@@ -156,6 +156,9 @@ int wolfPSA_MbedRet(int wcRet, int err)
     if (wcRet == 0) {
         return 0;
     }
+    if (wcRet == WC_NO_ERR_TRACE(RNG_FAILURE_E)) {
+        return PSA_ERROR_INSUFFICIENT_ENTROPY;
+    }
     return (wcRet == WC_NO_ERR_TRACE(MEMORY_E)) ?
         PSA_ERROR_INSUFFICIENT_MEMORY : err;
 }
@@ -828,7 +831,7 @@ static int PkEccToDer(const mbedtls_pk_context* ctx, int form, byte** der,
             (word32)ctx->der_len);
         /* Mbed TLS derives a public key that the DER leaves out */
         if (ret == 0 && ecc->type == ECC_PRIVATEKEY_ONLY) {
-            ret = wc_ecc_make_pub(ecc, NULL);
+            ret = wolfPSA_EccMakePub(ecc);
         }
     }
     else {
@@ -1129,7 +1132,7 @@ static int PkEccCheckPair(const mbedtls_pk_context* pub,
             (word32)prv->der_len);
     }
     if (ret == 0) {
-        ret = wc_ecc_make_pub(prvKey, NULL);
+        ret = wolfPSA_EccMakePub(prvKey);
     }
     if (ret == 0 &&
             wc_ecc_cmp_point(&pubKey->pubkey, &prvKey->pubkey) != MP_EQ) {

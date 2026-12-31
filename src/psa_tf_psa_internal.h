@@ -39,7 +39,7 @@ enum {
     PK_TYPE_MLDSA_PUBLIC = 7
 };
 
-/* MEMORY_E becomes PSA_ERROR_INSUFFICIENT_MEMORY, other errors become err */
+/* MEMORY_E and RNG_FAILURE_E keep their PSA status, other errors become err */
 WOLFSSL_LOCAL int wolfPSA_MbedRet(int wcRet, int err);
 
 #if defined(WOLFPSA_MBEDTLS_COMPAT) && !defined(NO_ASN)

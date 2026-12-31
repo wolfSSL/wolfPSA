@@ -194,41 +194,6 @@ psa_status_t psa_asymmetric_export_public_key_ecc(psa_key_type_t key_type,
                                                   size_t *output_length);
 #endif
 
-#ifndef NO_RSA
-static psa_status_t psa_wc_error_to_psa_status(int ret)
-{
-    psa_status_t status;
-
-    if (ret == 0) {
-        return PSA_SUCCESS;
-    }
-
-    switch (ret) {
-    case BAD_FUNC_ARG:
-        status = PSA_ERROR_INVALID_ARGUMENT;
-        break;
-    case BUFFER_E:
-    case RSA_BUFFER_E:
-        status = PSA_ERROR_BUFFER_TOO_SMALL;
-        break;
-    case MEMORY_E:
-        status = PSA_ERROR_INSUFFICIENT_MEMORY;
-        break;
-    case NOT_COMPILED_IN:
-        status = PSA_ERROR_NOT_SUPPORTED;
-        break;
-    case BAD_STATE_E:
-        status = PSA_ERROR_BAD_STATE;
-        break;
-    default:
-        status = PSA_ERROR_GENERIC_ERROR;
-        break;
-    }
-
-    return status;
-}
-#endif /* !NO_RSA */
-
 static psa_status_t wolfpsa_validate_stored_key_data_length(size_t
                                                             key_data_length)
 {
@@ -509,12 +474,14 @@ static psa_status_t wolfpsa_volatile_get_attributes(psa_key_id_t key_id,
 #if !defined(NO_RSA) || defined(HAVE_ECC)
 /* Status for key data that wolfCrypt did not accept: a failure that is not
  * about the data keeps its own status. */
-static psa_status_t wolfpsa_key_data_status(int ret)
+psa_status_t wolfpsa_key_data_status(int ret)
 {
     switch (ret) {
     case MEMORY_E:
+    case MP_MEM:
     case RNG_FAILURE_E:
     case WC_HW_E:
+    case BAD_STATE_E:
         return wc_error_to_psa_status(ret);
     default:
         return PSA_ERROR_INVALID_ARGUMENT;
@@ -2362,14 +2329,14 @@ psa_status_t psa_export_public_key(
                 if (ret == 0) {
                     ret = MEMORY_E;
                 }
-                status = psa_wc_error_to_psa_status(ret);
+                status = wc_error_to_psa_status(ret);
             }
             else {
                 ret = wc_RsaPrivateKeyDecode(key_data, &idx, rsa,
                                              (word32)key_data_length);
                 if (ret != 0) {
                     wc_DeleteRsaKey(rsa, &rsa);
-                    status = psa_wc_error_to_psa_status(ret);
+                    status = wc_error_to_psa_status(ret);
                 }
                 else {
                     n_sz = (word32)wc_RsaEncryptSize(rsa);
@@ -2392,7 +2359,7 @@ psa_status_t psa_export_public_key(
                         if (ret != 0) {
                             XFREE(n, NULL, DYNAMIC_TYPE_TMP_BUFFER);
                             XFREE(e, NULL, DYNAMIC_TYPE_TMP_BUFFER);
-                            status = psa_wc_error_to_psa_status(ret);
+                            status = wc_error_to_psa_status(ret);
                         }
                         else {
                             n_int_size = psa_der_int_size(n, (size_t)n_sz);

@@ -100,6 +100,7 @@ WOLFSSL_API psa_status_t wolfpsa_get_key_data(psa_key_id_t key_id,
                                              size_t* key_data_length);
 WOLFSSL_API void wolfpsa_forcezero_free_key_data(uint8_t* key_data,
                                                 size_t key_data_length);
+WOLFSSL_LOCAL psa_status_t wolfpsa_key_data_status(int ret);
 WOLFSSL_LOCAL int wolfpsa_sign_alg_permitted(psa_algorithm_t key_alg,
     psa_algorithm_t alg, psa_key_usage_t usage);
 

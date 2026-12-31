@@ -205,6 +205,7 @@ static psa_status_t ref_wc_error(int ret)
     case RSA_BUFFER_E:
         return PSA_ERROR_BUFFER_TOO_SMALL;
     case MEMORY_E:
+    case MP_MEM:
         return PSA_ERROR_INSUFFICIENT_MEMORY;
     case WC_HW_E:
         return PSA_ERROR_HARDWARE_FAILURE;
