@@ -34,41 +34,36 @@ static psa_status_t wolfPSA_StubNotSupported(void)
     return PSA_ERROR_NOT_SUPPORTED;
 }
 
+/* psa_pake_setup never succeeds, so no operation is ever active. */
 psa_status_t psa_pake_abort(psa_pake_operation_t *operation) {
     (void)operation;
-    return wolfPSA_StubNotSupported();
+    return PSA_SUCCESS;
 }
 
 psa_algorithm_t psa_pake_cs_get_algorithm(const psa_pake_cipher_suite_t *cipher_suite) {
-    (void)cipher_suite;
-    return 0;
+    return cipher_suite->alg;
 }
 
 void psa_pake_cs_set_algorithm(psa_pake_cipher_suite_t *cipher_suite, psa_algorithm_t alg) {
-    (void)cipher_suite;
-    (void)alg;
+    cipher_suite->alg = alg;
 }
 
 psa_pake_primitive_t psa_pake_cs_get_primitive(const psa_pake_cipher_suite_t *cipher_suite) {
-    (void)cipher_suite;
-    return 0;
+    return cipher_suite->primitive;
 }
 
 void psa_pake_cs_set_primitive(psa_pake_cipher_suite_t *cipher_suite,
                                psa_pake_primitive_t primitive) {
-    (void)cipher_suite;
-    (void)primitive;
+    cipher_suite->primitive = primitive;
 }
 
 uint32_t psa_pake_cs_get_key_confirmation(const psa_pake_cipher_suite_t *cipher_suite) {
-    (void)cipher_suite;
-    return PSA_PAKE_UNCONFIRMED_KEY;
+    return cipher_suite->key_confirmation;
 }
 
 void psa_pake_cs_set_key_confirmation(psa_pake_cipher_suite_t *cipher_suite,
                                       uint32_t key_confirmation) {
-    (void)cipher_suite;
-    (void)key_confirmation;
+    cipher_suite->key_confirmation = key_confirmation;
 }
 
 psa_status_t psa_pake_get_shared_key(psa_pake_operation_t *operation, const psa_key_attributes_t *attributes, psa_key_id_t *key) {
