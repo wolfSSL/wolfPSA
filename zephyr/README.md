@@ -244,7 +244,8 @@ Sample: `samples/psa_smoke` -- a broad capability smoke
 
 The simplest way (and what CI uses) is the helper script, run from inside the
 west workspace -- it builds and runs every sample and test on native_sim and
-prints a pass/fail summary:
+prints a pass/fail summary. It runs up to 4 targets at once; set `JOBS` to
+change that:
 
 ```sh
 cd <west-workspace-root>                    # e.g. /home/tobi/wolfssl/zephyr
