@@ -328,6 +328,29 @@ static void check_length_limits(void)
 }
 #endif /* SIZE_MAX > UINT32_MAX */
 
+/* The refused update reads no input, so its length can exceed the buffer. */
+static void check_streamed_length_limit(psa_algorithm_t alg, int encrypt,
+                                        const char *name)
+{
+    psa_aead_operation_t op = PSA_AEAD_OPERATION_INIT;
+    psa_key_id_t key = import_key(alg);
+    uint8_t buf[16] = { 0 };
+    size_t out_len = 0;
+
+    expect(encrypt ? psa_aead_encrypt_setup(&op, key, alg) :
+                     psa_aead_decrypt_setup(&op, key, alg),
+           PSA_SUCCESS, name);
+    expect(psa_aead_set_nonce(&op, nonce, sizeof(nonce)), PSA_SUCCESS, name);
+    expect(psa_aead_update(&op, buf, sizeof(buf), buf, sizeof(buf), &out_len),
+           PSA_SUCCESS, name);
+    expect(psa_aead_update(&op, buf, UINT32_MAX, buf, UINT32_MAX, &out_len),
+           PSA_ERROR_NOT_SUPPORTED, name);
+    expect(psa_aead_update(&op, buf, sizeof(buf), buf, sizeof(buf), &out_len),
+           PSA_ERROR_BAD_STATE, name);
+    psa_aead_abort(&op);
+    psa_destroy_key(key);
+}
+
 int main(void)
 {
     if (psa_crypto_init() != PSA_SUCCESS) {
@@ -342,6 +365,12 @@ int main(void)
     check_ccm_without_lengths();
     check_ccm_length_limit();
     check_lengths_too_late();
+    check_streamed_length_limit(PSA_ALG_GCM, 1, "GCM encrypt stream limit");
+    check_streamed_length_limit(PSA_ALG_GCM, 0, "GCM decrypt stream limit");
+    check_streamed_length_limit(PSA_ALG_CHACHA20_POLY1305, 1,
+                                "ChaCha20-Poly1305 encrypt stream limit");
+    check_streamed_length_limit(PSA_ALG_CHACHA20_POLY1305, 0,
+                                "ChaCha20-Poly1305 decrypt stream limit");
 #if SIZE_MAX > UINT32_MAX
     check_length_limits();
 #endif /* SIZE_MAX > UINT32_MAX */

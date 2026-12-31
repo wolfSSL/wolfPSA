@@ -308,6 +308,7 @@ UNIT_TESTS := psa_api_test \
 	psa_import_key_probe_test \
 	psa_cxx_headers_test \
 	psa_store_commit_test \
+	psa_aead_backend_status_test \
 	psa_store_read_open_test \
 	psa_store_dir_validation_test \
 	psa_devid_cryptocb_test \

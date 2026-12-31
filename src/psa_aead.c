@@ -768,6 +768,9 @@ psa_status_t psa_aead_update_ad(psa_aead_operation_t *operation,
         ctx->ad_started = 1;
         return PSA_SUCCESS;
     }
+    if (input == NULL) {
+        return wolfpsa_aead_fail(operation, PSA_ERROR_INVALID_ARGUMENT);
+    }
     if (ctx->lengths_set &&
         (input_length > SIZE_MAX - ctx->aad_length ||
          ctx->aad_length + input_length > ctx->ad_expected)) {
@@ -1489,6 +1492,16 @@ psa_status_t psa_aead_update(psa_aead_operation_t *operation,
     if (output_size < input_length) {
         return wolfpsa_aead_fail(operation, PSA_ERROR_BUFFER_TOO_SMALL);
     }
+    /* The total is limited even when psa_aead_set_lengths() was not called. */
+    status = PSA_ERROR_NOT_SUPPORTED;
+    if (input_length <= SIZE_MAX - ctx->input_length) {
+        status = wolfpsa_aead_check_lengths(ctx->alg, ctx->nonce_length,
+                                            ctx->aad_length,
+                                            ctx->input_length + input_length);
+    }
+    if (status != PSA_SUCCESS) {
+        return wolfpsa_aead_fail(operation, status);
+    }
     if (wolfpsa_check_word32_length(input_length) != PSA_SUCCESS) {
         return wolfpsa_aead_fail(operation, PSA_ERROR_INVALID_ARGUMENT);
     }
@@ -1952,7 +1965,7 @@ static psa_status_t wolfpsa_aead_decrypt_final(wolfpsa_aead_ctx_t *ctx,
         wc_ForceZero(tmp, ciphertext_len);
         XFREE(tmp, NULL, DYNAMIC_TYPE_TMP_BUFFER);
         if (ret != 0) {
-            return PSA_ERROR_INVALID_SIGNATURE;
+            return (psa_status_t)ret;
         }
         *plaintext_length = out_len;
         return PSA_SUCCESS;

@@ -684,6 +684,32 @@ static void ccm_stream_ad(void)
     (void)psa_destroy_key(k);
 }
 
+static void aead_null_ad(psa_algorithm_t alg, const char *name)
+{
+    static const uint8_t key[16] = { 0 };
+    static const uint8_t nonce[12] = { 0 };
+    psa_key_attributes_t attr = psa_key_attributes_init();
+    psa_aead_operation_t op = PSA_AEAD_OPERATION_INIT;
+    psa_key_id_t k = PSA_KEY_ID_NULL;
+    char what[64];
+    int ok;
+
+    psa_set_key_type(&attr, PSA_KEY_TYPE_AES);
+    psa_set_key_usage_flags(&attr, PSA_KEY_USAGE_ENCRYPT);
+    psa_set_key_algorithm(&attr, alg);
+    ok = psa_import_key(&attr, key, sizeof(key), &k) == PSA_SUCCESS &&
+         psa_aead_encrypt_setup(&op, k, alg) == PSA_SUCCESS &&
+         psa_aead_set_lengths(&op, 16, 0) == PSA_SUCCESS &&
+         psa_aead_set_nonce(&op, nonce, sizeof(nonce)) == PSA_SUCCESS &&
+         psa_aead_update_ad(&op, NULL, 0) == PSA_SUCCESS &&
+         psa_aead_update_ad(&op, NULL, 16) == PSA_ERROR_INVALID_ARGUMENT &&
+         psa_aead_update_ad(&op, key, 16) == PSA_ERROR_BAD_STATE;
+    snprintf(what, sizeof(what), "%s refuses a NULL AD with a length", name);
+    check(ok, what);
+    (void)psa_aead_abort(&op);
+    (void)psa_destroy_key(k);
+}
+
 /* One-shot GCM, now on the GCM stream, and the GCM helper match wolfCrypt's
  * one-shot GCM across nonce, AAD, message and tag lengths. */
 static void gcm_oneshot_wc(void)
@@ -945,6 +971,8 @@ int main(void)
     aead_overlap(PSA_ALG_CCM, "CCM");
     aead_stream_aad();
     ccm_stream_ad();
+    aead_null_ad(PSA_ALG_GCM, "GCM");
+    aead_null_ad(PSA_ALG_CCM, "CCM");
     gcm_oneshot_wc();
     hkdf_stream(PSA_ALG_HKDF(PSA_ALG_SHA_256), "HKDF");
     hkdf_stream(PSA_ALG_HKDF_EXPAND(PSA_ALG_SHA_256), "HKDF-Expand");
