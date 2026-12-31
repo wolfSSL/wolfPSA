@@ -320,6 +320,7 @@ typedef struct mbedtls_ssl_config {
     mbedtls_ssl_protocol_version max_tls_version;
     unsigned char mfl_code; /* MBEDTLS_SSL_MAX_FRAG_LEN_* */
     const int* ciphersuites; /* the application's, NULL for the default */
+    const uint16_t* group_list; /* the application's, NULL for the default */
     const char* const* alpn_list; /* the application's, NULL for none */
     mbedtls_x509_crt* ca_chain; /* the application's */
     unsigned char* ca_loaded; /* per CA of ca_chain, whether wolfSSL has it */
@@ -394,6 +395,7 @@ typedef struct mbedtls_ssl_context {
     int (*f_vrfy)(void*, mbedtls_x509_crt*, int, uint32_t*);
     void* p_vrfy;
     int verify_ret; /* the verify callback's error */
+    int verify_late; /* only the checks after the chain's failed */
     mbedtls_x509_crt peer_cert; /* the peer's chain, empty without one */
     uint32_t* chain_flags; /* of each certificate, while the chain is checked */
     int chain_len;
@@ -462,6 +464,9 @@ static inline int wolfPSA_MbedConfAlpn(mbedtls_ssl_config* conf,
 #endif /* MBEDTLS_SSL_ALPN */
 void mbedtls_ssl_conf_ciphersuites(mbedtls_ssl_config* conf,
     const int* ciphersuites);
+/* IANA group IDs or wolfSSL's ML-KEM groups, ended by _NONE. Not copied. */
+void mbedtls_ssl_conf_groups(mbedtls_ssl_config* conf,
+    const uint16_t* groups);
 void mbedtls_ssl_conf_cert_profile(mbedtls_ssl_config* conf,
     const mbedtls_x509_crt_profile* profile);
 void mbedtls_ssl_conf_verify(mbedtls_ssl_config* conf,

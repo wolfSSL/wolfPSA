@@ -3,7 +3,7 @@ test/mbedtls_compat/Makefile. Same license as the files they change:
 SPDX-License-Identifier: Apache-2.0 OR GPL-2.0-or-later
 
 diff --git a/tests/src/test_helpers/ssl_helpers.c b/tests/src/test_helpers/ssl_helpers.c
-index 12b07df..012b836 100644
+index 12b07df..92172d3 100644
 --- a/tests/src/test_helpers/ssl_helpers.c
 +++ b/tests/src/test_helpers/ssl_helpers.c
 @@ -9,7 +9,7 @@
@@ -87,20 +87,7 @@ index 12b07df..012b836 100644
      }
 
      mbedtls_ssl_conf_ca_chain(&(ep->conf), ep->ca_chain, NULL);
-@@ -864,7 +873,12 @@ int mbedtls_test_ssl_endpoint_init_conf(
-     }
-
-     if (options->group_list != NULL) {
-+#if defined(TEST_WOLFPSA)
-+        NOT_PORTED("mbedtls_ssl_conf_groups");
-+        goto exit;
-+#else
-         mbedtls_ssl_conf_groups(&(ep->conf), options->group_list);
-+#endif /* TEST_WOLFPSA */
-     }
-
-     if (MBEDTLS_SSL_IS_SERVER == endpoint_type) {
-@@ -1043,8 +1057,10 @@ void mbedtls_test_ssl_endpoint_free(
+@@ -1043,8 +1052,10 @@ void mbedtls_test_ssl_endpoint_free(
          memcpy(&ssl_before, &(ep->ssl), sizeof(mbedtls_ssl_context));
 
          mbedtls_ssl_session_reset(&(ep->ssl));
@@ -111,7 +98,7 @@ index 12b07df..012b836 100644
      }
      mbedtls_ssl_free(&(ep->ssl));
      mbedtls_ssl_config_free(&(ep->conf));
-@@ -1081,6 +1097,8 @@ exit:
+@@ -1081,6 +1092,8 @@ exit:
      return ret;
  }
 
@@ -120,7 +107,7 @@ index 12b07df..012b836 100644
  int mbedtls_test_move_handshake_to_state(mbedtls_ssl_context *ssl,
                                           mbedtls_ssl_context *second_ssl,
                                           int state)
-@@ -1116,6 +1134,7 @@ int mbedtls_test_move_handshake_to_state(mbedtls_ssl_context *ssl,
+@@ -1116,6 +1129,7 @@ int mbedtls_test_move_handshake_to_state(mbedtls_ssl_context *ssl,
 
      return (max_steps >= 0) ? ret : -1;
  }
@@ -128,7 +115,7 @@ index 12b07df..012b836 100644
 
  #endif /* MBEDTLS_SSL_HANDSHAKE_WITH_CERT_ENABLED */
 
-@@ -1207,6 +1226,8 @@ exit:
+@@ -1207,6 +1221,8 @@ exit:
      return -1;
  }
 
@@ -137,7 +124,7 @@ index 12b07df..012b836 100644
  #if defined(MBEDTLS_SSL_PROTO_TLS1_2) && \
      defined(PSA_WANT_ALG_CBC_NO_PADDING) && defined(PSA_WANT_KEY_TYPE_AES)
  int mbedtls_test_psa_cipher_encrypt_helper(mbedtls_ssl_transform *transform,
-@@ -1704,7 +1725,10 @@ exit:
+@@ -1704,7 +1720,10 @@ exit:
      return -1;
  }
  #endif /* MBEDTLS_SSL_SOME_SUITES_USE_MAC */
@@ -148,7 +135,7 @@ index 12b07df..012b836 100644
  #if defined(MBEDTLS_SSL_PROTO_TLS1_2)
  int mbedtls_test_ssl_tls12_populate_session(mbedtls_ssl_session *session,
                                              int ticket_len,
-@@ -1885,6 +1909,7 @@ int mbedtls_test_ssl_tls13_populate_session(mbedtls_ssl_session *session,
+@@ -1885,6 +1904,7 @@ int mbedtls_test_ssl_tls13_populate_session(mbedtls_ssl_session *session,
      return 0;
  }
  #endif /* MBEDTLS_SSL_PROTO_TLS1_3 */
@@ -156,7 +143,7 @@ index 12b07df..012b836 100644
 
  int mbedtls_test_ssl_exchange_data(
      mbedtls_ssl_context *ssl_1,
-@@ -2018,7 +2043,8 @@ static int check_ssl_version(
+@@ -2018,7 +2038,8 @@ static int check_ssl_version(
      /* First check that both sides have chosen the same version.
       * If so, we can make more sanity checks just on one side.
       * If not, something is deeply wrong. */
@@ -166,7 +153,7 @@ index 12b07df..012b836 100644
 
      /* Make further checks on the client to validate that the
       * reported data about the version is correct. */
-@@ -2026,7 +2052,7 @@ static int check_ssl_version(
+@@ -2026,7 +2047,7 @@ static int check_ssl_version(
      mbedtls_ssl_protocol_version version_number =
          mbedtls_ssl_get_version_number(client);
 
@@ -175,7 +162,7 @@ index 12b07df..012b836 100644
 
      if (client->conf->transport == MBEDTLS_SSL_TRANSPORT_DATAGRAM) {
          TEST_EQUAL(version_string[0], 'D');
-@@ -2124,24 +2150,30 @@ static int test_renegotiation(const mbedtls_test_handshake_test_options *options
+@@ -2124,24 +2145,30 @@ static int test_renegotiation(const mbedtls_test_handshake_test_options *options
      (void) options; // only used in some configurations
 
      /* Start test with renegotiation */
@@ -206,7 +193,7 @@ index 12b07df..012b836 100644
 
      /* After calling mbedtls_ssl_renegotiate for the client,
       * all renegotiation should happen inside this function.
-@@ -2160,16 +2192,20 @@ static int test_renegotiation(const mbedtls_test_handshake_test_options *options
+@@ -2160,16 +2187,20 @@ static int test_renegotiation(const mbedtls_test_handshake_test_options *options
      TEST_ASSERT(ret == 0 ||
                  ret == MBEDTLS_ERR_SSL_WANT_READ ||
                  ret == MBEDTLS_ERR_SSL_WANT_WRITE);
@@ -227,7 +214,7 @@ index 12b07df..012b836 100644
  #if defined(MBEDTLS_SSL_VARIABLE_BUFFER_LENGTH)
      /* Validate buffer sizes after renegotiation */
      if (options->resize_buffers != 0) {
-@@ -2326,7 +2362,7 @@ int mbedtls_test_ssl_perform_connection(
+@@ -2326,7 +2357,7 @@ int mbedtls_test_ssl_perform_connection(
                                    &server->ssl));
 
      if (options->expected_ciphersuite != 0) {
@@ -236,7 +223,7 @@ index 12b07df..012b836 100644
                     options->expected_ciphersuite);
      }
 
-@@ -2580,6 +2616,8 @@ int mbedtls_test_ticket_parse(void *p_ticket, mbedtls_ssl_session *session,
+@@ -2580,6 +2611,8 @@ int mbedtls_test_ticket_parse(void *p_ticket, mbedtls_ssl_session *session,
  }
  #endif /* MBEDTLS_SSL_SESSION_TICKETS */
 
@@ -245,7 +232,7 @@ index 12b07df..012b836 100644
  #if defined(MBEDTLS_SSL_CLI_C) && defined(MBEDTLS_SSL_SRV_C) && \
      defined(MBEDTLS_SSL_PROTO_TLS1_3) && defined(MBEDTLS_SSL_SESSION_TICKETS) && \
      defined(MBEDTLS_SSL_HANDSHAKE_WITH_CERT_ENABLED)
-@@ -2641,5 +2679,6 @@ exit:
+@@ -2641,5 +2674,6 @@ exit:
  #endif /* MBEDTLS_SSL_CLI_C && MBEDTLS_SSL_SRV_C &&
            MBEDTLS_SSL_PROTO_TLS1_3 && MBEDTLS_SSL_SESSION_TICKETS &&
            MBEDTLS_SSL_HANDSHAKE_WITH_CERT_ENABLED */
