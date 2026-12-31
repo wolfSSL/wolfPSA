@@ -6,8 +6,10 @@
  * returned the validator status and left the operation fully usable, so a
  * caller could ignore a rejected input and keep deriving.
  *
- * Two statuses are deliberately not treated as entering the error state:
+ * Three statuses are deliberately not treated as entering the error state:
  *
+ *   PSA_ERROR_INSUFFICIENT_DATA  the request exceeded the capacity, which is
+ *                                now zero.
  *   PSA_ERROR_INVALID_SIGNATURE  the verify step ran to completion and
  *                                reported a mismatch.
  *   PSA_ERROR_INVALID_HANDLE     the key argument was rejected before the
@@ -15,8 +17,7 @@
  *                                suite depends on this (arch test c019).
  *
  * psa_key_derivation_get_capacity() stays callable in the error state: it is
- * a read-only query, and arch test c067 reads the capacity back after a
- * verify that failed for insufficient data.
+ * a read-only query.
  *
  * Copyright (C) 2026 wolfSSL Inc.
  *
@@ -320,6 +321,213 @@ static void test_early_verify_poisons(void)
     }
 }
 
+/* Out of capacity: only an empty output succeeds, and input is refused. */
+static int check_exhausted(psa_key_derivation_operation_t *op)
+{
+    psa_key_attributes_t attr = PSA_KEY_ATTRIBUTES_INIT;
+    psa_key_id_t key = PSA_KEY_ID_NULL;
+    uint8_t out[1] = { 0 };
+    size_t capacity = 1;
+    int ret = 0;
+
+    ret |= expect_status("exhausted get_capacity",
+                         psa_key_derivation_get_capacity(op, &capacity),
+                         PSA_SUCCESS);
+    if (capacity != 0) {
+        printf("FAIL exhausted capacity is %u\n", (unsigned)capacity);
+        failures++;
+        ret = 1;
+    }
+    ret |= expect_status("exhausted output",
+                         psa_key_derivation_output_bytes(op, out, sizeof(out)),
+                         PSA_ERROR_INSUFFICIENT_DATA);
+    ret |= expect_status("exhausted verify",
+                         psa_key_derivation_verify_bytes(op, out, sizeof(out)),
+                         PSA_ERROR_INSUFFICIENT_DATA);
+    psa_set_key_type(&attr, PSA_KEY_TYPE_RAW_DATA);
+    psa_set_key_bits(&attr, 8);
+    ret |= expect_status("exhausted output_key",
+                         psa_key_derivation_output_key(&attr, op, &key),
+                         PSA_ERROR_INSUFFICIENT_DATA);
+    ret |= expect_status("exhausted empty output",
+                         psa_key_derivation_output_bytes(op, out, 0),
+                         PSA_SUCCESS);
+    ret |= expect_status("exhausted raise capacity",
+                         psa_key_derivation_set_capacity(op, 1),
+                         PSA_ERROR_INVALID_ARGUMENT);
+    ret |= expect_status("exhausted input",
+                         psa_key_derivation_input_bytes(
+                             op, PSA_KEY_DERIVATION_INPUT_SECRET,
+                             prk, sizeof(prk)),
+                         PSA_ERROR_BAD_STATE);
+    return ret;
+}
+
+static void test_insufficient_data_does_not_poison(void)
+{
+    /* Bytes read before the request that exceeds the capacity */
+    static const size_t before[] = { 0, 10 };
+    psa_key_derivation_operation_t op = psa_key_derivation_operation_init();
+    psa_key_attributes_t attr = PSA_KEY_ATTRIBUTES_INIT;
+    psa_key_id_t key = PSA_KEY_ID_NULL;
+    uint8_t out[17];
+    size_t i;
+    int ret = 0;
+
+    psa_set_key_type(&attr, PSA_KEY_TYPE_DERIVE);
+    psa_set_key_usage_flags(&attr, PSA_KEY_USAGE_DERIVE);
+    psa_set_key_algorithm(&attr, PSA_ALG_HKDF_EXPAND(PSA_ALG_SHA_256));
+    if (psa_import_key(&attr, prk, sizeof(prk), &key) != PSA_SUCCESS) {
+        printf("FAIL insufficient data: import\n");
+        failures++;
+        return;
+    }
+
+    for (i = 0; i < sizeof(before) / sizeof(before[0]); i++) {
+        ret |= expect_status("insufficient data setup",
+                             psa_key_derivation_setup(
+                                 &op, PSA_ALG_HKDF_EXPAND(PSA_ALG_SHA_256)),
+                             PSA_SUCCESS);
+        ret |= expect_status("insufficient data secret",
+                             psa_key_derivation_input_key(
+                                 &op, PSA_KEY_DERIVATION_INPUT_SECRET, key),
+                             PSA_SUCCESS);
+        ret |= expect_status("insufficient data info",
+                             psa_key_derivation_input_bytes(
+                                 &op, PSA_KEY_DERIVATION_INPUT_INFO,
+                                 info, sizeof(info)),
+                             PSA_SUCCESS);
+        ret |= expect_status("insufficient data set_capacity",
+                             psa_key_derivation_set_capacity(
+                                 &op, sizeof(out) - 1),
+                             PSA_SUCCESS);
+        ret |= expect_status("output in capacity",
+                             psa_key_derivation_output_bytes(&op, out,
+                                                             before[i]),
+                             PSA_SUCCESS);
+        ret |= expect_status("output over capacity",
+                             psa_key_derivation_output_bytes(
+                                 &op, out, sizeof(out) - before[i]),
+                             PSA_ERROR_INSUFFICIENT_DATA);
+        ret |= check_exhausted(&op);
+        (void)psa_key_derivation_abort(&op);
+    }
+    (void)psa_destroy_key(key);
+
+    if (ret == 0) {
+        printf("PASS insufficient data leaves the operation usable\n");
+    }
+}
+
+/* With no KDF, the output is limited to the length of the shared secret. */
+static void test_raw_agreement_insufficient_data(void)
+{
+    psa_key_derivation_operation_t op = psa_key_derivation_operation_init();
+    psa_key_attributes_t attr = PSA_KEY_ATTRIBUTES_INIT;
+    psa_key_id_t key = PSA_KEY_ID_NULL;
+    uint8_t peer[65];
+    uint8_t out[33];
+    size_t peer_len = 0;
+    int i;
+    int ret = 0;
+
+    psa_set_key_type(&attr,
+                     PSA_KEY_TYPE_ECC_KEY_PAIR(PSA_ECC_FAMILY_SECP_R1));
+    psa_set_key_bits(&attr, 256);
+    psa_set_key_usage_flags(&attr, PSA_KEY_USAGE_DERIVE);
+    psa_set_key_algorithm(&attr, PSA_ALG_ECDH);
+    if (psa_generate_key(&attr, &key) != PSA_SUCCESS ||
+        psa_export_public_key(key, peer, sizeof(peer), &peer_len) !=
+            PSA_SUCCESS) {
+        printf("FAIL raw agreement: key\n");
+        failures++;
+        (void)psa_destroy_key(key);
+        return;
+    }
+
+    ret |= expect_status("raw setup",
+                         psa_key_derivation_setup(&op, PSA_ALG_ECDH),
+                         PSA_SUCCESS);
+    ret |= expect_status("raw output before agreement",
+                         psa_key_derivation_output_bytes(&op, out, 1),
+                         PSA_ERROR_BAD_STATE);
+    ret |= expect_status("raw agreement after error",
+                         psa_key_derivation_key_agreement(
+                             &op, PSA_KEY_DERIVATION_INPUT_SECRET, key,
+                             peer, peer_len),
+                         PSA_ERROR_BAD_STATE);
+    (void)psa_key_derivation_abort(&op);
+
+    /* Both checks end in the error state, so each needs its own operation. */
+    for (i = 0; i < 2; i++) {
+        ret |= expect_status("raw setup",
+                             psa_key_derivation_setup(&op, PSA_ALG_ECDH),
+                             PSA_SUCCESS);
+        ret |= expect_status("raw agreement",
+                             psa_key_derivation_key_agreement(
+                                 &op, PSA_KEY_DERIVATION_INPUT_SECRET, key,
+                                 peer, peer_len),
+                             PSA_SUCCESS);
+        ret |= expect_status("raw output over the secret",
+                             psa_key_derivation_output_bytes(&op, out,
+                                                             sizeof(out)),
+                             PSA_ERROR_INSUFFICIENT_DATA);
+        if (i == 0) {
+            ret |= check_exhausted(&op);
+        }
+        else {
+            ret |= expect_status("exhausted agreement, bad handle",
+                                 psa_key_derivation_key_agreement(
+                                     &op, PSA_KEY_DERIVATION_INPUT_SECRET,
+                                     PSA_KEY_ID_NULL, peer, peer_len),
+                                 PSA_ERROR_BAD_STATE);
+        }
+        (void)psa_key_derivation_abort(&op);
+    }
+    (void)psa_destroy_key(key);
+
+    if (ret == 0) {
+        printf("PASS raw agreement stops at the end of the secret\n");
+    }
+}
+
+static void test_null_output(void)
+{
+    psa_key_derivation_operation_t op = psa_key_derivation_operation_init();
+    uint8_t out[16];
+    int ret = 0;
+
+    if (setup_expand(&op) != 0 ||
+        psa_key_derivation_input_bytes(&op, PSA_KEY_DERIVATION_INPUT_INFO,
+                                       info, sizeof(info)) != PSA_SUCCESS) {
+        printf("FAIL null output: setup\n");
+        failures++;
+        (void)psa_key_derivation_abort(&op);
+        return;
+    }
+    ret |= expect_status("null empty output",
+                         psa_key_derivation_output_bytes(&op, NULL, 0),
+                         PSA_SUCCESS);
+    ret |= expect_status("null output",
+                         psa_key_derivation_output_bytes(&op, NULL,
+                                                         sizeof(out)),
+                         PSA_ERROR_INVALID_ARGUMENT);
+    ret |= expect_status("output after null output",
+                         psa_key_derivation_output_bytes(&op, out,
+                                                         sizeof(out)),
+                         PSA_ERROR_BAD_STATE);
+    (void)psa_key_derivation_abort(&op);
+
+    ret |= expect_status("null output, inactive operation",
+                         psa_key_derivation_output_bytes(&op, NULL,
+                                                         sizeof(out)),
+                         PSA_ERROR_BAD_STATE);
+
+    if (ret == 0) {
+        printf("PASS a NULL output buffer is an invalid argument\n");
+    }
+}
+
 int main(void)
 {
     if (psa_crypto_init() != PSA_SUCCESS) {
@@ -333,6 +541,9 @@ int main(void)
     test_bad_handle_does_not_poison();
     test_set_capacity_reject_does_not_poison();
     test_early_verify_poisons();
+    test_insufficient_data_does_not_poison();
+    test_raw_agreement_insufficient_data();
+    test_null_output();
 
     if (failures != 0) {
         printf("PSA KDF error state test: FAIL (%d)\n", failures);

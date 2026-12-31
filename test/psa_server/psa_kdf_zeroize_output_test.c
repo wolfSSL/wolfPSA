@@ -15,6 +15,9 @@
  * names (a crypto callback on a later iteration). The test therefore links
  * the WOLF_CRYPTO_CB build of the library, like psa_devid_cryptocb_test.
  *
+ * Also checks that bytes read from the output cache are zeroized in it, with
+ * an allocator that records where the cache is.
+ *
  * Copyright (C) 2026 wolfSSL Inc.
  *
  * This file is part of wolfPSA.
@@ -47,6 +50,7 @@
 #include <wolfpsa/psa_engine.h>
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 /* Arbitrary devId standing in for a failing offload backend. */
@@ -199,6 +203,103 @@ static int test_midstream_failure_zeroizes(void)
     return 0;
 }
 
+/* A size no other allocation in the derivation has */
+#define CACHE_LEN 75
+
+static wolfSSL_Malloc_cb real_malloc;
+static uint8_t *cache;
+
+static void *record_malloc(size_t size)
+{
+    /* wolfSSL uses malloc() when no allocator is set */
+    void *ptr = (real_malloc != NULL) ? real_malloc(size) : malloc(size);
+
+    if (size == CACHE_LEN) {
+        cache = (uint8_t *)ptr;
+    }
+    return ptr;
+}
+
+static psa_status_t setup_cached(psa_key_derivation_operation_t *op)
+{
+    static const uint8_t key_in[16] = { 0x33 };
+    psa_status_t status;
+
+    status = psa_key_derivation_setup(
+        op, PSA_ALG_SP800_108_COUNTER_HMAC(PSA_ALG_SHA_256));
+    if (status == PSA_SUCCESS) {
+        status = psa_key_derivation_input_bytes(
+            op, PSA_KEY_DERIVATION_INPUT_SECRET, key_in, sizeof(key_in));
+    }
+    if (status == PSA_SUCCESS) {
+        status = psa_key_derivation_set_capacity(op, CACHE_LEN);
+    }
+    return status;
+}
+
+/* Each read zeroizes its bytes in the cache and leaves the rest to read. */
+static int test_cache_zeroized_when_read(void)
+{
+    static const size_t reads[] = { 20, 1, 54 };
+    psa_key_derivation_operation_t op = psa_key_derivation_operation_init();
+    wolfSSL_Free_cb real_free;
+    wolfSSL_Realloc_cb real_realloc;
+    uint8_t expected[CACHE_LEN];
+    uint8_t out[CACHE_LEN];
+    psa_status_t status;
+    size_t done = 0;
+    size_t i;
+    int ret = 0;
+
+    if (wolfPSA_SetDefaultDevID(INVALID_DEVID) != 0) {
+        printf("FAIL cache: set devId\n");
+        return 1;
+    }
+    /* The same derivation, read all at once */
+    status = setup_cached(&op);
+    if (status == PSA_SUCCESS) {
+        status = psa_key_derivation_output_bytes(&op, expected,
+                                                 sizeof(expected));
+    }
+    (void)psa_key_derivation_abort(&op);
+    if (status == PSA_SUCCESS) {
+        status = setup_cached(&op);
+    }
+
+    (void)wolfSSL_GetAllocators(&real_malloc, &real_free, &real_realloc);
+    (void)wolfSSL_SetAllocators(record_malloc, real_free, real_realloc);
+    for (i = 0; status == PSA_SUCCESS && ret == 0 &&
+                i < sizeof(reads) / sizeof(reads[0]); i++) {
+        status = psa_key_derivation_output_bytes(&op, out + done, reads[i]);
+        if (status != PSA_SUCCESS) {
+            break;
+        }
+        if (cache == NULL) {
+            printf("FAIL cache: not allocated\n");
+            ret = 1;
+            break;
+        }
+        done += reads[i];
+        if (!buffer_is_zero(cache, done)) {
+            printf("FAIL cache: read %u left its bytes\n", (unsigned)i);
+            ret = 1;
+        }
+    }
+    (void)psa_key_derivation_abort(&op);
+    (void)wolfSSL_SetAllocators(real_malloc, real_free, real_realloc);
+    (void)wolfPSA_SetDefaultDevID(WOLFPSA_DEVID_DEFAULT);
+
+    if (status != PSA_SUCCESS) {
+        printf("FAIL cache: status=%d\n", (int)status);
+        ret = 1;
+    }
+    else if (ret == 0 && memcmp(out, expected, sizeof(out)) != 0) {
+        printf("FAIL cache: reads do not match a single read\n");
+        ret = 1;
+    }
+    return ret;
+}
+
 int main(void)
 {
     psa_status_t init;
@@ -212,6 +313,7 @@ int main(void)
 
     failures += test_control_success();
     failures += test_midstream_failure_zeroizes();
+    failures += test_cache_zeroized_when_read();
 
     if (failures != 0) {
         printf("PSA KDF zeroize output test: FAIL (%d)\n", failures);
