@@ -36,11 +36,13 @@
 
 #include <wolfssl/wolfcrypt/settings.h>
 #include <wolfssl/wolfcrypt/error-crypt.h>
+#include <wolfssl/wolfcrypt/memory.h>
 
 #include <wolfpsa/psa/crypto.h>
 #include <psa_store.h>
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 /* ---- mock store backend: the only wolfPSA_Store_* in the link ---- */
@@ -127,6 +129,18 @@ int wolfPSA_Store_Remove(int type, unsigned long id1, unsigned long id2)
     g_exists = 0;
     g_len = 0;
     return WOLFPSA_STORE_OK;
+}
+
+/* ---- allocator that fails the g_alloc_fail-th call, 0 for none ---- */
+
+static int g_alloc_fail = 0;
+
+static void* mock_malloc(size_t size)
+{
+    if (g_alloc_fail > 0 && --g_alloc_fail == 0) {
+        return NULL;
+    }
+    return malloc(size);
 }
 
 /* ---- test helpers ---- */
@@ -306,6 +320,43 @@ static int test_close_commit_failure(void)
     return ok;
 }
 
+/* Fail each allocation of an import in turn: no key id may be returned. */
+static int test_alloc_failure(psa_key_lifetime_t lifetime, const char* name)
+{
+    psa_key_attributes_t attr;
+    const uint8_t key[16] = { 0 };
+    psa_key_id_t key_id = PSA_KEY_ID_NULL;
+    psa_status_t st = PSA_ERROR_INSUFFICIENT_MEMORY;
+    int failed = 0;
+    int ok = 1;
+
+    while (ok && st != PSA_SUCCESS) {
+        mock_reset();
+        g_probe_ret = WOLFPSA_STORE_NOT_AVAILABLE;
+        setup_aes_attr(&attr, 0x1000);
+        psa_set_key_lifetime(&attr, lifetime);
+
+        g_alloc_fail = failed + 1;
+        st = psa_import_key(&attr, key, sizeof(key), &key_id);
+        g_alloc_fail = 0;
+        if (st == PSA_ERROR_INSUFFICIENT_MEMORY) {
+            failed++;
+            ok = (key_id == PSA_KEY_ID_NULL);
+        }
+        else {
+            ok = (st == PSA_SUCCESS && failed > 0);
+        }
+    }
+    if (!ok) {
+        printf("FAIL alloc_failure, %s: allocation %d, status %d, "
+               "key id 0x%x\n", name, failed, (int)st, (unsigned)key_id);
+    }
+    if (st == PSA_SUCCESS) {
+        (void)psa_destroy_key(key_id);
+    }
+    return ok;
+}
+
 /* psa_destroy_key() keeps a record that cannot be read and removes one the
  * backend reports as damaged, at the open or at the read. */
 static int test_destroy(void)
@@ -351,6 +402,11 @@ int main(void)
     int ok = 1;
     psa_status_t st;
 
+    if (wolfSSL_SetAllocators(mock_malloc, free, realloc) != 0) {
+        printf("FAIL wolfSSL_SetAllocators\n");
+        return 1;
+    }
+
     st = psa_crypto_init();
     if (st != PSA_SUCCESS) {
         printf("FAIL psa_crypto_init: %d\n", (int)st);
@@ -370,6 +426,12 @@ int main(void)
         ok = 0;
     }
     if (!test_close_commit_failure()) {
+        ok = 0;
+    }
+    if (!test_alloc_failure(PSA_KEY_LIFETIME_PERSISTENT, "persistent")) {
+        ok = 0;
+    }
+    if (!test_alloc_failure(PSA_KEY_LIFETIME_VOLATILE, "volatile")) {
         ok = 0;
     }
     if (!test_destroy()) {

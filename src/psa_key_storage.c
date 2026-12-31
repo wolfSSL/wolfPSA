@@ -693,6 +693,17 @@ static psa_status_t wolfpsa_ecc_check_key(const psa_key_attributes_t* attr,
 }
 #endif /* HAVE_ECC */
 
+/* Raw byte-string keys, of any length */
+static int wolfpsa_is_byte_string_type(psa_key_type_t type)
+{
+    return type == PSA_KEY_TYPE_HMAC ||
+           type == PSA_KEY_TYPE_RAW_DATA ||
+           type == PSA_KEY_TYPE_DERIVE ||
+           type == PSA_KEY_TYPE_PASSWORD ||
+           type == PSA_KEY_TYPE_PASSWORD_HASH ||
+           type == PSA_KEY_TYPE_PEPPER;
+}
+
 static psa_status_t wolfpsa_infer_key_bits(psa_key_attributes_t* attr,
                                            const uint8_t* data,
                                            size_t data_length)
@@ -704,16 +715,11 @@ static psa_status_t wolfpsa_infer_key_bits(psa_key_attributes_t* attr,
         return PSA_SUCCESS;
     }
 
-    if (attr->type == PSA_KEY_TYPE_AES ||
+    if (wolfpsa_is_byte_string_type(attr->type) ||
+        attr->type == PSA_KEY_TYPE_AES ||
         attr->type == PSA_KEY_TYPE_DES ||
-        attr->type == PSA_KEY_TYPE_HMAC ||
-        attr->type == PSA_KEY_TYPE_RAW_DATA ||
         attr->type == PSA_KEY_TYPE_CHACHA20 ||
-        attr->type == PSA_KEY_TYPE_XCHACHA20 ||
-        attr->type == PSA_KEY_TYPE_DERIVE ||
-        attr->type == PSA_KEY_TYPE_PASSWORD ||
-        attr->type == PSA_KEY_TYPE_PASSWORD_HASH ||
-        attr->type == PSA_KEY_TYPE_PEPPER) {
+        attr->type == PSA_KEY_TYPE_XCHACHA20) {
         /* Byte-string keys have no size of their own: the size is the
          * data length in bits. A zero-length import therefore has no
          * valid size, and the bit count must fit the 16-bit
@@ -754,11 +760,6 @@ static psa_status_t wolfpsa_infer_key_bits(psa_key_attributes_t* attr,
         }
 
         attr->bits = inferred_bits;
-        return PSA_SUCCESS;
-    }
-
-    if (PSA_KEY_TYPE_IS_DH(attr->type)) {
-        attr->bits = (psa_key_bits_t)(data_length * 8U);
         return PSA_SUCCESS;
     }
 
@@ -1256,42 +1257,49 @@ void wolfpsa_forcezero_free_key_data(uint8_t* key_data, size_t key_data_length)
     }
 }
 
-/* Import a key into the PSA key storage */
-/* Key families this wolfCrypt build compiles out are refused on import. */
-static int wolfpsa_import_family_off(psa_key_type_t type)
+/* Key types this build implements. Import refuses any other. */
+static int wolfpsa_key_type_supported(psa_key_type_t type)
 {
-    int off = 0;
+    int ok = wolfpsa_is_byte_string_type(type) ||
+             type == PSA_KEY_TYPE_AES ||
+             PSA_KEY_TYPE_IS_ECC(type);
 
-    (void)type;
-#ifndef HAVE_CHACHA
-    off |= (type == PSA_KEY_TYPE_CHACHA20 || type == PSA_KEY_TYPE_XCHACHA20);
+#ifdef HAVE_CHACHA
+    ok |= (type == PSA_KEY_TYPE_CHACHA20 || type == PSA_KEY_TYPE_XCHACHA20);
 #endif
-#ifndef WOLFPSA_DES3
-    off |= (type == PSA_KEY_TYPE_DES);
+#ifdef HAVE_ASCON
+    ok |= (type == PSA_KEY_TYPE_ASCON);
 #endif
-#ifdef NO_RSA
-    off |= PSA_KEY_TYPE_IS_RSA(type) ? 1 : 0;
+#ifdef WOLFPSA_DES3
+    ok |= (type == PSA_KEY_TYPE_DES);
 #endif
-#ifndef WOLFSSL_HAVE_SLHDSA
-    off |= PSA_KEY_TYPE_IS_SLH_DSA(type) ? 1 : 0;
+#ifndef NO_RSA
+    ok |= PSA_KEY_TYPE_IS_RSA(type) ? 1 : 0;
 #endif
-#ifndef WOLFSSL_HAVE_MLDSA
-    off |= PSA_KEY_TYPE_IS_ML_DSA(type) ? 1 : 0;
+#ifdef WOLFSSL_HAVE_SLHDSA
+    ok |= PSA_KEY_TYPE_IS_SLH_DSA(type) ? 1 : 0;
 #endif
-#ifndef WOLFSSL_HAVE_MLKEM
-    off |= PSA_KEY_TYPE_IS_ML_KEM(type) ? 1 : 0;
+#ifdef WOLFSSL_HAVE_MLDSA
+    ok |= PSA_KEY_TYPE_IS_ML_DSA(type) ? 1 : 0;
 #endif
-#ifndef WOLFSSL_HAVE_LMS
-    off |= (type == PSA_KEY_TYPE_LMS_PUBLIC_KEY ||
-            type == PSA_KEY_TYPE_HSS_PUBLIC_KEY);
+#ifdef WOLFSSL_HAVE_MLKEM
+    ok |= PSA_KEY_TYPE_IS_ML_KEM(type) ? 1 : 0;
 #endif
-#ifndef WOLFSSL_HAVE_XMSS
-    off |= (type == PSA_KEY_TYPE_XMSS_PUBLIC_KEY ||
-            type == PSA_KEY_TYPE_XMSS_MT_PUBLIC_KEY);
+#ifdef WOLFSSL_HAVE_LMS
+    ok |= (type == PSA_KEY_TYPE_LMS_PUBLIC_KEY ||
+           type == PSA_KEY_TYPE_HSS_PUBLIC_KEY);
 #endif
-    return off;
+#ifdef WOLFSSL_HAVE_XMSS
+    ok |= (type == PSA_KEY_TYPE_XMSS_PUBLIC_KEY ||
+           type == PSA_KEY_TYPE_XMSS_MT_PUBLIC_KEY);
+#endif
+    /* The PSA_KEY_TYPE_IS_<family> macros also match undefined categories */
+    return ok && (PSA_KEY_TYPE_IS_UNSTRUCTURED(type) ||
+                  PSA_KEY_TYPE_IS_PUBLIC_KEY(type) ||
+                  PSA_KEY_TYPE_IS_KEY_PAIR(type));
 }
 
+/* Import a key into the PSA key storage */
 psa_status_t psa_import_key(
     const psa_key_attributes_t* attributes,
     const uint8_t* data,
@@ -1309,6 +1317,7 @@ psa_status_t psa_import_key(
     int ret = 0;
     int alg2_ok = 0;
     void* store = NULL;
+    psa_key_id_t id;
     psa_key_attributes_t attr;
 
     wolfpsa_clear_key_id(key_id);
@@ -1319,18 +1328,14 @@ psa_status_t psa_import_key(
         return PSA_ERROR_INVALID_ARGUMENT;
     }
 
-    /* A zero-length blob is not a valid key of any type. Reject it up front:
-     * the bits-inference path only rejects it when bits are not supplied, and
-     * RSA/ECC/DH have no per-type length check, so a zero-length import with a
-     * supplied bit count would otherwise be serialized and stored. */
+    /* A zero-length blob is not a valid key of any type. */
     if (data_length == 0) {
         wolfpsa_debug_import_reason("empty key data", attributes, data_length);
         return PSA_ERROR_INVALID_ARGUMENT;
     }
 
-    /* Reject lengths that do not fit the int-based storage API or that would
-     * overflow the serialized buffer_size computation below. */
-    if (data_length > (size_t)INT_MAX) {
+    /* The whole record, with its header, must fit the int-based store API. */
+    if (data_length > (size_t)INT_MAX - WOLFPSA_KEY_HEADER_LEN) {
         wolfpsa_debug_import_reason("key data length too large", attributes,
                                     data_length);
         return PSA_ERROR_INVALID_ARGUMENT;
@@ -1375,8 +1380,7 @@ psa_status_t psa_import_key(
         return PSA_ERROR_INVALID_ARGUMENT;
     }
 
-    if (attr.type == PSA_KEY_TYPE_NONE ||
-        wolfpsa_import_family_off(attr.type)) {
+    if (!wolfpsa_key_type_supported(attr.type)) {
         wolfpsa_debug_import_reason("unsupported key type", &attr, data_length);
         return PSA_ERROR_NOT_SUPPORTED;
     }
@@ -1463,12 +1467,7 @@ psa_status_t psa_import_key(
         }
     }
 #endif
-    else if (attr.type == PSA_KEY_TYPE_HMAC ||
-               attr.type == PSA_KEY_TYPE_RAW_DATA ||
-               attr.type == PSA_KEY_TYPE_DERIVE ||
-               attr.type == PSA_KEY_TYPE_PASSWORD ||
-               attr.type == PSA_KEY_TYPE_PASSWORD_HASH ||
-               attr.type == PSA_KEY_TYPE_PEPPER) {
+    else if (wolfpsa_is_byte_string_type(attr.type)) {
         /* Raw byte-string keys: the size is the data length in bits, so
          * the declared size must equal it, and it must fit the 16-bit
          * size type. */
@@ -1705,7 +1704,7 @@ psa_status_t psa_import_key(
          * the id of volatile keys too, with PSA_ERROR_ALREADY_EXISTS. Only a
          * persistent key takes its id from the caller. */
         if (!PSA_KEY_LIFETIME_IS_VOLATILE(attr.lifetime)) {
-            *key_id = psa_get_key_id(&attr);
+            id = psa_get_key_id(&attr);
         }
         else {
             /* A volatile key with the id of a persistent one would hide it.
@@ -1715,29 +1714,25 @@ psa_status_t psa_import_key(
                 if (g_next_key_id < WOLFPSA_VOLATILE_KEY_ID_MIN ||
                     g_next_key_id > PSA_KEY_ID_VENDOR_MAX) {
                     WOLFPSA_UNLOCK();
-                    *key_id = PSA_KEY_ID_NULL;
                     return PSA_ERROR_INSUFFICIENT_STORAGE;
                 }
-                *key_id = g_next_key_id++;
+                id = g_next_key_id++;
                 WOLFPSA_UNLOCK();
-            } while (wolfpsa_key_record_exists(*key_id));
+            } while (wolfpsa_key_record_exists(id));
         }
     }
 
     /* A volatile key is stored from the caller's data, not a record */
     if (PSA_KEY_LIFETIME_IS_VOLATILE(attr.lifetime)) {
-        status = wolfpsa_volatile_store(*key_id, &attr, data, data_length);
-        if (status != PSA_SUCCESS) {
-            *key_id = PSA_KEY_ID_NULL;
+        status = wolfpsa_volatile_store(id, &attr, data, data_length);
+        if (status == PSA_SUCCESS) {
+            *key_id = id;
         }
         return status;
     }
 
     /* Allocate buffer for key data and attributes */
-    buffer_size = data_length + sizeof(psa_key_type_t) + sizeof(psa_key_bits_t)
-                  +
-                  sizeof(psa_key_usage_t) + sizeof(psa_algorithm_t) +
-                  sizeof(psa_key_lifetime_t) + sizeof(size_t);
+    buffer_size = WOLFPSA_KEY_HEADER_LEN + data_length;
 
     buffer = (uint8_t*)XMALLOC(buffer_size, NULL, DYNAMIC_TYPE_TMP_BUFFER);
     if (buffer == NULL) {
@@ -1768,7 +1763,7 @@ psa_status_t psa_import_key(
      * wolfPSA_Store_Close() from silently destroying the previous record. */
     WOLFPSA_LOCK();
 
-    ret = wolfPSA_Store_Open(WOLFPSA_STORE_KEY, (unsigned long)*key_id, 0,
+    ret = wolfPSA_Store_Open(WOLFPSA_STORE_KEY, (unsigned long)id, 0,
                              1, &store);
     if (ret == 0) {
         wolfPSA_Store_Close(store);
@@ -1776,7 +1771,6 @@ psa_status_t psa_import_key(
         WOLFPSA_UNLOCK();
         wc_ForceZero(buffer, buffer_size);
         XFREE(buffer, NULL, DYNAMIC_TYPE_TMP_BUFFER);
-        *key_id = PSA_KEY_ID_NULL;
         return PSA_ERROR_ALREADY_EXISTS;
     }
     if (ret != WOLFPSA_STORE_NOT_AVAILABLE) {
@@ -1787,19 +1781,16 @@ psa_status_t psa_import_key(
         WOLFPSA_UNLOCK();
         wc_ForceZero(buffer, buffer_size);
         XFREE(buffer, NULL, DYNAMIC_TYPE_TMP_BUFFER);
-        *key_id = PSA_KEY_ID_NULL;
         return wolfpsa_store_open_status(ret);
     }
 
     /* Open and write key to persistent storage */
-    ret = wolfPSA_Store_OpenSz(WOLFPSA_STORE_KEY, (unsigned long)*key_id, 0,
+    ret = wolfPSA_Store_OpenSz(WOLFPSA_STORE_KEY, (unsigned long)id, 0,
                                0, (int)data_length, &store);
     if (ret == 0) {
         int closeRet;
 
-        ret = wolfPSA_Store_Write(store, buffer,
-                                  (int)(attr_length + sizeof(size_t) +
-                                        data_length));
+        ret = wolfPSA_Store_Write(store, buffer, (int)buffer_size);
         closeRet = wolfPSA_Store_Close(store);
         store = NULL;
         /* A successful write returns the byte count, not zero: report a
@@ -1815,23 +1806,17 @@ psa_status_t psa_import_key(
     wc_ForceZero(buffer, buffer_size);
     XFREE(buffer, NULL, DYNAMIC_TYPE_TMP_BUFFER);
 
-    if (status != PSA_SUCCESS) {
-        *key_id = PSA_KEY_ID_NULL;
-        return status;
-    }
-
     if (ret < 0) {
         /* The write path failed: a store context allocation failure is
          * reported as such, anything else as a storage failure. */
-        *key_id = PSA_KEY_ID_NULL;
         return wolfpsa_store_open_status(ret);
     }
 
-    if ((size_t)ret != (attr_length + sizeof(size_t) + data_length)) {
-        *key_id = PSA_KEY_ID_NULL;
+    if ((size_t)ret != buffer_size) {
         return PSA_ERROR_STORAGE_FAILURE;
     }
 
+    *key_id = id;
     return PSA_SUCCESS;
 }
 

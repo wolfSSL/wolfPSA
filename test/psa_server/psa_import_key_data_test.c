@@ -23,6 +23,7 @@
  */
 
 #include <psa/crypto.h>
+#include <limits.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -329,6 +330,52 @@ static void check_x25519(void)
 }
 #endif /* PSA_WANT_ECC_MONTGOMERY_255 */
 
+static const struct {
+    psa_key_type_t type;
+    size_t bits;
+    const char *what;
+} unsupported_keys[] = {
+    { PSA_KEY_TYPE_DH_KEY_PAIR(PSA_DH_FAMILY_RFC7919), 2048, "DH key pair" },
+    { PSA_KEY_TYPE_DH_KEY_PAIR(PSA_DH_FAMILY_RFC7919), 0,
+      "DH key pair, no bits" },
+    { PSA_KEY_TYPE_DH_PUBLIC_KEY(PSA_DH_FAMILY_RFC7919), 2048,
+      "DH public key" },
+    { PSA_KEY_TYPE_DH_PUBLIC_KEY(PSA_DH_FAMILY_RFC7919), 0,
+      "DH public key, no bits" },
+    { PSA_KEY_TYPE_ARIA, 256, "ARIA key" },
+    { PSA_KEY_TYPE_CAMELLIA, 256, "Camellia key" },
+    { PSA_KEY_TYPE_DSA_KEY_PAIR, 2048, "DSA key pair" },
+    { PSA_KEY_TYPE_SPAKE2P_KEY_PAIR(PSA_ECC_FAMILY_SECP_R1), 256,
+      "SPAKE2+ key pair" },
+    { PSA_KEY_TYPE_SPAKE2P_PUBLIC_KEY(PSA_ECC_FAMILY_SECP_R1), 256,
+      "SPAKE2+ public key" },
+    { (psa_key_type_t)0x7fff, 256, "undefined key type" },
+    { (psa_key_type_t)0x5112, 256, "ECC family, undefined category" },
+};
+
+static void check_unsupported(void)
+{
+    uint8_t data[PSA_BITS_TO_BYTES(2048)];
+    size_t i;
+
+    memset(data, 0x5a, sizeof(data));
+    for (i = 0; i < sizeof(unsupported_keys) / sizeof(unsupported_keys[0]);
+         i++) {
+        check_import(unsupported_keys[i].type, unsupported_keys[i].bits, data,
+                     sizeof(data), PSA_ERROR_NOT_SUPPORTED, 0,
+                     unsupported_keys[i].what);
+    }
+}
+
+/* The length is checked before the type, and the data is not read. */
+static void check_length_limit(void)
+{
+    const uint8_t data[1] = { 0 };
+
+    check_import(PSA_KEY_TYPE_NONE, 0, data, INT_MAX,
+                 PSA_ERROR_INVALID_ARGUMENT, 0, "INT_MAX bytes of key data");
+}
+
 int main(void)
 {
     if (psa_crypto_init() != PSA_SUCCESS) {
@@ -345,6 +392,8 @@ int main(void)
 #ifdef PSA_WANT_ECC_MONTGOMERY_255
     check_x25519();
 #endif
+    check_unsupported();
+    check_length_limit();
 
     if (failures == 0) {
         printf("Import key data tests: all passed\n");
