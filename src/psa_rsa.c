@@ -37,6 +37,7 @@
 #include <wolfssl/wolfcrypt/error-crypt.h>
 #include <wolfssl/wolfcrypt/mem_track.h>
 #include <wolfssl/wolfcrypt/misc.h>
+#include <wolfssl/wolfcrypt/hash.h>
 #include <wolfssl/wolfcrypt/rsa.h>
 #include <wolfssl/wolfcrypt/asn_public.h>
 #ifndef NO_INLINE
@@ -92,6 +93,24 @@ static int wc_psa_get_mgf(int hash_type)
     }
 }
 #endif /* WC_RSA_PSS || WOLFSSL_RSA_OAEP */
+
+/* PSS and OAEP need a hash that wolfCrypt has, with an MGF1 */
+static psa_status_t wc_psa_rsa_check_hash(psa_algorithm_t alg)
+{
+#if defined(WC_RSA_PSS) || defined(WOLFSSL_RSA_OAEP)
+    if (PSA_ALG_IS_RSA_PSS(alg) || PSA_ALG_IS_RSA_OAEP(alg)) {
+        const int hash_type = wc_psa_get_hash_type(alg);
+
+        if (wc_psa_get_mgf(hash_type) == WC_MGF1NONE ||
+            wc_HashGetDigestSize((enum wc_HashType)hash_type) <= 0) {
+            return PSA_ERROR_NOT_SUPPORTED;
+        }
+    }
+#else
+    (void)alg;
+#endif /* WC_RSA_PSS || WOLFSSL_RSA_OAEP */
+    return PSA_SUCCESS;
+}
 
 /* PSA requires the hash to be as long as the one the algorithm names. Raw
  * PKCS#1 v1.5 signs any input. */
@@ -170,6 +189,7 @@ psa_status_t psa_asymmetric_sign_rsa(psa_key_type_t key_type,
     word32 sig_input_len = 0;
     word32 sig_input_alloc_len = 0;
     WC_RNG rng;
+    psa_status_t status;
     
     (void)key_bits;
 
@@ -182,6 +202,10 @@ psa_status_t psa_asymmetric_sign_rsa(psa_key_type_t key_type,
         (wolfpsa_check_word32_length(signature_size) != PSA_SUCCESS) ||
         !wc_psa_rsa_hash_length_ok(alg, hash_length)) {
         return PSA_ERROR_INVALID_ARGUMENT;
+    }
+    status = wc_psa_rsa_check_hash(alg);
+    if (status != PSA_SUCCESS) {
+        return status;
     }
     
     /* Initialize RSA key */
@@ -304,6 +328,7 @@ psa_status_t psa_asymmetric_verify_rsa(psa_key_type_t key_type,
     word32 idx = 0;
     int padding;
     int hash_type;
+    psa_status_t status;
 
     (void)key_bits;
 
@@ -317,6 +342,10 @@ psa_status_t psa_asymmetric_verify_rsa(psa_key_type_t key_type,
         (wolfpsa_check_word32_length(signature_length) != PSA_SUCCESS) ||
         !wc_psa_rsa_hash_length_ok(alg, hash_length)) {
         return PSA_ERROR_INVALID_ARGUMENT;
+    }
+    status = wc_psa_rsa_check_hash(alg);
+    if (status != PSA_SUCCESS) {
+        return status;
     }
     
     /* Initialize RSA key */
@@ -503,6 +532,7 @@ psa_status_t psa_asymmetric_encrypt_rsa(psa_key_type_t key_type,
     WC_RNG rng;
     int padding;
     int hash_type;
+    psa_status_t status;
 
     (void)salt;
     (void)salt_length;
@@ -515,8 +545,13 @@ psa_status_t psa_asymmetric_encrypt_rsa(psa_key_type_t key_type,
     if ((wolfpsa_check_word32_length(key_buffer_size) != PSA_SUCCESS) ||
         (wolfpsa_check_word32_length(input_length) != PSA_SUCCESS) ||
         (wolfpsa_check_word32_length(output_size) != PSA_SUCCESS) ||
-        (wolfpsa_check_word32_length(salt_length) != PSA_SUCCESS)) {
+        (wolfpsa_check_word32_length(salt_length) != PSA_SUCCESS) ||
+        (alg == PSA_ALG_RSA_PKCS1V15_CRYPT && salt_length != 0)) {
         return PSA_ERROR_INVALID_ARGUMENT;
+    }
+    status = wc_psa_rsa_check_hash(alg);
+    if (status != PSA_SUCCESS) {
+        return status;
     }
     /* RSA encryption output is always modulus-sized; check capacity before
      * the backend call so a NULL zero-capacity buffer gets the contract
@@ -567,17 +602,11 @@ psa_status_t psa_asymmetric_encrypt_rsa(psa_key_type_t key_type,
     }
     else if (padding == WC_RSA_OAEP_PAD) {
         #ifdef WOLFSSL_RSA_OAEP
-            int mgf = wc_psa_get_mgf(hash_type);
-            if (mgf == WC_MGF1NONE) {
-                ret = BAD_FUNC_ARG;
-            }
-            else {
-                ret = wc_RsaPublicEncrypt_ex(input, (word32)input_length, output,
-                                             (word32)output_size, &rsa_key, &rng,
-                                             WC_RSA_OAEP_PAD, hash_type,
-                                             mgf, (byte*)salt,
-                                             (word32)salt_length);
-            }
+            ret = wc_RsaPublicEncrypt_ex(input, (word32)input_length, output,
+                                         (word32)output_size, &rsa_key, &rng,
+                                         WC_RSA_OAEP_PAD, hash_type,
+                                         wc_psa_get_mgf(hash_type),
+                                         (byte*)salt, (word32)salt_length);
         #else
             ret = NOT_COMPILED_IN;
         #endif
@@ -636,8 +665,13 @@ psa_status_t psa_asymmetric_decrypt_rsa(psa_key_type_t key_type,
     }
     if ((wolfpsa_check_word32_length(key_buffer_size) != PSA_SUCCESS) ||
         (wolfpsa_check_word32_length(input_length) != PSA_SUCCESS) ||
-        (wolfpsa_check_word32_length(salt_length) != PSA_SUCCESS)) {
+        (wolfpsa_check_word32_length(salt_length) != PSA_SUCCESS) ||
+        (alg == PSA_ALG_RSA_PKCS1V15_CRYPT && salt_length != 0)) {
         return PSA_ERROR_INVALID_ARGUMENT;
+    }
+    status = wc_psa_rsa_check_hash(alg);
+    if (status != PSA_SUCCESS) {
+        return status;
     }
 
     /* Initialize RSA key */
@@ -707,18 +741,11 @@ psa_status_t psa_asymmetric_decrypt_rsa(psa_key_type_t key_type,
     }
     else if (padding == WC_RSA_OAEP_PAD) {
         #ifdef WOLFSSL_RSA_OAEP
-            int mgf = wc_psa_get_mgf(hash_type);
-            if (mgf == WC_MGF1NONE) {
-                ret = BAD_FUNC_ARG;
-            }
-            else {
-                ret = wc_RsaPrivateDecrypt_ex(input, (word32)input_length,
-                                              plain, (word32)plain_len,
-                                              &rsa_key,
-                                              WC_RSA_OAEP_PAD, hash_type,
-                                              mgf, (byte*)salt,
-                                              (word32)salt_length);
-            }
+            ret = wc_RsaPrivateDecrypt_ex(input, (word32)input_length,
+                                          plain, (word32)plain_len, &rsa_key,
+                                          WC_RSA_OAEP_PAD, hash_type,
+                                          wc_psa_get_mgf(hash_type),
+                                          (byte*)salt, (word32)salt_length);
         #else
             ret = NOT_COMPILED_IN;
         #endif
