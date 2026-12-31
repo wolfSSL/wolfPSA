@@ -1230,6 +1230,60 @@ static int test_spake2p_key_type_macros(void)
     return 0;
 }
 
+/* Case 21: aborting an inactive PAKE operation succeeds */
+static int test_pake_abort(void)
+{
+    psa_pake_operation_t op = PSA_PAKE_OPERATION_INIT;
+
+    return expect_status("psa_pake_abort", psa_pake_abort(&op), PSA_SUCCESS);
+}
+
+static int expect_cipher_suite(const char *label,
+                               const psa_pake_cipher_suite_t *suite,
+                               psa_algorithm_t alg,
+                               psa_pake_primitive_t primitive,
+                               uint32_t key_confirmation)
+{
+    if (psa_pake_cs_get_algorithm(suite) != alg ||
+        psa_pake_cs_get_primitive(suite) != primitive ||
+        psa_pake_cs_get_key_confirmation(suite) != key_confirmation) {
+        printf("FAIL PAKE cipher suite %s alg=0x%08x primitive=0x%08x "
+               "key_confirmation=%u\n", label,
+               (unsigned)psa_pake_cs_get_algorithm(suite),
+               (unsigned)psa_pake_cs_get_primitive(suite),
+               (unsigned)psa_pake_cs_get_key_confirmation(suite));
+        return 1;
+    }
+    return 0;
+}
+
+/* Case 22: PAKE cipher suite defaults, and set/get round-trip */
+static int test_pake_cipher_suite(void)
+{
+    const psa_algorithm_t alg = PSA_ALG_JPAKE(PSA_ALG_SHA_256);
+    const psa_pake_primitive_t primitive =
+        PSA_PAKE_PRIMITIVE(PSA_PAKE_PRIMITIVE_TYPE_ECC,
+                           PSA_ECC_FAMILY_SECP_R1, 256);
+    psa_pake_cipher_suite_t suite = PSA_PAKE_CIPHER_SUITE_INIT;
+
+    if (expect_cipher_suite("default", &suite, PSA_ALG_NONE, 0,
+                            PSA_PAKE_CONFIRMED_KEY) != 0) {
+        return 1;
+    }
+
+    psa_pake_cs_set_algorithm(&suite, alg);
+    psa_pake_cs_set_primitive(&suite, primitive);
+    psa_pake_cs_set_key_confirmation(&suite, PSA_PAKE_UNCONFIRMED_KEY);
+    if (expect_cipher_suite("unconfirmed", &suite, alg, primitive,
+                            PSA_PAKE_UNCONFIRMED_KEY) != 0) {
+        return 1;
+    }
+
+    psa_pake_cs_set_key_confirmation(&suite, PSA_PAKE_CONFIRMED_KEY);
+    return expect_cipher_suite("confirmed", &suite, alg, primitive,
+                               PSA_PAKE_CONFIRMED_KEY);
+}
+
 int main(void)
 {
     psa_status_t st;
@@ -1239,6 +1293,9 @@ int main(void)
         return 1;
 
     if (test_interruptible_abort_stubs() != 0)
+        return 1;
+
+    if (test_pake_abort() != 0)
         return 1;
 
     st = psa_crypto_init();
@@ -1321,6 +1378,14 @@ int main(void)
 
     /* Case 20: SPAKE2+ key types */
     if (test_spake2p_key_type_macros() != 0)
+        return 1;
+
+    /* Case 21: psa_pake_abort */
+    if (test_pake_abort() != 0)
+        return 1;
+
+    /* Case 22: PAKE cipher suite accessors */
+    if (test_pake_cipher_suite() != 0)
         return 1;
 
     printf("PSA 1.4 misc test: OK\n");
