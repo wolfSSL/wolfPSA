@@ -164,6 +164,10 @@
 /* Client session tickets. The server sends none, as in Mbed TLS without
  * mbedtls_ssl_conf_session_tickets_cb(). */
 #define HAVE_SESSION_TICKET
+/* A stock server ticket needs 58, an application's own may need more */
+#ifndef WOLFSSL_TICKET_EXTRA_PADDING_SZ
+#define WOLFSSL_TICKET_EXTRA_PADDING_SZ 91
+#endif
 /* gettimeofday() for a ticket's age */
 #define HAVE_SYS_TIME_H
 /* Mbed TLS accepts NULL parameters after an ECDSA signature OID */
