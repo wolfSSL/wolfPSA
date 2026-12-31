@@ -64,9 +64,10 @@ of the TF-PSA-Crypto parts that every build has. See
   `NO_SESSION_CACHE`), which wolfPSA's `user_settings.h` has, with
   `HAVE_SYS_TIME_H` for the ticket's age. A build with its own
   `USER_SETTINGS_PATH` defines them too. A server's tickets, and
-  `MBEDTLS_SSL_TICKET_C`, need the same. In a build without wolfSSL's
-  client (`NO_WOLFSSL_CLIENT`), a TLS 1.2 server that rejects a ticket
-  sends no new one.
+  `MBEDTLS_SSL_TICKET_C`, need the same, and
+  `WOLFSSL_TICKET_EXTRA_PADDING_SZ` of at least 58. In a build without
+  wolfSSL's client (`NO_WOLFSSL_CLIENT`), a TLS 1.2 server that rejects a
+  ticket sends no new one.
 - The session cache (`MBEDTLS_SSL_CACHE_C`) needs `HAVE_EXT_CACHE` and
   wolfSSL's session cache (no `NO_SESSION_CACHE`), which wolfPSA's
   `user_settings.h` has. Without either, `mbedtls_ssl_conf_session_cache`
@@ -468,9 +469,10 @@ TLS:
   it.
 - A server's ticket has wolfSSL's layout: a 16-byte key name, a 16-byte
   IV, a length, the encrypted part and a 32-byte MAC. What `f_ticket_write`
-  writes is spread over them, and it gets room for wolfSSL's ticket state
-  and 91 bytes: 252 bytes in wolfPSA's build, where a stock ticket takes
-  219. Mbed TLS gives it the rest of the record.
+  writes is the encrypted part. It gets room for wolfSSL's ticket state and
+  `WOLFSSL_TICKET_EXTRA_PADDING_SZ` bytes, 91 in wolfPSA's
+  `user_settings.h`: 252 bytes in wolfPSA's build, where a stock ticket
+  takes 219. Mbed TLS gives it the rest of the record.
 - A TLS 1.3 server sends at most 256 tickets after a handshake, as wolfSSL
   numbers them with one byte. With more in
   `mbedtls_ssl_conf_new_session_tickets`, `mbedtls_ssl_setup` returns

@@ -1108,68 +1108,17 @@ static void MbedCacheRemoveCb(WOLFSSL_CTX* ctx, WOLFSSL_SESSION* session)
 #endif /* MBEDTLS_SSL_SRV_C && MBEDTLS_SSL_CACHE_C */
 
 #ifdef MBEDTLS_SSL_TICKET_C
-/* The Mbed TLS ticket does not fit in wolfSSL's encrypted field. wolfSSL does
- * not use the contents of its key name, IV or MAC fields, so the ticket is
- * spread across all four:
- *
- *   key name (16)  mark, ticket length (2), ticket[0..12]
- *   IV (16)        mark, ticket[13..27]
- *   encrypted      ticket[28..], at least the size of wolfSSL's state
- *   MAC (32)       mark, rest of the ticket
- *
- * Unused bytes are zero. The marks are nonzero, since wolfSSL requires a
- * non-NULL key name, IV and MAC. */
+/* wolfSSL requires a nonzero key name, IV and MAC */
 #define MBED_TICKET_MARK    0x01
 #define MBED_TICKET_MARK_SZ 1
-#define MBED_TICKET_HDR_SZ  (MBED_TICKET_MARK_SZ + OPAQUE16_LEN)
-#define MBED_TICKET_PARTS   4
-/* Bytes of the parts outside the encrypted one */
-#define MBED_TICKET_OUT_SZ  (WOLFSSL_TICKET_NAME_SZ - MBED_TICKET_HDR_SZ + \
-    WOLFSSL_TICKET_IV_SZ - MBED_TICKET_MARK_SZ + \
-    WOLFSSL_TICKET_MAC_SZ - MBED_TICKET_MARK_SZ)
+/* A stock ticket adds 24 bytes to save the state and 34 to encrypt it */
+#if WOLFSSL_TICKET_EXTRA_PADDING_SZ < 58
+    #error "wolfPSA: tickets need WOLFSSL_TICKET_EXTRA_PADDING_SZ of 58 or more"
+#endif /* WOLFSSL_TICKET_EXTRA_PADDING_SZ < 58 */
 /* RFC 8446 4.6.1: 7 days, in seconds */
 #define MBED_TICKET_MAX_LIFETIME (7 * 24 * 60 * 60)
 /* wolfSSL's TLS 1.3 ticket nonce is one byte */
 #define MBED_TICKET_MAX_COUNT 256
-
-typedef struct {
-    byte* p;
-    word32 sz;
-} MbedTicketPart;
-
-static void MbedTicketParts(MbedTicketPart* parts, byte* keyName, byte* iv,
-    byte* enc, word32 encLen, byte* mac)
-{
-    parts[0].p = keyName + MBED_TICKET_HDR_SZ;
-    parts[0].sz = WOLFSSL_TICKET_NAME_SZ - MBED_TICKET_HDR_SZ;
-    parts[1].p = iv + MBED_TICKET_MARK_SZ;
-    parts[1].sz = WOLFSSL_TICKET_IV_SZ - MBED_TICKET_MARK_SZ;
-    parts[2].p = enc;
-    parts[2].sz = encLen;
-    parts[3].p = mac + MBED_TICKET_MARK_SZ;
-    parts[3].sz = WOLFSSL_TICKET_MAC_SZ - MBED_TICKET_MARK_SZ;
-}
-
-/* len bytes from buf to the parts, zeroing the rest, or from the parts */
-static void MbedTicketCopy(const MbedTicketPart* parts, byte* buf,
-    word32 len, int toParts)
-{
-    word32 sz;
-    int i;
-
-    for (i = 0; i < MBED_TICKET_PARTS; i++) {
-        sz = min(len, parts[i].sz);
-        if (toParts) {
-            XMEMCPY(parts[i].p, buf, sz);
-            XMEMSET(parts[i].p + sz, 0, parts[i].sz - sz);
-        }
-        else {
-            XMEMCPY(buf, parts[i].p, sz);
-        }
-        buf += sz;
-        len -= sz;
-    }
-}
 
 /* wolfSSL sends the CTX's hint, of at most 7 days. The config's connections
  * share the CTX, so it is locked until MbedTicketHintDone(). */
@@ -1190,8 +1139,7 @@ static int MbedTicketWrite(mbedtls_ssl_context* s, byte* keyName, byte* iv,
     byte* mac, byte* ticket, int inLen, int* outLen)
 {
     const mbedtls_ssl_config* conf = s->conf;
-    const word32 room = (word32)*outLen + MBED_TICKET_OUT_SZ;
-    MbedTicketPart parts[MBED_TICKET_PARTS];
+    const word32 room = (word32)*outLen;
     mbedtls_ssl_session session;
     uint32_t lifetime = 0;
     size_t tlen = 0;
@@ -1231,11 +1179,9 @@ static int MbedTicketWrite(mbedtls_ssl_context* s, byte* keyName, byte* iv,
         c16toa((word16)tlen, keyName + MBED_TICKET_MARK_SZ);
         iv[0] = MBED_TICKET_MARK;
         mac[0] = MBED_TICKET_MARK;
-        *outLen = (int)max((word32)inLen,
-            (tlen > MBED_TICKET_OUT_SZ) ? (word32)tlen - MBED_TICKET_OUT_SZ :
-            0);
-        MbedTicketParts(parts, keyName, iv, ticket, (word32)*outLen, mac);
-        MbedTicketCopy(parts, buf, (word32)tlen, 1);
+        *outLen = (int)max((word32)inLen, (word32)tlen);
+        XMEMCPY(ticket, buf, tlen);
+        XMEMSET(ticket + tlen, 0, (size_t)*outLen - tlen);
         ret = 0;
     }
     else {
@@ -1248,11 +1194,10 @@ static int MbedTicketWrite(mbedtls_ssl_context* s, byte* keyName, byte* iv,
 
 /* f_ticket_parse gets the ticket and loads the server's session, whose
  * ticket state replaces it. A ticket it rejects gets a full handshake. */
-static int MbedTicketParse(mbedtls_ssl_context* s, byte* keyName, byte* iv,
-    byte* mac, byte* ticket, int inLen, int* outLen)
+static int MbedTicketParse(mbedtls_ssl_context* s, const byte* keyName,
+    byte* ticket, int inLen, int* outLen)
 {
     const mbedtls_ssl_config* conf = s->conf;
-    MbedTicketPart parts[MBED_TICKET_PARTS];
     mbedtls_ssl_session session;
     word16 tlen;
     byte* buf;
@@ -1260,15 +1205,14 @@ static int MbedTicketParse(mbedtls_ssl_context* s, byte* keyName, byte* iv,
 
     ato16(keyName + MBED_TICKET_MARK_SZ, &tlen);
     if (conf->f_ticket_parse == NULL || keyName[0] != MBED_TICKET_MARK ||
-            tlen == 0 || tlen > (word32)inLen + MBED_TICKET_OUT_SZ) {
+            tlen == 0 || tlen > (word32)inLen) {
         return WOLFSSL_TICKET_RET_REJECT;
     }
     buf = (byte*)XMALLOC(tlen, NULL, DYNAMIC_TYPE_TMP_BUFFER);
     if (buf == NULL) {
         return WOLFSSL_TICKET_RET_REJECT;
     }
-    MbedTicketParts(parts, keyName, iv, ticket, (word32)inLen, mac);
-    MbedTicketCopy(parts, buf, tlen, 0);
+    XMEMCPY(buf, ticket, tlen);
     mbedtls_ssl_session_init(&session);
     /* wolfSSL may resume any ticket that parsed: all need one verify result */
     if (conf->f_ticket_parse(conf->p_ticket, &session, buf, tlen) == 0 &&
@@ -1302,7 +1246,7 @@ static int MbedTicketEncCb(WOLFSSL* ssl,
 
     (void)userCtx;
     return enc ? MbedTicketWrite(s, keyName, iv, mac, ticket, inLen, outLen) :
-        MbedTicketParse(s, keyName, iv, mac, ticket, inLen, outLen);
+        MbedTicketParse(s, keyName, ticket, inLen, outLen);
 }
 
 /* The config's ticket callbacks, which decide how long a ticket lasts */
