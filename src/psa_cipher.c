@@ -1213,6 +1213,47 @@ psa_status_t psa_cipher_update(psa_cipher_operation_t *operation,
     return status;
 }
 
+#ifdef WOLFPSA_CBC
+/* Constant time, except for output_size. Zeroes output past the plaintext. */
+static psa_status_t wolfpsa_cipher_unpad(const uint8_t *block,
+                                         size_t block_size,
+                                         uint8_t *output,
+                                         size_t output_size,
+                                         size_t *output_length)
+{
+    const int pad_len = block[block_size - 1];
+    const int plain_len = (int)block_size - pad_len;
+    const int copy_len = (int)(output_size < block_size ? output_size :
+                                                          block_size);
+    /* volatile keeps the compiler from turning masks into branches */
+    volatile byte mask;
+    volatile byte invalid;
+    volatile byte too_small;
+    volatile byte ok;
+    byte diff = 0;
+    int status;
+    int i;
+
+    for (i = 0; i < (int)block_size; i++) {
+        mask = ctMaskLT(i, pad_len);
+        diff |= mask & (byte)(block[block_size - 1 - i] ^ (byte)pad_len);
+    }
+    invalid = ctMaskEq(pad_len, 0) | ctMaskGT(pad_len, (int)block_size) |
+              ctMaskNotEq(diff, 0);
+    too_small = ctMaskGT(plain_len, copy_len);
+    ok = (byte)~(invalid | too_small);
+
+    for (i = 0; i < copy_len; i++) {
+        mask = ctMaskLT(i, plain_len) & ok;
+        output[i] = block[i] & mask;
+    }
+
+    *output_length = (size_t)ctMaskSelInt(ok, plain_len, 0);
+    status = ctMaskSelInt(too_small, PSA_ERROR_BUFFER_TOO_SMALL, PSA_SUCCESS);
+    return ctMaskSelInt(invalid, PSA_ERROR_INVALID_PADDING, status);
+}
+#endif /* WOLFPSA_CBC */
+
 psa_status_t psa_cipher_finish(psa_cipher_operation_t *operation,
                               uint8_t *output,
                               size_t output_size,
@@ -1280,50 +1321,21 @@ cbc_pkcs7_encrypt_done:
         }
         else {
             uint8_t block[AES_BLOCK_SIZE];
-            byte invalid;
-            size_t pad_len;
-            size_t plain_len;
-            psa_status_t status = PSA_SUCCESS;
+            psa_status_t status;
 
             if (ctx->partial_len != block_size) {
                 return wolfpsa_cipher_fail(operation, PSA_ERROR_INVALID_PADDING);
             }
 
             ret = wolfpsa_cipher_cbc(ctx, block, ctx->partial, block_size);
-            if (ret != 0) {
-                wc_ForceZero(block, sizeof(block));
-                return wolfpsa_cipher_fail(operation, wc_error_to_psa_status(ret));
+            if (ret == 0) {
+                status = wolfpsa_cipher_unpad(block, block_size, output,
+                                              output_size, output_length);
             }
-
-            pad_len = block[block_size - 1];
-            invalid = ctMaskEq((int)pad_len, 0);
-            invalid |= ctMaskGT((int)pad_len, (int)block_size);
-            for (size_t i = 0; i < block_size; i++) {
-                volatile byte mask = ctMaskLT((int)i, (int)pad_len);
-                invalid |= mask & (byte)(block[block_size - 1 - i] ^
-                                         (byte)pad_len);
+            else {
+                status = wc_error_to_psa_status(ret);
             }
-            if (invalid != 0) {
-                status = PSA_ERROR_INVALID_PADDING;
-                goto cbc_pkcs7_decrypt_done;
-            }
-
-            plain_len = block_size - pad_len;
-            if (output_size < plain_len) {
-                status = PSA_ERROR_BUFFER_TOO_SMALL;
-                goto cbc_pkcs7_decrypt_done;
-            }
-            if (plain_len > 0) {
-                XMEMCPY(output, block, plain_len);
-            }
-            ctx->partial_len = 0;
-            *output_length = plain_len;
-
-cbc_pkcs7_decrypt_done:
             wc_ForceZero(block, sizeof(block));
-            if (status != PSA_SUCCESS) {
-                return wolfpsa_cipher_fail(operation, status);
-            }
             psa_cipher_abort(operation);
             return status;
         }

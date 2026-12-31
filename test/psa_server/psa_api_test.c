@@ -2393,10 +2393,7 @@ cleanup:
     return result;
 }
 
-/* Corrupting a ciphertext byte in the block preceding the final padding
- * block must flip exactly one recovered padding byte, which the PKCS7
- * padding-byte comparison loop in psa_cipher_finish() must catch and
- * reject with PSA_ERROR_INVALID_PADDING. */
+/* A change to a CBC ciphertext block also changes the next plaintext block */
 static int test_cipher_cbc_pkcs7_reject_invalid_padding(void)
 {
     static const uint8_t key[16] = {
@@ -2414,13 +2411,28 @@ static int test_cipher_cbc_pkcs7_reject_invalid_padding(void)
         0x30,0x31,0x32,0x33,0x34,0x35,0x36,0x37,
         0x38,0x39,0x61,0x62,0x63,0x64,0x65,0x66
     };
+    /* Changes to the sixteen 0x10 padding bytes */
+    static const struct {
+        const char* name;
+        size_t first;
+        size_t count;
+        uint8_t change;
+    } bad_pads[] = {
+        { "PKCS7 one pad byte differs", 3, 1, 0x01 },
+        { "PKCS7 pad length 0", 15, 1, 0x10 },
+        { "PKCS7 pad length over block size", 0, 16, 0x01 }
+    };
     uint8_t ciphertext[sizeof(plaintext) + 16];
+    uint8_t tampered[sizeof(ciphertext)];
     uint8_t decrypted[sizeof(plaintext) + 16];
+    static const uint8_t zeros[16] = { 0 };
     size_t ciphertext_len = 0;
     size_t part_len = 0;
     size_t finish_len = 0;
     size_t dec_part_len = 0;
     size_t dec_finish_len = 0;
+    size_t i;
+    size_t j;
     psa_key_id_t key_id = 0;
     psa_key_attributes_t attrs = psa_key_attributes_init();
     psa_cipher_operation_t op = psa_cipher_operation_init();
@@ -2465,34 +2477,38 @@ static int test_cipher_cbc_pkcs7_reject_invalid_padding(void)
         goto cleanup;
     }
 
-    /* Flip one bit in the block preceding the padding block. Since
-     * P_last = Dec(C_last) XOR C_prev in CBC mode, this changes exactly
-     * one byte of the recovered padding block from 0x10 to 0x11, while
-     * the other fifteen bytes -- including the pad_len byte itself --
-     * stay 0x10. Only the per-byte comparison loop can detect this. */
-    ciphertext[3] ^= 0x01;
+    for (i = 0; i < sizeof(bad_pads) / sizeof(bad_pads[0]); i++) {
+        memcpy(tampered, ciphertext, sizeof(tampered));
+        for (j = 0; j < bad_pads[i].count; j++) {
+            tampered[bad_pads[i].first + j] ^= bad_pads[i].change;
+        }
 
-    op = psa_cipher_operation_init();
-    st = psa_cipher_decrypt_setup(&op, key_id, PSA_ALG_CBC_PKCS7);
-    if (check_status(st, "psa_cipher_decrypt_setup(PKCS7 bad pad)") != TEST_OK) {
-        goto cleanup;
+        op = psa_cipher_operation_init();
+        st = psa_cipher_decrypt_setup(&op, key_id, PSA_ALG_CBC_PKCS7);
+        if (check_status(st, bad_pads[i].name) != TEST_OK) goto cleanup;
+        st = psa_cipher_set_iv(&op, iv, sizeof(iv));
+        if (check_status(st, bad_pads[i].name) != TEST_OK) goto cleanup;
+        st = psa_cipher_update(&op, tampered, ciphertext_len,
+                               decrypted, sizeof(decrypted), &dec_part_len);
+        if (check_status(st, bad_pads[i].name) != TEST_OK) goto cleanup;
+        if (check_true(dec_part_len == sizeof(plaintext),
+                       bad_pads[i].name) != TEST_OK) {
+            goto cleanup;
+        }
+        memset(decrypted + dec_part_len, 0xa5, sizeof(zeros));
+        dec_finish_len = sizeof(zeros);
+        st = psa_cipher_finish(&op, decrypted + dec_part_len,
+                               sizeof(decrypted) - dec_part_len,
+                               &dec_finish_len);
+        if (check_true(st == PSA_ERROR_INVALID_PADDING &&
+                       dec_finish_len == 0 &&
+                       memcmp(decrypted + dec_part_len, zeros,
+                              sizeof(zeros)) == 0,
+                       bad_pads[i].name) != TEST_OK) {
+            goto cleanup;
+        }
+        (void)psa_cipher_abort(&op);
     }
-    st = psa_cipher_set_iv(&op, iv, sizeof(iv));
-    if (check_status(st, "psa_cipher_set_iv(PKCS7 bad pad dec)") != TEST_OK) {
-        goto cleanup;
-    }
-    st = psa_cipher_update(&op, ciphertext, ciphertext_len,
-                           decrypted, sizeof(decrypted), &dec_part_len);
-    if (check_status(st, "psa_cipher_update(PKCS7 bad pad dec)") != TEST_OK) {
-        goto cleanup;
-    }
-    st = psa_cipher_finish(&op, decrypted + dec_part_len,
-                           sizeof(decrypted) - dec_part_len, &dec_finish_len);
-    if (check_true(st == PSA_ERROR_INVALID_PADDING,
-                   "psa_cipher_finish(PKCS7 bad pad) status") != TEST_OK) {
-        goto cleanup;
-    }
-    (void)psa_cipher_abort(&op);
 
     st = psa_destroy_key(key_id);
     if (check_status(st, "psa_destroy_key(AES PKCS7 bad pad)") != TEST_OK) return TEST_FAIL;
