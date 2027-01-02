@@ -36,7 +36,7 @@ LDFLAGS += $(SANITIZE_FLAGS)
 # gcov coverage (make cov): instrument the test binaries too, so the
 # crypto-callback and probe sub-builds (which inherit CFLAGS) are covered.
 ifeq ($(COV),1)
-CFLAGS += --coverage
+CFLAGS += --coverage -fprofile-update=atomic
 LDFLAGS += --coverage
 endif
 
