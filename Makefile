@@ -167,7 +167,7 @@ COV_FAILED := $(BUILD_DIR)/.cov-failed
 GCOVR_MIN := 6
 OPEN_CMD := $(shell command -v open >/dev/null 2>&1 && echo open || echo xdg-open)
 ifeq ($(COV),1)
-CFLAGS += --coverage
+CFLAGS += --coverage -fprofile-update=atomic
 LDFLAGS += --coverage
 endif
 
